@@ -39,6 +39,58 @@ PR.
 
 ## Current comparison snapshot
 
+### 2026-12-02 recheck: no rebase target
+
+A read-only 2026-12-02 recheck found upstream `main` and the latest release
+still at v0.18.0 (`37b61d589168adee3680fabd51805ee81427bf07`); no commit
+has landed since the release. Blood Wake `main` and v0.3.3 remain at
+`6292340705d9b863351a45ba160174a346a81688`; its only new activity is open
+issues #6 (direct launch) and #7 (cheats), with no code. There is therefore
+nothing to rebase onto: the pin, the 45-patch stack and tree
+`3344142772e2fddaa43ad94026897c579330c771` stay unchanged. No upstream
+changes or communications were made.
+
+Upstream instead accumulated 38 open PRs (#344-#384, excluding closed #370)
+and issue #380. Each PR head was fetched into a scratch clone, merged alone
+onto v0.18.0, and the local stack replayed with `git apply --index`; the
+unmodified baseline reproduced the pinned tree exactly. The first failing
+patch is the real conflict; later failures in the same probe cascade from it.
+
+| PR | First local conflict | Assessment |
+| --- | --- | --- |
+| #371 | 0037 | Byte-identical to patch 0037, filed independently by another contributor. Submission-queue item 1 is superseded; retire 0037 when #371 is released. |
+| #365 | 0008 (then 0019, 0045, 0046) | Default-on index *and* `INLINE_ARRAY` runs, capped at 128 words, plus a cached `RECOMP_PB_EXEC_VERBOSE`. Supersedes queue item 6 and duplicates 0046's purpose with a different gate and boundary set. Rebase 0046 onto it, or retire it after comparing boundary coverage, once released. |
+| #368, #369 | 0008 (then 0019, 0045, 0046) | Pushbuffer-window clamp and ring-`JUMP` wrap following in `nv2a_pb_scan.c`. Plain safety fixes that overlap 0045's guarded segments; 0045 must be re-cut on top of them. |
+| #377 | 0008 (cascades through 0048) | Default-off `RECOMP_PGRAPH_TRAP=1` software-method trap delivery. Overlaps 0008's PGRAPH trap half and the trap/acknowledgement coupling recorded for 0045. Largest re-cut risk if merged. |
+| #346 | 0009 (cascades through 0048) | Full in-tree D3D11 renderer. Contradicts #306's downstream-renderer direction; do not select. Competes with the project's `src/gpu/` back end. |
+| #374 (on #373) | 0013 (cascades through 0048) | CPU-rasterizer shadow-map and depth-as-colour correctness. Changes the CPU reference path; re-baseline CPU/GPU captures after selection. |
+| #372 | 0040 (then 0041-0046) | Fixed-function divide matches the program `RCC` path. Changes CPU reference positions in the last bit. |
+| #344 | 0034 | Six-buffer XAudio2 default; unchanged decision: not selected, 0034 retained. |
+| #357 | 0002 (3-way resolvable) | `cli`/`sti`/`sgdt`/`ljmp`, short jump tables. Relevant to this title's two `cli` and two `sti` untranslated sites; requires regeneration. |
+
+The remaining 26 apply with the full local stack unchanged. Merged
+incrementally, 13 runtime-only PRs (#355, #359-#364, #366, #373, #376, #378,
+#379, #382) combine and the stack still applies; #375 conflicts with that set
+in `nv2a_pb_exec.c`. Adding the lifter PRs #345, #347, #348, #350, #353 and
+#357 still combines (#351 conflicts with #350/#353 in `recomp_types.h`) and
+only 0002 needs a 3-way apply. No title evidence was found for guest-mode
+critical sections (#379, #382) or software-method traps (#377).
+
+rtaranu's 2026-11-27 proposal in #306 (an optional pre-transform
+`Nv2aBatchBackend` table and an `Nv2aPresent` hand-off with window-handle,
+external-present and overlay accessors) overlaps patches 0016-0018, 0024,
+0028 and 0048 and the planned Vulkan work. Issue #380 asks whether on-demand
+surface readback is within the contract, which is the same question as the
+mandatory-readback decision (F7). Coordinate through #306 rather than filing
+the local seam separately. #184's author intends to close the index after
+their next push.
+
+**Decision:** do not rebase or cherry-pick now. Re-run this probe when
+v0.19 is cut; regeneration and retail comparison are then mandatory if any
+lifter or discovery PR is included.
+
+### 2026-11-20 release review
+
 As of a read-only 2026-11-20 review, upstream release v0.18.0 is at
 `37b61d589168adee3680fabd51805ee81427bf07` with tree
 `d93bc9f25a901650ce0390493893da3454cca3f1`. It merged 32 pull requests
@@ -282,12 +334,12 @@ upstream action should be taken without approval.
 
 | Priority | Candidate | Current evidence | Next action |
 | --- | --- | --- | --- |
-| 1 | [0037: report serial raster work accurately](../patches/xboxrecomp/0037-report-serial-raster-worker.patch) | v0.18.0's Windows serial branch still leaves the previous parallel worker count visible, and the local patch applies unchanged. The existing Release raster fixture rendered 2,944 covered pixels with no pixel errors but reported four workers for a below-threshold serial batch; the one-line correction makes the fixture pass. | Extract the fix, run the existing fixture on Windows and POSIX, and request approval before filing. |
+| 1 | ~~[0037: report serial raster work accurately](../patches/xboxrecomp/0037-report-serial-raster-worker.patch)~~ | Superseded 2026-12-02: open [#371](https://github.com/sp00nznet/xboxrecomp/pull/371), by another contributor, is the identical one-line change. The local Release raster fixture is still a failing-before/passing-after reproducer. | Do not file. With approval, the fixture could be offered on #371 as a test; retire 0037 when #371 is released. |
 | 2 | Correct `HalRequestSoftwareInterrupt` and `HalClearSoftwareInterrupt` fastcall ABI | v0.17.0 declares both exports `__stdcall`, marshals the IRQL from `STACK_ARG(0)`, and reports four callee-popped bytes. Independent nxdk and Cxbx-Reloaded declarations plus JSRF-PC prior art identify the Xbox ABI as fastcall. Exact PR/issue searches were empty. #308 changes DPC exclusion in the same kernel area but not these declarations, bridges, or pop counts. | Independently implement the declaration, `g_ecx`, and zero-pop corrections. Add a bridge fixture with different ECX/stack sentinels, cover canonical and remapped ordinals, credit JSRF-PC commit `a3938ee`, and run the bridge/thunk suites. |
 | 3 | Reject immediate-derived entries that consume incoming arithmetic flags | Current `_pass_imm_ref_targets` can accept a `jcc` immediately after its producer because it calls the callback-body probe without the entry-frame guard. Merged #42 rejects weak immediates inside decoded instructions but does not cover this instruction-boundary case. JSRF-PC's eight-case fixture passed locally; no exact follow-up PR or issue was found. | Credit and extend #42 rather than presenting an unrelated discovery. Port the focused cases, add more legal/illegal entry shapes, run all disassembler tests, regenerate Brute Force both ways, and report every function-boundary delta before filing. |
 | 4 | Firmware-exit half of [0032](../patches/xboxrecomp/0032-run-hooks-before-firmware-exit.patch) | Current `HalReturnToFirmware` and `HalInitiateShutdown` call `ExitProcess` without running the already-merged primary exit hook. The full local patch passes its registry fixture but also adds an independent multi-hook API. | Extract the two call-site changes from the registry API and add a child-process or mocked-exit test that proves the existing hook runs before process termination. Review the multi-hook registry separately. |
 | 5 | [0013: software texture-sampling fast paths](../patches/xboxrecomp/0013-optimize-texture-sampling.patch) | No matching arithmetic change exists in #231 or merged #253. The Release fixture checks edge and random coordinates plus one million DXT cache-index cases. | Extract it from the local stack, include the fixture and report an isolated software-rasterizer benchmark. |
-| 6 | Upstream-relevant half of [0019](../patches/xboxrecomp/0019-cache-hot-getenv.patch) | v0.17.0 caches `RECOMP_PB_EXEC_VERBOSE` in one method path but still calls `getenv` in every draw. Closed #128 contains the shared cache-helper prior art. The `RECOMP_PB_TRACE_CALLS` half depends on local patch 0008 and is not a current-main fix. | Extract one shared `RECOMP_PB_EXEC_VERBOSE` helper, credit #128, document startup-only semantics and re-profile that isolated current-main change. |
+| 6 | ~~Upstream-relevant half of [0019](../patches/xboxrecomp/0019-cache-hot-getenv.patch)~~ | Superseded 2026-12-02: open [#365](https://github.com/sp00nznet/xboxrecomp/pull/365) adds an `exec_verbose()` helper replacing both per-draw `getenv` calls. The `RECOMP_PB_TRACE_CALLS` half depends on local patch 0008. | Do not file. Reduce 0019 to its 0008-dependent half when #365 is released. |
 
 0007 is no longer in the immediate queue. Its local fixture passes retail,
 devkit, extended and retained modes, but it exercises internal heap/contiguous
@@ -335,7 +387,7 @@ communications were made.
 | 0013 | Stack-dependent | #231 and #253 are complementary, not duplicates. Extract the arithmetic fast paths, include the existing million-case fixture and benchmark them as a focused PR. |
 | 0014-0015 | Stack-dependent | No exact frame-statistics or GPU-census PR found. Decide runtime versus tooling ownership, port standalone tests and quantify disabled-path cost before filing. |
 | 0016-0018 | Stack-dependent | Backend-seam, vertex-program and visibility work belongs in coordination with #184, #272 and #285. Amend one agreed interface rather than opening a parallel backend series. |
-| 0019 | Stack-dependent | Split it. Only the per-draw `RECOMP_PB_EXEC_VERBOSE` cache applies to current `main`; reuse one helper and credit closed #128. `RECOMP_PB_TRACE_CALLS` belongs to local 0008. Re-profile the isolated upstream-relevant change. |
+| 0019 | Stack-dependent | Open #365 (checked 2026-12-02) caches `RECOMP_PB_EXEC_VERBOSE` in an `exec_verbose()` helper, superseding the current-main half. Keep only the 0008-dependent `RECOMP_PB_TRACE_CALLS` half once #365 is released. #365 also overlaps 0046's index runs. |
 | 0020-0022 | Stack-dependent | Texture metadata, window-clip state and depth-clear callbacks overlap the #184 interface and #222 state model. Contribute tests or fields to those designs instead of filing the local extension unchanged. |
 | 0023 | Clean | Merged #156 partially overlaps capture suppression. Reconcile the capture UX, port the fixture and coordinate documentation with #251 before proposing another switch. |
 | 0024 | Stack-dependent | Shared presentation is part of the broader #184/#285 ownership contract. Split the generic presenter seam from the project backend before further review. |
@@ -347,7 +399,7 @@ communications were made.
 | 0033-0034 | 0033 retired; 0034 retained | Merged #341 changes frame pacing and open #344 changes the Windows default to six buffers. Brute Force selects eight buffers and a three-quarter low-water mark. Measure v0.18 and compare fixed priority with MMCSS before restoring 0033; do not cherry-pick #344 speculatively. |
 | 0035 | Retired | Merged as #298 and included in v0.17.0. Coordinate any equivalent xemu correction separately. |
 | 0036 | Stack-dependent | Event-driven waiting retains the real PFB acknowledgement and does not skip synchronization. Keep the synthetic five-case fixture and coordinate any generic wait primitive with the backend contract in #306. |
-| 0037 | Clean | v0.18.0's Windows serial raster path still leaves stale parallel-worker telemetry. The patch applies unchanged and the existing raster fixture is a failing-before/passing-after reproducer; extract the one-line correction and run it cross-platform before filing with approval. |
+| 0037 | Clean; duplicated upstream | Open #371 (checked 2026-12-02) is the identical one-line correction from another contributor. Do not file; retire the patch when #371 is released. |
 | 0038 | Stack-dependent | Presenter device-loss handling belongs with the lifecycle and failure contract in #306; see item 45. |
 | 0039 | Clean | Foreground-only display-awake policy is independent and default off; see item 42 before proposing it. |
 | 0040 | Stack-dependent | Bounded P8 palette metadata extends the renderer seam; coordinate with #184 and item 24. |

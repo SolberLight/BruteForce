@@ -47,10 +47,12 @@ Open from that work:
   but its exact writer is unresolved; keep GPU-wins conflicts and mandatory
   readback (F7). The subthreshold cross-API drift at Basic Controls is not
   isolated.
-- Patch 0037's one-line Windows raster diagnostic correction is the strongest
-  small upstream candidate, followed by the software-interrupt ABI fix,
-  immediate-entry guard, firmware-exit half of patch 0032, patch 0013, and the
-  current-main half of patch 0019. Patch 0007 is held until its accounting
+- The software-interrupt ABI fix is the strongest small upstream candidate,
+  followed by the immediate-entry guard, firmware-exit half of patch 0032 and
+  patch 0013. Patch 0037 and the current-main half of patch 0019 are
+  superseded by open sp00nznet/xboxrecomp#371 and #365 (checked 2026-12-02);
+  upstream `main` has not moved past v0.18.0, so no rebase is scheduled until
+  v0.19 (see UPSTREAM). Patch 0007 is held until its accounting
   covers or deliberately excludes every exported allocator.
   sp00nznet/xboxrecomp#315 remains unselected; v0.18.0 reverted it before
   release. Do not file another PR, amend an existing PR or comment upstream
