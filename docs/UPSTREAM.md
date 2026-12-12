@@ -3317,6 +3317,33 @@ it does not defer a frame until the title releases `VOICE_LOCK`.
 
 ## Further investigation and standalone follow-up
 
+- **Hold every flip in a walk, not only the last.**
+  - *Problem:* `xbox_FlipHoldStall` releases a pending, unpolled hold when
+    the walk reaches a second `FLIP_STALL`, and the ack loop polls holds only
+    between walks. A title that queues several frames before the walker runs
+    is held only at the last frame of each walk, so `RECOMP_FLIP_PACING`
+    cannot enforce the title's own presentation interval.
+  - *Evidence:* in one retail Brute Force run, 9,830 swaps all requested
+    interval 2, but only 1,516 holds engaged, with no timeouts. Flip rate and
+    spacing matched the pacing-off runs, about 84–86 flips/s in movement
+    ([FINDINGS](FINDINGS.md#2026-12-11-30-fps-flip-pacing-trial)). Attributing
+    this to several stalls per walk is a hypothesis from the source; the
+    unpolled releases were not counted.
+  - *Change:* none yet. Count the unpolled releases in the hold report first.
+    A fix would end or suspend the walk at a held `FLIP_STALL` and resume
+    after release. That touches walk segmentation, the PFB flush
+    acknowledgement and the event-driven waits (patches 0036 and 0045). It
+    must not satisfy a stall early.
+  - *Tests:* `tests/flip_hold` with several stalls in one walk; an executor
+    fixture that queues several frames and checks that each is released on
+    its own vblank target.
+  - *Overlap:* merged
+    [#192](https://github.com/sp00nznet/xboxrecomp/pull/192) introduced the
+    hold. No open PR or issue addresses several stalls per walk (checked
+    2026-12-11).
+  - *Before filing:* instrument and confirm the cause, then design the
+    mid-walk suspension with the #400 progress primitive in mind.
+  - *Status:* planned.
 - **Recover missed indirect callback entries safely.** The observed XPP
   callback at `0x0037EE7C` required a
   [title seed](../fingerprints/retail-seeds.json); the indirect call and

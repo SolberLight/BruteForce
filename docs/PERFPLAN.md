@@ -831,8 +831,9 @@ The generic Blood Wake physical-resolution model is now implemented in the
 project D3D11 backend: logical/physical surfaces and scale epochs, physical
 clear/clip mapping, guest-sized GPU readback resolves, normalized visibility
 counts, and exact/box/Catmull-Rom output through an independently sized shared
-texture. The launcher exposes Native, 2160p, 1440p, 1080p, 720p and the
-unchanged 480p default. Scaled experimental depth/stencil aliases are
+texture. The launcher exposes Native, 2160p, 1440p, 1080p, 720p and 480p;
+by user decision (2026-12-11) 2160p is the launcher default, while the
+executable and benchmarks keep scale 1. Scaled experimental depth/stencil aliases are
 explicitly rejected.
 
 This is not evidence that the performance gates hold. The synthetic D3D11

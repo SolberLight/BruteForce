@@ -108,6 +108,7 @@ def test_settings_round_trip_and_missing_defaults(tmp_path):
     '{"version": 1, "settings": {"program_near_zero": "invalid"}}',
     '{"version": 5, "settings": {"language": "pt"}}',
     '{"version": 5, "settings": {"language": "5"}}',
+    '{"version": 5, "settings": {"texture_filtering": "1"}}',
 ])
 def test_invalid_settings_are_reported_and_left_unchanged(tmp_path, data):
     path = tmp_path / "settings.json"
@@ -132,7 +133,7 @@ def test_launcher_maps_every_setting_and_preserves_unrelated_environment():
         "resolution": "1",
         "gpu_vsh": "0", "gpu_textures": "0", "shader_cache": "1",
         "window_clip": "1", "program_near_zero": "1", "visibility": "async", "depth_texture": "1",
-        "stencil_alias": "1", "direct_present": "1",
+        "stencil_alias": "1", "direct_present": "1", "texture_filtering": "aniso",
     }
     original = {"RECOMP_GPU": "null", "RECOMP_PRESENT_VSYNC": "1", "UNRELATED": "keep"}
     env = launcher.game_environment(values, original)
@@ -146,6 +147,7 @@ def test_launcher_maps_every_setting_and_preserves_unrelated_environment():
         "RECOMP_WINDOW_CLIP": "1", "RECOMP_PROGRAM_NEAR_ZERO": "1", "RECOMP_GPU_ZPASS": "async",
         "RECOMP_GPU_DEPTH_TEXTURE": "1", "RECOMP_GPU_STENCIL_ALIAS": "1",
         "RECOMP_GPU_SCALE": "1", "RECOMP_GPU_DIRECT_PRESENT": "1",
+        "RECOMP_GPU_MIPS": "1", "RECOMP_GPU_ANISO": "1",
     }
     assert original == {"RECOMP_GPU": "null", "RECOMP_PRESENT_VSYNC": "1", "UNRELATED": "keep"}
     defaults = launcher.game_environment({}, {})
@@ -156,11 +158,16 @@ def test_launcher_maps_every_setting_and_preserves_unrelated_environment():
     assert defaults["RECOMP_GPU_PSCACHE"] == "1"
     assert defaults["RECOMP_AUDIO"] == "1"
     assert defaults["RECOMP_APU_DSP"] == "fold"
-    assert defaults["RECOMP_GPU_SCALE"] == "1"
-    assert defaults["RECOMP_GPU_DIRECT_PRESENT"] == "0"
+    assert defaults["RECOMP_GPU_SCALE"] == "4.5"
+    assert defaults["RECOMP_GPU_DIRECT_PRESENT"] == "1"
+    guest = launcher.game_environment({"resolution": "1"}, {})
+    assert (guest["RECOMP_GPU_SCALE"], guest["RECOMP_GPU_DIRECT_PRESENT"]) == ("1", "0")
     assert defaults["RECOMP_GPU_STENCIL_ALIAS"] == "0"
     assert defaults["RECOMP_GPU_ZPASS"] == "async"
     assert defaults["RECOMP_PROGRAM_NEAR_ZERO"] == "hud"
+    assert (defaults["RECOMP_GPU_MIPS"], defaults["RECOMP_GPU_ANISO"]) == ("0", "0")
+    mips = launcher.game_environment({"texture_filtering": "mips"}, {"RECOMP_GPU_ANISO": "1"})
+    assert (mips["RECOMP_GPU_MIPS"], mips["RECOMP_GPU_ANISO"]) == ("1", "0")
     native = launcher.game_environment({"resolution": "native", "direct_present": "0"}, {})
     assert native["RECOMP_GPU_SCALE"] == "native"
     assert native["RECOMP_GPU_DIRECT_PRESENT"] == "1"
@@ -275,7 +282,7 @@ def test_window_controls_and_game_lifecycle(tmp_path, monkeypatch):
     app = launcher.Launcher(root, tmp_path / "settings.json", launcher.DEFAULTS)
     try:
         assert app.variables["renderer"].get() == "Direct3D 11 (default)"
-        assert app.variables["resolution"].get() == "480p (guest)"
+        assert app.variables["resolution"].get() == "2160p (4K, default)"
         assert app.variables["language"].get() == "English (default)"
         assert str(app.boxes["shader_cache"]["state"]) == "readonly"
         assert str(app.boxes["resolution"]["state"]) == "readonly"
@@ -287,7 +294,7 @@ def test_window_controls_and_game_lifecycle(tmp_path, monkeypatch):
         assert str(app.boxes["stencil_alias"]["state"]) == "disabled"
         app.defaults()
         assert app.variables["renderer"].get() == "Direct3D 11 (default)"
-        assert app.variables["resolution"].get() == "480p (guest)"
+        assert app.variables["resolution"].get() == "2160p (4K, default)"
         app.variables["shader_cache"].set("On (default)")
         app.variables["program_near_zero"].set("Screen-zero (HUD and glow)")
         app.variables["language"].set("Español")

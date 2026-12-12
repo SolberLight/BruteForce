@@ -1370,14 +1370,14 @@ setting-to-environment mapping.
 | Setting | Fresh launcher default | Notes |
 | --- | --- | --- |
 | Renderer | D3D11 hardware | The launcher and graphical `build.py` runs select D3D11 unless `RECOMP_GPU` explicitly selects `vulkan`, `cpu` or `null`. Vulkan is a non-default bring-up path with CPU-transformed extended draws; CPU remains the correctness reference, and `null` is a probe. `RECOMP_D3D11_WARP=1` selects the D3D11 software device. |
-| Internal resolution | 480p guest (`RECOMP_GPU_SCALE=1`) | Native, 2160p, 1440p, 1080p and 720p are available for D3D11. The CPU renderer remains at guest resolution. |
+| Internal resolution | 2160p (`RECOMP_GPU_SCALE=4.5`) | Native, 1440p, 1080p, 720p and 480p guest are available for D3D11. The CPU renderer remains at guest resolution. The executable without a launcher, and the benchmarks, keep scale 1. |
 | Vertex programs / texture decoding | GPU / GPU where supported | CPU fallbacks remain; `RECOMP_GPU_VSH=0` and `RECOMP_GPU_TEX_DECODE=0` are comparison switches. |
-| Guest mipmaps / anisotropy | Off / off | `RECOMP_GPU_MIPS=1` exposes supported supplied chains on D3D11 and Vulkan; `RECOMP_GPU_ANISO=1` separately enhances eligible D3D11 samplers. |
-| Visibility | Synchronous | `RECOMP_GPU_ZPASS=async` is opt-in. |
+| Guest mipmaps / anisotropy | Off / off | The Experimental tab's one choice sets `RECOMP_GPU_MIPS=1` (supported supplied chains on D3D11 and Vulkan) and optionally `RECOMP_GPU_ANISO=1` (eligible D3D11 samplers). |
+| Visibility | Asynchronous | The executable without a launcher stays synchronous; `RECOMP_GPU_ZPASS=sync` is the comparison path. |
 | Clean readback elision | Off | `RECOMP_GPU_SKIP_CLEAN_READBACK=1` is an environment-only experiment; dirty and diagnostic frames retain readback. |
-| Persistent pixel-shader cache | Off | `RECOMP_GPU_PSCACHE=1` enables the combiner cache. |
+| Persistent pixel-shader cache | On | The executable without a launcher leaves it off; `RECOMP_GPU_PSCACHE=0` disables it. |
 | Window clip / near plane | Off / HUD-safe | HUD-safe retains non-additive UI and clips zero-depth additive draws. Legacy/inherit and full screen-zero remain comparison modes. Face culling is off unless separately enabled. |
-| Depth alias / stencil alias / shared presentation | Off / off / off at 480p | Scaled modes reject both alias options and enable shared presentation automatically. |
+| Depth alias / stencil alias / shared presentation | Off / off / on (automatic at 4K) | Scaled modes reject both alias options and enable shared presentation automatically; at 480p shared presentation is off unless chosen. |
 | Window / display scaling / VSync | Windowed / 2x linear / on | Display size is separate from a fixed internal-resolution preset; native mode follows its 4:3 picture. |
 
 The launcher starts the tutorial configuration. To compare the renderers
@@ -1535,7 +1535,8 @@ replace matched gameplay or original-hardware validation.
   frames were valid, but the observed tutorial texture declared no lower mip
   levels and the run was neither matched nor continuously reviewed.
   Performance, VRAM headroom, broader title mip/LOD behavior and native 4K
-  display output remain unvalidated. The launcher keeps 480p as its default.
+  display output remain unvalidated. The launchers default to 4K by user
+  decision (2026-12-11); the executable and benchmarks keep scale 1.
 - A later Vulkan mip probe took the legacy script's wrong Join Deathmatch
   route and was stopped. It uploaded one supplied six-level format-`0x0E` BC
   chain without a Vulkan validation error, proving integrated title data

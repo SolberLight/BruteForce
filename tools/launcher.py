@@ -56,7 +56,7 @@ SETTINGS = (
     ),
     Setting(
         "present_filter", "Display", "Display scaling",
-        "Smooth or sharp pixels for the CPU renderer and scale-1 presentation fallback.",
+        "Smooth or sharp pixels at 480p and on the CPU renderer. At 720p and above the GPU scales the picture itself and this has no effect.",
         (("linear", "Smooth (linear)"), ("point", "Sharp (point)")), "linear",
     ),
     Setting(
@@ -81,9 +81,9 @@ SETTINGS = (
     ),
     Setting(
         "resolution", "Graphics", "Internal resolution",
-        "Render D3D11 surfaces at the guest resolution, a fixed picture height, or the window's native 4:3 picture.",
-        (("native", "Native (match output)"), ("4.5", "2160p (4K)"), ("3", "1440p"),
-         ("2.25", "1080p"), ("1.5", "720p"), ("1", "480p (guest)")), "1", True,
+        "Render D3D11 surfaces at the guest resolution, a fixed picture height, or the window's native 4:3 picture. 4K is the default; choose a lower setting if the game runs slowly. A height above the window's is averaged down, which smooths jagged edges (supersampling).",
+        (("native", "Native (match output)"), ("4.5", "2160p (4K, default)"), ("3", "1440p"),
+         ("2.25", "1080p"), ("1.5", "720p"), ("1", "480p (guest)")), "4.5", True,
     ),
     Setting(
         "gpu_vsh", "Graphics", "Vertex programs",
@@ -126,6 +126,11 @@ SETTINGS = (
         "stencil_alias", "Experimental", "Packed depth/stencil aliases",
         "Use GPU stencil for supported exact aliases. May darken glow; gameplay fidelity is unverified.",
         (("0", "Off"), ("1", "On")), "0", True,
+    ),
+    Setting(
+        "texture_filtering", "Experimental", "Mipmaps and anisotropic filtering",
+        "Sample the mip levels the game supplies, optionally with 8x anisotropy. Not checked against the console; textures without mip levels are unchanged.",
+        (("0", "Off"), ("mips", "Mipmaps"), ("aniso", "Mipmaps + 8x anisotropic")), "0", True,
     ),
     Setting(
         "direct_present", "Experimental", "Shared GPU presentation",
@@ -218,6 +223,8 @@ def game_environment(values, base_env=None):
         "RECOMP_GPU_DEPTH_TEXTURE": settings["depth_texture"],
         "RECOMP_GPU_STENCIL_ALIAS": settings["stencil_alias"],
         "RECOMP_GPU_SCALE": settings["resolution"],
+        "RECOMP_GPU_MIPS": "0" if settings["texture_filtering"] == "0" else "1",
+        "RECOMP_GPU_ANISO": "1" if settings["texture_filtering"] == "aniso" else "0",
         "RECOMP_GPU_DIRECT_PRESENT": (
             "1" if settings["resolution"] != "1" else settings["direct_present"]
         ),

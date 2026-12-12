@@ -99,11 +99,19 @@ before pressing Play.
 - **Window and display** (Display tab): windowed or borderless fullscreen,
   window size, sharp (point) or smooth (linear) scaling, and VSync.
   Alt+Enter or F11 toggles fullscreen while playing. These change how the
-  picture is shown, not how sharply it is rendered.
+  picture is shown, not how sharply it is rendered. Sharp or smooth scaling
+  applies at 480p and with the CPU renderer; at higher resolutions the
+  graphics card scales the picture itself.
 - **Graphics** (Graphics tab): Direct3D 11 (the default) or the CPU
-  reference renderer, and the internal resolution: 480p (the default), 720p,
-  1080p, 1440p, 2160p or **Native (match output)**. Higher settings render a
-  sharper 4:3 picture; they do not widen it.
+  reference renderer, and the internal resolution: 480p, 720p, 1080p, 1440p,
+  2160p (4K, the default) or **Native (match output)**. Higher settings
+  render a sharper 4:3 picture; they do not widen it. If the game runs
+  slowly on your graphics card, choose a lower resolution. A setting taller than the
+  window is averaged down to fit, which smooths jagged edges
+  (supersampling); there is no separate anti-aliasing option.
+- **Experimental** tab: among other options, mipmaps with optional 8x
+  anisotropic filtering, off by default and not yet checked against the
+  console.
 
 Outside the launcher, set the matching environment variable before running
 `python tools\build.py run --config Release --experimental-tutorial`. For

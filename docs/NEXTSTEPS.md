@@ -441,7 +441,8 @@ output; GPU passes seed resized targets, resolve guest-sized readback and
 produce exact/box/Catmull-Rom shared output. Patch 0028 lets the existing
 keyed-mutex presenter accept source dimensions independent of the guest
 framebuffer while preserving flip IDs, pinned/PVIDEO fallback and capture
-refusal. Scale 1 remains the launcher default. The main executable and
+refusal. By user decision (2026-12-11) the launchers default to 4.5x
+(2160p); the executable and benchmarks keep scale 1. The main executable and
 fixtures build. The synthetic D3D11 matrix passed 234 cases with hardware
 coverage enabled, and 22 launcher and three presenter cases passed. Bounded
 scale-1 and 4.5x runs retained CPU-decoded opening movies, including the intro
@@ -466,6 +467,13 @@ matched or A/B/A campaign, and the 3440x1440 display cannot validate native
    that uses texel offsets or
    kernel sizes in guest units must stay consistent with the surface it
    samples. Verify on the title with the A1 inventory before choosing.
+   2026-12-11: the user saw correct intro-mission bloom in 480p, cache-off
+   bench runs, unlike the user's usual play with 4.5x and the cache
+   ([FINDINGS](FINDINGS.md#2026-12-11-30-fps-flip-pacing-trial)). Isolate
+   scale from cache before changing either; the user wants that bloom kept.
+   Two follow-up runs (480p with the cache, 4.5x without) also looked
+   correct, so neither explains it. The user last saw the bad bloom on
+   v0.18 builds, which points to the v0.19 rebase.
 4. **Complete fail-closed boundary: scaled depth/stencil aliases are
    rejected.** Do not restore the packed exception until a fuller
    render-sequence fixture reproduces and prevents the 4.5x missing-player
@@ -478,7 +486,8 @@ matched or A/B/A campaign, and the 3440x1440 display cannot validate native
    Check point size and line width, which the title may specify in pixels,
    and the half-texel offsets in screen-space draws.
 6. **Complete: controls and handoff.** Workstream E owns true widescreen;
-   480p 4:3 remains the default here. See [COMPLETED](COMPLETED.md#b-internal-upscaling).
+   the picture stays 4:3. The launcher default moved to 2160p on
+   2026-12-11. See [COMPLETED](COMPLETED.md#b-internal-upscaling).
 7. **Partly implemented: memory and robustness.** Budget VRAM for scaled targets and reject
    unsupported scales or allocation failures with a clear error; do not
    silently reduce the scale. Initialization and live native changes now

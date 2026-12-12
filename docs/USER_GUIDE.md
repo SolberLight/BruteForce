@@ -134,6 +134,8 @@ The Display tab selects windowed or borderless fullscreen, initial window
 size, point or linear presentation filtering, and presentation VSync.
 Alt+Enter or F11 toggles fullscreen during play. Window sizing and display
 filtering do not themselves increase internal resolution or add widescreen.
+The point/linear filter applies at 480p and to the CPU renderer; above 480p
+the scaled GPU final pass does its own reconstruction and ignores it.
 If the D3D11 presenter falls back to GDI, its filtering and VSync settings do
 not apply.
 
@@ -152,9 +154,12 @@ persistent pixel shader cache (on by default) and visibility reports
 **Native (match output)**, 2160p, 1440p, 1080p, 720p and the default
 480p guest resolution. These are 4:3 picture heights: for example, 2160p is
 a 2880x2160 rendered picture inside a 3840x2160 output. They do not add
-widescreen; true Hor+ is not implemented. The Experimental tab exposes
+widescreen; true Hor+ is not implemented. A picture height above the
+output's is box-downsampled to fit, which acts as supersampling; there is no
+MSAA or FXAA option. The Experimental tab exposes
 window clipping, programmable near-plane clipping, depth and stencil aliases,
-and shared GPU presentation. The launcher defaults to Direct3D 11 at 480p,
+mipmaps and anisotropic filtering, and shared GPU presentation. The launcher defaults to Direct3D 11 at 2160p
+(4K, `RECOMP_GPU_SCALE=4.5`, which turns on shared GPU presentation),
 asynchronous visibility reports and the shader cache, with experimental
 options off or using their existing defaults; existing saved choices are
 retained. Settings files from earlier launchers (settings version 4 or
@@ -737,8 +742,10 @@ source and palette checks. Other values reject D3D11 initialization. The
 linear path is not a compatibility fallback or a launcher setting.
 
 Guest mipmaps are an experimental D3D11/Vulkan switch. Anisotropy remains a
-separate D3D11-only enhancement. Both accept only `0` or `1`, default to `0`,
-and are environment options rather than launcher settings:
+separate D3D11-only enhancement. Both accept only `0` or `1` and default to
+`0`. The launcher's Experimental tab sets them through one choice: Off,
+Mipmaps (`RECOMP_GPU_MIPS=1`), or Mipmaps + 8x anisotropic (both `1`). Outside
+the launcher, set them directly:
 
 ```powershell
 $env:RECOMP_GPU_MIPS = "1"      # upload and sample supported guest mip chains
@@ -998,8 +1005,8 @@ to the D3D11 window presenter through a bounded shared texture. Pinned
 framebuffers and PVIDEO overlays use the CPU-composited frame instead. By
 default tracked surfaces still read back on flips. CPU-written Bink frames
 are first synchronized into the GPU surface and remain eligible for the
-scaled shared route. The option is off at the default 480p resolution and
-is enabled automatically for scaled modes.
+scaled shared route. The option is off at 480p and is enabled
+automatically for scaled modes, including the launcher's default 4K.
 
 `RECOMP_GPU_SKIP_CLEAN_READBACK=1` is a separate, default-off environment
 experiment, not a launcher setting. For an unscaled, native-size 32-bit

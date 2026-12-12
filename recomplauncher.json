@@ -87,7 +87,7 @@
     },
     {
       "id": "present_filter", "label": "Display scaling", "group": "Display",
-      "help": "Smooth or sharp pixels when the picture is scaled to the window. The picture stays 4:3, with black bars in a wider window; widescreen isn't available yet.",
+      "help": "Smooth or sharp pixels when the picture is scaled to the window, at 480p or with the CPU renderer. At 720p and above your graphics card scales the picture itself, so this has no effect. The picture stays 4:3, with black bars in a wider window; widescreen isn't available yet.",
       "choices": [
         { "label": "Smooth", "set": { "settings/present_filter": "\"linear\"" } },
         { "label": "Sharp", "set": { "settings/present_filter": "\"point\"" } }
@@ -114,7 +114,7 @@
     },
     {
       "id": "resolution", "label": "Resolution", "group": "Graphics",
-      "help": "What the game draws at, in 4:3. 480p is the console's own; Native matches your window. Higher settings make the picture sharper, not wider.",
+      "help": "What the game draws at, in 4:3. 480p is the console's own; Native matches your window. Higher settings make the picture sharper, not wider. 4K is the default; choose a lower setting if the game runs slowly on your graphics card. A setting taller than your window is averaged down to fit, which smooths jagged edges (supersampling), at a higher cost to your graphics card.",
       "choices": [
         { "label": "480p", "set": { "settings/resolution": "\"1\"" } },
         { "label": "720p", "set": { "settings/resolution": "\"1.5\"" } },
@@ -123,7 +123,7 @@
         { "label": "4K", "set": { "settings/resolution": "\"4.5\"" } },
         { "label": "Native", "set": { "settings/resolution": "\"native\"" } }
       ],
-      "defaults": { "settings/resolution": "\"1\"", "settings/renderer": "\"d3d11\"" },
+      "defaults": { "settings/resolution": "\"4.5\"", "settings/renderer": "\"d3d11\"" },
       "when": { "settings/renderer": "\"d3d11\"" }
     },
     {
@@ -212,7 +212,7 @@
         { "label": "Off", "set": { "settings/depth_texture": "\"0\"" } },
         { "label": "On", "set": { "settings/depth_texture": "\"1\"" } }
       ],
-      "defaults": { "settings/depth_texture": "\"0\"", "settings/renderer": "\"d3d11\"", "settings/resolution": "\"1\"" },
+      "defaults": { "settings/depth_texture": "\"0\"", "settings/renderer": "\"d3d11\"", "settings/resolution": "\"4.5\"" },
       "when": { "settings/renderer": "\"d3d11\"", "settings/resolution": "\"1\"" }
     },
     {
@@ -222,8 +222,19 @@
         { "label": "Off", "set": { "settings/stencil_alias": "\"0\"" } },
         { "label": "On", "set": { "settings/stencil_alias": "\"1\"" } }
       ],
-      "defaults": { "settings/stencil_alias": "\"0\"", "settings/renderer": "\"d3d11\"", "settings/resolution": "\"1\"" },
+      "defaults": { "settings/stencil_alias": "\"0\"", "settings/renderer": "\"d3d11\"", "settings/resolution": "\"4.5\"" },
       "when": { "settings/renderer": "\"d3d11\"", "settings/resolution": "\"1\"" }
+    },
+    {
+      "id": "texture_filtering", "label": "Mipmaps and anisotropic filtering", "group": "Experimental",
+      "help": "Uses the smaller texture versions the game supplies, so distant surfaces shimmer less; anisotropic filtering also keeps them sharp at an angle. Not checked against the console, and textures without them look the same.",
+      "choices": [
+        { "label": "Off", "set": { "settings/texture_filtering": "\"0\"" } },
+        { "label": "Mipmaps", "set": { "settings/texture_filtering": "\"mips\"" } },
+        { "label": "Mipmaps + 8x anisotropic", "set": { "settings/texture_filtering": "\"aniso\"" } }
+      ],
+      "defaults": { "settings/texture_filtering": "\"0\"", "settings/renderer": "\"d3d11\"" },
+      "when": { "settings/renderer": "\"d3d11\"" }
     },
     {
       "id": "direct_present", "label": "Shared GPU presentation", "group": "Experimental",

@@ -10,6 +10,91 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-11 30 fps flip-pacing trial
+
+**Question.** Can the framework's opt-in flip hold (`RECOMP_FLIP_PACING=1`)
+serve as a launcher "lock to 30 fps" option?
+
+**Setup.** Generation `20261211-182357-1ba3179b`, executable `c252f3b2…`,
+North American retail. D3D11 at scale 1 (480p), GPU vertex programs and
+texture decoding, asynchronous visibility, shader cache off, VSync on,
+HUD-safe near plane, audio on, one guest CPU, `RECOMP_RASTER_THREADS=12`,
+legacy readiness, `bench.py --scene movement`. Three alternating runs: off,
+lock, off. By the user's direction, campaigns are capped at three runs
+without further approval, so this is a smoke below the AGENTS
+three-runs-per-variant comparison, not a performance result. A fourth run
+was stopped as it started and is excluded. Results are local under
+`analysis\bench\flip-pacing-aba-20261211`.
+
+| Run | Pacing | World at | Stationary flips/s | Movement flips/s | Movement p50 / p99 ms | Movement whole-frame changes/s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | off | 88.26 s | 39.27 | 86.07 | 11.76 / 19.74 | 86.10 |
+| 2 | lock | 88.37 s | 41.23 | 84.11 | 12.00 / 20.33 | 84.13 |
+| 3 | off | 88.05 s | 38.78 | 83.62 | 12.21 / 19.87 | 83.65 |
+
+These are flips and whole-picture hash changes, not reviewed distinct world
+frames.
+
+- **Observation: the title requests 30 Hz presentation.** All 9,830 swaps
+  the hold recorded in run 2 carried presentation interval 2, with none at
+  0, 1 or 3 and none without the swap NOP. This is the first direct reading
+  of the swap interval. It supports the earlier hypothesis of a 30 Hz native
+  rate, as the title's request; it does not show that its simulation steps
+  at 30 Hz.
+- **Observation: the hold did not pace the title.** It engaged 1,516 times
+  (40.2 s held in total) with no timeouts or clock stops, while the paced
+  vblank ran at 60 Hz (15.5–18.1 ms gaps). Flip rate and spacing stayed
+  within the off runs' range, and the whole picture still changed on almost
+  every flip.
+- **Hypothesis, from the source, not instrumented:**
+  `xbox_FlipHoldStall` releases a pending hold without waiting when a second
+  `FLIP_STALL` is reached in the same walk, and holds are polled only between
+  walks. If the title queues several frames per walk, only the last is held.
+  Counting those unpolled releases would test this. See
+  [UPSTREAM](UPSTREAM.md#further-investigation-and-standalone-follow-up).
+- **Decision:** `RECOMP_FLIP_PACING=1` does not lock this title at 30 fps,
+  so no frame-rate option was added to the launchers.
+- **Operator observation, bloom:** the user watched runs 2 and 3 and saw
+  correct bloom in the intro mission, unlike the user's usual play. Run 3 had
+  pacing off, so pacing does not explain it. The user's saved launcher
+  settings select a 4.5x internal resolution and (after the version 4
+  migration) the shader cache, while these runs used scale 1 with the cache
+  off. Hypothesis: scaling the glow/downsample chain (the open question in
+  [NEXTSTEPS](NEXTSTEPS.md#b-internal-upscaling-for-4k-opening-movies-validated-gameplay-pending)
+  item 3) or the cache. Run 1 was not watched.
+- **Bloom isolation (two runs, same settings otherwise; local under
+  `analysis\bench\bloom-isolate-20261211`):** 480p with the cache on, then
+  4.5x (2880x2160) with the cache off and shared presentation. Both reached
+  the world (88.09 and 88.49 s), and the user saw correct bloom in both. The
+  cache-on run used the user's existing cache directory but compiled all 32
+  combiner shaders, with no hits, so the November cache entries do not match
+  this build. Neither scale alone nor the cache explains the user's usual bad
+  bloom. Remaining hypotheses, untested: the v0.19 rebase built earlier the
+  same day (#359 changed fixed-function inline batch routing and the D24
+  depth-sampling refusal), the user's save or in-game options, launcher-only
+  settings, or scenes the scripted route does not reach. The user then
+  reported last seeing the bad bloom on v0.18 builds, which favours the
+  rebase. No v0.18 run with these settings was made, so this is not
+  established.
+- **Default change (user decision, 2026-12-11):** both launchers now
+  default to 2160p (`RECOMP_GPU_SCALE=4.5`, shared presentation on). The
+  evidence is the earlier integrated 4.5x bring-up and the 4.5x run above;
+  G4/G5, a VRAM budget and slower graphics cards remain unvalidated. Saved
+  explicit choices are kept, and the executable and benchmarks keep scale 1.
+
+**Unexplained load stall at four raster threads.** An earlier attempt with
+the same settings but `RECOMP_RASTER_THREADS=4` stopped drawing 64.5 s into
+both attempts (a run and its retry, pacing off), during the tutorial load.
+Where 12-thread runs read to the end of the archive (`0xC0000011`), these
+saw a sequential read from `0x002F343A` return `STATUS_UNSUCCESSFUL`
+(`0xC0000001`). Afterwards the title only cleared the screen at about 850
+flips/s, with an unchanging picture, until the 240 s timeout. Eight later
+12-thread runs reached the world at 87.8–88.4 s: a smoke-configuration
+control, four single-difference checks, and the three runs above. The thread
+count is the only remaining configuration difference; the cause is not
+established. The host error behind the status is logged only by a
+compiled-out `XBOX_TRACE`.
+
 ## 2026-12-11 v0.19 regeneration
 
 Generation `20261211-182357-1ba3179b` was produced by the v0.19.0 toolkit
