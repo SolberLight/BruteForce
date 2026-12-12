@@ -205,6 +205,7 @@ static void report_device_identity(D3D_FEATURE_LEVEL feature_level)
 static struct {
     unsigned draws, xdraws, tris, uploads, rtt, clears, readbacks, ps_compiles, flips;
     unsigned overlap_rtt;       /* a texture inside a surface but not at its start */
+    unsigned region_rtt;        /* ... sampled from a GPU copy of its sub-rectangle */
     unsigned vdraws, vraw, vfall, kup, kskip;  /* draw_vsh: drawn, raw streams, CPU, constants */
     unsigned tex_gpu, tex_cpu, tex_bc, tex_direct, tex_pitch;
     unsigned tex_unsupported, tex_unsupported_hits;
@@ -213,9 +214,39 @@ static struct {
     unsigned guest_uploads, guest_conflicts;
     unsigned present_shared, present_busy;
     unsigned readback_coherent, work_batches, work_waits;
+    unsigned mip_bindings, mip_declared, mip_filtered, mip_reachable, mip_sampled;
+    unsigned mip_uploads;
     uint64_t tex_approx_hash_bytes;
     double readback_ms;
 } s_st;
+
+/* Distinct texture addresses seen by the mip census in one report window. */
+#define MIP_CENSUS_SLOTS 4096u
+typedef struct {
+    uint32_t key[MIP_CENSUS_SLOTS];     /* address + 1; zero is empty */
+    unsigned count, overflow;
+} MipCensusSet;
+static MipCensusSet s_mip_declared_set, s_mip_reachable_set;
+
+static void mip_census_note(MipCensusSet *set, uint32_t offset)
+{
+    uint32_t key = offset + 1u, slot;
+    unsigned probe;
+    if (!key)
+        return;
+    slot = (key * 2654435761u) & (MIP_CENSUS_SLOTS - 1u);
+    for (probe = 0; probe < MIP_CENSUS_SLOTS / 2; ++probe) {
+        uint32_t *entry = &set->key[(slot + probe) & (MIP_CENSUS_SLOTS - 1u)];
+        if (*entry == key)
+            return;
+        if (!*entry) {
+            *entry = key;
+            set->count++;
+            return;
+        }
+    }
+    set->overflow++;
+}
 
 static unsigned s_q_reads;
 static double s_q_wait_ms;
@@ -325,7 +356,7 @@ static void stats_flip(void)
     if (now - last >= 10000.0) {
         fprintf(stderr, "[GPU-D3D11] %u flips: %u draws (%u extended, %u vertex programs"
                         " [%u raw], %u back to the CPU), %u triangles, %u uploads,"
-                        " %u render-to-texture, %u overlapping, %u clears, %u pixel shaders"
+                        " %u render-to-texture, %u overlapping (%u region copies), %u clears, %u pixel shaders"
                         " compiled, constants %u uploaded %u skipped, readback %.2f ms/flip,"
                         " %u visibility reads waiting %.1f ms, %u reports written"
                         " asynchronously (%u polls found one pending),"
@@ -338,7 +369,7 @@ static void stats_flip(void)
                         " readback copies %u coherent %u, GPU batches %u waits %u,"
                         " %llu approximate texture-hash bytes\n",
                 s_st.flips, s_st.draws, s_st.xdraws, s_st.vdraws, s_st.vraw, s_st.vfall,
-                s_st.tris, s_st.uploads, s_st.rtt, s_st.overlap_rtt, s_st.clears,
+                s_st.tris, s_st.uploads, s_st.rtt, s_st.overlap_rtt, s_st.region_rtt, s_st.clears,
                 s_st.ps_compiles, s_st.kup, s_st.kskip,
                 s_st.flips ? s_st.readback_ms / s_st.flips : 0.0,
                 s_q_reads, s_q_wait_ms, s_rep_written, s_rep_flushes,
@@ -350,8 +381,20 @@ static void stats_flip(void)
                 s_st.present_shared, s_st.present_busy,
                 s_st.readbacks, s_st.readback_coherent, s_st.work_batches, s_st.work_waits,
                 (unsigned long long)s_st.tex_approx_hash_bytes);
+        if (s_tex_mips && s_st.mip_bindings)
+            fprintf(stderr, "[GPU-MIPS] census over %u flips: %u sampled bindings,"
+                            " %u declare lower levels (%u textures), %u request mip"
+                            " filtering, %u can reach a lower level (%u textures),"
+                            " %u expose one, %u multi-level uploads%s\n",
+                    s_st.flips, s_st.mip_bindings, s_st.mip_declared,
+                    s_mip_declared_set.count, s_st.mip_filtered, s_st.mip_reachable,
+                    s_mip_reachable_set.count, s_st.mip_sampled, s_st.mip_uploads,
+                    s_mip_declared_set.overflow || s_mip_reachable_set.overflow
+                        ? " (distinct-texture table full; counts are lower bounds)" : "");
         if (g_bruteforce_perf_counters_enabled)
             report_detailed_perf();
+        memset(&s_mip_declared_set, 0, sizeof s_mip_declared_set);
+        memset(&s_mip_reachable_set, 0, sizeof s_mip_reachable_set);
         s_q_reads = 0;
         s_q_wait_ms = 0.0;
         s_rep_written = s_rep_flushes = 0;
@@ -2771,19 +2814,52 @@ static void report_texture_copy_failure(GuestCopyResult result, uint32_t va,
     }
 }
 
+/* Reports each texture address and reason once, up to 32 reports, so one
+ * frequently drawn texture cannot use up the log. */
 static void mip_fallback(const char *reason, const Nv2aTexture *t, unsigned stage)
 {
+    static struct { uint32_t offset; const char *reason; } seen[32];
     static unsigned reports;
-    if (reports++ < 32)
-        fprintf(stderr, "[GPU-MIPS] stage %u texture 0x%08X format 0x%02X: %s%s\n",
-                stage, t->offset, t->color, reason,
-                reports == 32 ? " (further mip fallback reports suppressed)" : "");
+    unsigned i;
+    for (i = 0; i < reports; ++i)
+        if (seen[i].offset == t->offset && seen[i].reason == reason)
+            return;
+    if (reports == 32)
+        return;
+    seen[reports].offset = t->offset;
+    seen[reports].reason = reason;
+    reports++;
+    fprintf(stderr, "[GPU-MIPS] stage %u texture 0x%08X format 0x%02X: %s%s\n",
+            stage, t->offset, t->color, reason,
+            reports == 32 ? " (further mip fallback reports suppressed)" : "");
 }
 
 static int mip_filter_requested(uint32_t filter)
 {
     uint32_t min_filter = (filter >> 16) & 0xFFu;
     return min_filter >= 3 && min_filter <= 6;
+}
+
+/* Counts one sampled binding for the periodic [GPU-MIPS] census. */
+static void mip_census(const Nv2aTexture *t, uint32_t control0, unsigned exposed_levels)
+{
+    unsigned flags;
+    if (!s_tex_mips)
+        return;
+    flags = gpu_texture_mip_census(t->filter, control0, t->levels, exposed_levels);
+    s_st.mip_bindings++;
+    if (flags & GPU_MIP_DECLARED) {
+        s_st.mip_declared++;
+        mip_census_note(&s_mip_declared_set, t->offset);
+    }
+    if (flags & GPU_MIP_FILTERED)
+        s_st.mip_filtered++;
+    if (flags & GPU_MIP_REACHABLE) {
+        s_st.mip_reachable++;
+        mip_census_note(&s_mip_reachable_set, t->offset);
+    }
+    if (flags & GPU_MIP_SAMPLED)
+        s_st.mip_sampled++;
 }
 
 typedef enum {
@@ -2967,17 +3043,127 @@ static ID3D11ShaderResourceView *snapshot_bound_surface(Surf *s)
     return s->sample_copy_srv;
 }
 
+/* Per-stage copies of texture sub-rectangles of colour surfaces. A draw may
+ * sample different regions at different stages, so each stage has its own
+ * destination. */
+#define REGION_COPY_STAGES 4
+static struct {
+    ID3D11Texture2D *tex;
+    ID3D11ShaderResourceView *srv;
+    UINT w, h;
+    DXGI_FORMAT format;
+} s_region_copy[REGION_COPY_STAGES];
+
+/* Where a linear texture with the surface's pitch and pixel size starts
+ * inside surface s, in guest pixels; zero if it is not wholly inside. */
+static int surface_texture_region(const Surf *s, const Nv2aTexture *t,
+                                  uint32_t *x, uint32_t *y)
+{
+    uint64_t delta, x_bytes;
+    if (t->offset < s->va || t->pitch != s->pitch || !s->pitch ||
+        !((s->bpp == 4 && (t->color == 0x12 || (t->color == 0x2E && !s_depth_texture))) ||
+          (s->bpp == 2 && t->color == 0x11)))
+        return 0;
+    delta = (uint64_t)t->offset - s->va;
+    *y = (uint32_t)(delta / s->pitch);
+    x_bytes = delta % s->pitch;
+    if (x_bytes % s->bpp)
+        return 0;
+    *x = (uint32_t)(x_bytes / s->bpp);
+    return *x <= s->w && t->width <= s->w - *x &&
+           *y <= s->h && t->height <= s->h - *y;
+}
+
+/* An ordered GPU copy of the physical pixels behind guest rectangle
+ * (x, y, t->width, t->height) of surface s, for sampling at one stage. */
+static ID3D11ShaderResourceView *copy_surface_region(Surf *s, const Nv2aTexture *t,
+                                                     uint32_t x, uint32_t y, unsigned stage)
+{
+    D3D11_TEXTURE2D_DESC desc;
+    D3D11_BOX box;
+    UINT px0 = (UINT)scale_edge(x, s->w, s->pw), py0 = (UINT)scale_edge(y, s->h, s->ph);
+    UINT px1 = (UINT)scale_edge(x + t->width, s->w, s->pw);
+    UINT py1 = (UINT)scale_edge(y + t->height, s->h, s->ph);
+    HRESULT hr;
+
+    if (stage >= REGION_COPY_STAGES || !s->pw || !s->ph)
+        return NULL;
+    /* A downscaled sliver keeps at least one physical texel. */
+    if (px1 <= px0) {
+        if (px0 >= s->pw)
+            px0 = s->pw - 1;
+        px1 = px0 + 1;
+    }
+    if (py1 <= py0) {
+        if (py0 >= s->ph)
+            py0 = s->ph - 1;
+        py1 = py0 + 1;
+    }
+    if (px1 > s->pw || py1 > s->ph)
+        return NULL;
+    ID3D11Texture2D_GetDesc(s->tex, &desc);
+    if (!s_region_copy[stage].tex || s_region_copy[stage].w != px1 - px0 ||
+        s_region_copy[stage].h != py1 - py0 || s_region_copy[stage].format != desc.Format) {
+        if (s_region_copy[stage].srv)
+            ID3D11ShaderResourceView_Release(s_region_copy[stage].srv);
+        if (s_region_copy[stage].tex)
+            ID3D11Texture2D_Release(s_region_copy[stage].tex);
+        s_region_copy[stage].srv = NULL;
+        s_region_copy[stage].tex = NULL;
+        desc.Width = px1 - px0;
+        desc.Height = py1 - py0;
+        desc.MipLevels = 1;
+        desc.ArraySize = 1;
+        desc.SampleDesc.Count = 1;
+        desc.SampleDesc.Quality = 0;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        desc.CPUAccessFlags = 0;
+        desc.MiscFlags = 0;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        hr = ID3D11Device_CreateTexture2D(s_dev, &desc, NULL, &s_region_copy[stage].tex);
+        if (SUCCEEDED(hr))
+            hr = ID3D11Device_CreateShaderResourceView(
+                s_dev, (ID3D11Resource *)s_region_copy[stage].tex, NULL,
+                &s_region_copy[stage].srv);
+        if (FAILED(hr)) {
+            gpu_d3d11_check_device(s_dev, hr, "creating color alias region copy");
+            fprintf(stderr, "[GPU-D3D11] color alias region copy creation failed 0x%08lX\n",
+                    (unsigned long)hr);
+            if (s_region_copy[stage].tex)
+                ID3D11Texture2D_Release(s_region_copy[stage].tex);
+            s_region_copy[stage].tex = NULL;
+            return NULL;
+        }
+        s_region_copy[stage].w = desc.Width;
+        s_region_copy[stage].h = desc.Height;
+        s_region_copy[stage].format = desc.Format;
+    }
+    box.left = px0; box.top = py0; box.front = 0;
+    box.right = px1; box.bottom = py1; box.back = 1;
+    if (s == s_cur)
+        ID3D11DeviceContext_OMSetRenderTargets(s_ctx, 0, NULL, NULL);
+    ID3D11DeviceContext_CopySubresourceRegion(s_ctx, (ID3D11Resource *)s_region_copy[stage].tex,
+                                              0, 0, 0, 0, (ID3D11Resource *)s->tex, 0, &box);
+    if (s == s_cur)
+        ID3D11DeviceContext_OMSetRenderTargets(s_ctx, 1, &s->rtv,
+                                              s_cur_depth ? s_cur_depth->dsv : NULL);
+    return s_region_copy[stage].srv;
+}
+
 /* A GPU-owned overlap may not be read from stale guest bytes. An exact,
  * layout-compatible surface can be sampled after reconciling its guest
- * shadow; the currently bound target needs a separate ordered GPU copy. */
+ * shadow; the currently bound target needs a separate ordered GPU copy. A
+ * linear texture wholly inside one surface, with its pitch and pixel size,
+ * is sampled from a GPU copy of that sub-rectangle. */
 static int color_texture_alias(const Nv2aTexture *t, int cube,
                                const GpuTextureLayout *layout,
-                               ID3D11ShaderResourceView **view)
+                               unsigned stage, ID3D11ShaderResourceView **view)
 {
     uint64_t start = t->offset, end = start + layout->span, phys = 0;
     int physical = physical_range(start, layout->span, &phys);
     int i, overlaps = 0, dirty_overlap = 0;
-    Surf *exact = NULL;
+    Surf *exact = NULL, *region = NULL;
+    uint32_t region_x = 0, region_y = 0;
     static unsigned rejected;
 
     *view = NULL;
@@ -3020,7 +3206,10 @@ static int color_texture_alias(const Nv2aTexture *t, int cube,
                               (t->color == 0x2E && !s_depth_texture))) ||
              (s->bpp == 2 && t->color == 0x11)))
             exact = s;
-        else {
+        else if (!cube && !region && surface_texture_region(s, t, &region_x, &region_y)) {
+            region = s;
+            s_st.overlap_rtt++;
+        } else {
             s_st.overlap_rtt++;
             if (s->gpu_dirty)
                 goto reject;
@@ -3038,6 +3227,21 @@ static int color_texture_alias(const Nv2aTexture *t, int cube,
         if (!*view)
             goto reject;
         s_st.rtt++;
+        return 1;
+    }
+    if (region && !exact && overlaps == 1) {
+        if (s_tex_strict_bounds) {
+            GpuTextureLayout base;
+            uint32_t remaining;
+            uint64_t id = xbox_GuestBoundsIdentity(t->offset, &remaining);
+            if (!gpu_texture_layout(t, 1, 0, &base) || !id || base.span > remaining)
+                goto reject;
+        }
+        *view = copy_surface_region(region, t, region_x, region_y, stage);
+        if (!*view)
+            goto reject;
+        s_st.rtt++;
+        s_st.region_rtt++;
         return 1;
     }
     if (dirty_overlap)
@@ -3124,7 +3328,7 @@ static ID3D11ShaderResourceView *get_texture(const Nv2aTexture *t, int cube, uns
                         " faces=%d levels=%u\n", t->color, t->width, t->height, faces, t->levels);
         return NULL;
     }
-    alias_result = color_texture_alias(t, cube, &layout, &alias);
+    alias_result = color_texture_alias(t, cube, &layout, stage, &alias);
     if (alias_result < 0) {
         s_texture_hard_reject = 1;
         return NULL;
@@ -3373,6 +3577,8 @@ static ID3D11ShaderResourceView *get_texture(const Nv2aTexture *t, int cube, uns
     }
     e->palette_hash = palette_hash;
     e->hash = h; e->gen = s_gen;
+    if (layout.levels > 1)
+        s_st.mip_uploads++;
     if (approximate)
         free(snapshot);
     else
@@ -4043,10 +4249,12 @@ static void d3d_draw(const Nv2aSurface *s, const Nv2aBatch *b)
         srv = get_texture(b->texture, 0, 0, &tw, &th, &mip_levels);
         if (!srv && (s_texture_hard_reject || required_depth_alias(b->texture, 0)))
             return;
-        if (srv)
+        if (srv) {
             ss = get_required_sampler(b->texture->addr_u, b->texture->addr_v,
                                       b->texture->filter, nv2a_backend_reg(0x1B0C),
                                       mip_levels);
+            mip_census(b->texture, nv2a_backend_reg(0x1B0C), mip_levels);
+        }
     }
     memset(&c, 0, sizeof c);
     c.surf[0] = (float)s_cur->w; c.surf[1] = (float)s_cur->h;
@@ -4180,6 +4388,7 @@ static int xdraw_prepare(const Nv2aSurface *s, const Nv2aXBatch *b)
         ss[st] = get_required_sampler(b->tex[st].addr_u, b->tex[st].addr_v,
                                       b->tex[st].filter,
                                       nv2a_backend_reg(0x1B0C + st * 0x40), mip_levels);
+        mip_census(&b->tex[st], nv2a_backend_reg(0x1B0C + st * 0x40), mip_levels);
         c.texinfo[st][0] = 1.0f / tw;
         c.texinfo[st][1] = 1.0f / th;
     }

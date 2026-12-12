@@ -3075,6 +3075,83 @@ static int test_pipeline_guest_coherence(const char *mode)
     return 1;
 }
 
+/* A linear texture wholly inside a GPU-owned colour surface, with its pitch,
+ * starting after the first byte (the glow chain samples its bright pass this
+ * way, skipping letterbox rows). It is sampled from a copy of that
+ * sub-rectangle, at each stage separately, and drawn rather than rejected. */
+static int test_color_region_alias(void)
+{
+    const uint32_t pitch = B_SIZE * 4, black = 0xFF000000u, red = 0xFFFF0000u;
+    const uint32_t blue = 0xFF0000FFu;
+    uint32_t src = xbox_ContiguousAlloc(B_SIZE * B_SIZE * 4, 4096);
+    uint32_t dst = xbox_ContiguousAlloc(B_SIZE * B_SIZE * 4, 4096);
+    uint32_t vb = xbox_ContiguousAlloc(4096, 4096);
+    Nv2aTexture t = {0}, u;
+    ID3D11ShaderResourceView *view, *other;
+    unsigned levels;
+    uint32_t color;
+    int strict = getenv("RECOMP_GPU_TEXTURE_BOUNDS") &&
+                 strcmp(getenv("RECOMP_GPU_TEXTURE_BOUNDS"), "1") == 0;
+
+    REQUIRE(src && dst && vb, "allocate region alias surfaces");
+    if (strict)
+        REQUIRE(xbox_GuestBoundsRegister(src, B_SIZE * B_SIZE * 4) &&
+                xbox_GuestBoundsRegister(dst, B_SIZE * B_SIZE * 4),
+                "register region alias surface bounds");
+    identity_matrix();
+    surface(src, B_SIZE, 0);
+    clear_rect(0, 0, B_SIZE - 1, B_SIZE - 1);
+    clear(0xF0, black, 0);
+    clear_rect(8, 16, 23, 31);                       /* red 16x16 block at (8, 16) */
+    clear(0xF0, red, 0);
+    clear_rect(40, 40, 47, 47);                      /* blue 8x8 block at (40, 40) */
+    clear(0xF0, blue, 0);
+    clear_rect(0, 0, B_SIZE - 1, B_SIZE - 1);
+
+    t.offset = src + 16 * pitch + 8 * 4; t.width = t.height = 16; t.pitch = pitch;
+    t.color = 0x12;
+    view = bruteforce_d3d11_test_texture(&t, 0, 0, &levels);
+    REQUIRE(view && bruteforce_test_srv_pixel(view, 0, 0, &color) && color == red &&
+            bruteforce_test_srv_pixel(view, 15, 15, &color) && color == red,
+            "the bound target's sub-rectangle is copied at its offset");
+    u = t;
+    u.offset = src + 15 * pitch + 7 * 4;
+    u.width = u.height = 4;                          /* texel (3, 3) is red at scale 1 or 2 */
+    other = bruteforce_d3d11_test_texture(&u, 0, 1, &levels);
+    REQUIRE(other && bruteforce_test_srv_pixel(other, 0, 0, &color) && color == black &&
+            bruteforce_test_srv_pixel(other, 3, 3, &color) && color == red,
+            "a second region keeps the row and column offsets");
+    REQUIRE(bruteforce_test_srv_pixel(view, 15, 15, &color) && color == red,
+            "a region copied for another stage does not replace this stage's copy");
+    u.offset = src + 40 * pitch + 40 * 4;
+    u.width = u.height = 8;
+    other = bruteforce_d3d11_test_texture(&u, 0, 1, &levels);
+    REQUIRE(other && bruteforce_test_srv_pixel(other, 4, 4, &color) && color == blue,
+            "a stage's region copy follows a new offset and size");
+    u.offset = src + 60 * pitch + 60 * 4;
+    REQUIRE(!bruteforce_d3d11_test_texture(&u, 0, 1, &levels),
+            "a region extending past the surface is still rejected");
+    u.offset = src + 16 * pitch + 8 * 4 + 2;
+    u.width = u.height = 4;
+    REQUIRE(!bruteforce_d3d11_test_texture(&u, 0, 1, &levels),
+            "a region not aligned to a pixel is still rejected");
+
+    surface(dst, B_SIZE, 0);
+    clear(0xF0, black, 0);
+    texture_linear_stage(0, t.offset, 16, 16, pitch, 0x12);
+    combiners(1);
+    sample_quad(2, 2, 8.0f, 8.0f, vb);
+    REQUIRE(bruteforce_d3d11_test_readback(dst) &&
+            ((uint32_t *)guest(dst))[5 * B_SIZE + 5] == red,
+            "a draw sampling a surface region is drawn, not rejected");
+    if (strict) {
+        REQUIRE(xbox_GuestBoundsUnregister(src) && xbox_GuestBoundsUnregister(dst),
+                "unregister region alias surface bounds");
+    }
+    puts("color surface region aliases verified");
+    return 1;
+}
+
 static int test_color_texture_aliases(void)
 {
     uint32_t prefix = xbox_ContiguousAlloc(4096, 4096);
@@ -3852,7 +3929,7 @@ int main(int argc, char **argv)
     if (strstr(argv[2], "shader-diag-event"))
         bruteforce_d3d11_test_fail("vsh-event", 1);
     if (strstr(argv[2], "color-alias"))
-        return test_color_texture_aliases() ? 0 : 1;
+        return test_color_texture_aliases() && test_color_region_alias() ? 0 : 1;
     if (strstr(argv[2], "texture-lifetime")) {
         int strict = getenv("RECOMP_GPU_TEXTURE_BOUNDS") &&
                      strcmp(getenv("RECOMP_GPU_TEXTURE_BOUNDS"), "1") == 0;

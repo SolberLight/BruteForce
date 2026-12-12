@@ -137,6 +137,17 @@
       "when": { "settings/renderer": "\"d3d11\"" }
     },
     {
+      "id": "texture_filtering", "label": "Mipmaps and anisotropic filtering", "group": "Graphics",
+      "help": "Uses the smaller texture versions the game supplies for most world textures, so distant surfaces shimmer less; anisotropic filtering also keeps them sharp at an angle. Mipmaps are on by default. Not yet checked against the console.",
+      "choices": [
+        { "label": "Mipmaps", "set": { "settings/texture_filtering": "\"mips\"" } },
+        { "label": "Mipmaps + 8x anisotropic", "set": { "settings/texture_filtering": "\"aniso\"" } },
+        { "label": "Off", "set": { "settings/texture_filtering": "\"0\"" } }
+      ],
+      "defaults": { "settings/texture_filtering": "\"mips\"", "settings/renderer": "\"d3d11\"" },
+      "when": { "settings/renderer": "\"d3d11\"" }
+    },
+    {
       "id": "gpu_vsh", "label": "Vertex programs", "group": "Graphics", "advanced": true,
       "help": "Runs them on your graphics card. CPU is for comparison.",
       "choices": [
@@ -224,17 +235,6 @@
       ],
       "defaults": { "settings/stencil_alias": "\"0\"", "settings/renderer": "\"d3d11\"", "settings/resolution": "\"4.5\"" },
       "when": { "settings/renderer": "\"d3d11\"", "settings/resolution": "\"1\"" }
-    },
-    {
-      "id": "texture_filtering", "label": "Mipmaps and anisotropic filtering", "group": "Experimental",
-      "help": "Uses the smaller texture versions the game supplies, so distant surfaces shimmer less; anisotropic filtering also keeps them sharp at an angle. Not checked against the console, and textures without them look the same.",
-      "choices": [
-        { "label": "Off", "set": { "settings/texture_filtering": "\"0\"" } },
-        { "label": "Mipmaps", "set": { "settings/texture_filtering": "\"mips\"" } },
-        { "label": "Mipmaps + 8x anisotropic", "set": { "settings/texture_filtering": "\"aniso\"" } }
-      ],
-      "defaults": { "settings/texture_filtering": "\"0\"", "settings/renderer": "\"d3d11\"" },
-      "when": { "settings/renderer": "\"d3d11\"" }
     },
     {
       "id": "direct_present", "label": "Shared GPU presentation", "group": "Experimental",

@@ -165,7 +165,9 @@ def test_launcher_maps_every_setting_and_preserves_unrelated_environment():
     assert defaults["RECOMP_GPU_STENCIL_ALIAS"] == "0"
     assert defaults["RECOMP_GPU_ZPASS"] == "async"
     assert defaults["RECOMP_PROGRAM_NEAR_ZERO"] == "hud"
-    assert (defaults["RECOMP_GPU_MIPS"], defaults["RECOMP_GPU_ANISO"]) == ("0", "0")
+    assert (defaults["RECOMP_GPU_MIPS"], defaults["RECOMP_GPU_ANISO"]) == ("1", "0")
+    off = launcher.game_environment({"texture_filtering": "0"}, {})
+    assert (off["RECOMP_GPU_MIPS"], off["RECOMP_GPU_ANISO"]) == ("0", "0")
     mips = launcher.game_environment({"texture_filtering": "mips"}, {"RECOMP_GPU_ANISO": "1"})
     assert (mips["RECOMP_GPU_MIPS"], mips["RECOMP_GPU_ANISO"]) == ("1", "0")
     native = launcher.game_environment({"resolution": "native", "direct_present": "0"}, {})

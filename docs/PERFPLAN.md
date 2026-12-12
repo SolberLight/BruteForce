@@ -843,7 +843,8 @@ frames before scaled presentation and the mipmap fixtures below. Bounded
 integrated 4.5x attempt also reached movement without retry and produced
 reviewed representative gameplay frames, but it was not matched or
 continuously labeled. Its mip diagnostic found no additional levels declared
-for the observed tutorial texture. VRAM headroom, actual lower-level mip/LOD
+for the observed tutorial texture; a later census found that most world
+textures do declare and request them (FINDINGS, mip census). VRAM headroom, actual lower-level mip/LOD
 behavior and a native 4K display remain untested. G4 comparisons continue at
 scale 1. G5 requires
 the controlled 1080p/4K A/B/A campaign in
@@ -1007,9 +1008,11 @@ comparison path early.
   is startup-only, before backend registration and guest execution.
 - Treating Vulkan or D3D12 as a performance shortcut around guest PFB,
   semaphore, report or flip synchronization.
-- Mipmaps are an opt-in correctness experiment for the 4K target (NEXTSTEPS
-  B10), not an established performance win; other LOD-transition
-  enhancements stay deferred. Preserve the default scale-1 reference.
+- Mipmaps are a correctness feature for the 4K target (NEXTSTEPS B10), on
+  by default in the launchers since 2026-12-11 but off in the executable
+  and benchmarks; they are not an established performance win, and their
+  cost is unmeasured. Other LOD-transition enhancements stay deferred.
+  Preserve the default scale-1 reference.
 - MSAA and frame interpolation remain deferred. True widescreen is now a
   separate correctness workstream, not a performance optimization. The
   Phase 1–3 architecture makes all three possible, but none may be justified

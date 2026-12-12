@@ -145,6 +145,7 @@ def test_color_alias_validity_and_bound_target_snapshot(tmp_path, device, scale,
         RECOMP_GPU_TEXTURE_BOUNDS=strict)
     assert result.returncode == 0, result.stderr
     assert "color surface alias validity verified" in result.stdout
+    assert "color surface region aliases verified" in result.stdout
 
 
 def test_texture_bounds_option_rejects_invalid_values(tmp_path):

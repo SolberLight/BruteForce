@@ -166,6 +166,16 @@ D3D11 ([FINDINGS](FINDINGS.md#2026-12-11-cpu-black-mission-briefing-clear-rectan
 [UPSTREAM](UPSTREAM.md) item 55). The brightness difference that comparison
 found in the opening shots stays open in [NEXTSTEPS](NEXTSTEPS.md).
 
+That brightness difference was fixed the same day in the project's D3D11
+back end. A glow downsample pass in every briefing frame samples its bright
+pass's 320×240 surface from row 34 on, as a texture at `0x814EF300`; D3D11
+sampled render targets only from their first byte, so it rejected that draw
+(32 suppressed reports in every D3D11 run since at least 2026-11-11). D3D11
+now copies a texture's sub-rectangle from a single compatible surface, as
+Vulkan already did. In a paired re-run all 123 briefing frames match CPU
+within 10% in brightness, against 93 of 119 before
+([FINDINGS](FINDINGS.md#2026-12-11-d3d11-dropped-a-glow-pass-mip-census)).
+
 xboxrecomp v0.18.0 was released on 2026-11-20. The rebase preserves #286's
 RAM-mirror names in the external DSP. Its cached translation fallback remains
 for low image/stack names, which are not aliased, and for all low names when

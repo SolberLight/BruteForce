@@ -156,10 +156,12 @@ persistent pixel shader cache (on by default) and visibility reports
 a 2880x2160 rendered picture inside a 3840x2160 output. They do not add
 widescreen; true Hor+ is not implemented. A picture height above the
 output's is box-downsampled to fit, which acts as supersampling; there is no
-MSAA or FXAA option. The Experimental tab exposes
+MSAA or FXAA option. The Graphics tab also chooses mipmaps and anisotropic
+filtering. The Experimental tab exposes
 window clipping, programmable near-plane clipping, depth and stencil aliases,
-mipmaps and anisotropic filtering, and shared GPU presentation. The launcher defaults to Direct3D 11 at 2160p
+and shared GPU presentation. The launcher defaults to Direct3D 11 at 2160p
 (4K, `RECOMP_GPU_SCALE=4.5`, which turns on shared GPU presentation),
+mipmaps without anisotropy,
 asynchronous visibility reports and the shader cache, with experimental
 options off or using their existing defaults; existing saved choices are
 retained. Settings files from earlier launchers (settings version 4 or
@@ -741,11 +743,12 @@ selects the index. Both modes retain the same exact descriptor, allocation,
 source and palette checks. Other values reject D3D11 initialization. The
 linear path is not a compatibility fallback or a launcher setting.
 
-Guest mipmaps are an experimental D3D11/Vulkan switch. Anisotropy remains a
-separate D3D11-only enhancement. Both accept only `0` or `1` and default to
-`0`. The launcher's Experimental tab sets them through one choice: Off,
-Mipmaps (`RECOMP_GPU_MIPS=1`), or Mipmaps + 8x anisotropic (both `1`). Outside
-the launcher, set them directly:
+Guest mipmaps are a D3D11/Vulkan switch. Anisotropy remains a
+separate D3D11-only enhancement. Both accept only `0` or `1`; the executable
+and benchmarks default both to `0`. The launcher's Graphics tab sets them
+through one choice: Mipmaps (`RECOMP_GPU_MIPS=1`, the launcher default),
+Mipmaps + 8x anisotropic (both `1`), or Off. Neither is yet checked against
+the console. Outside the launcher, set them directly:
 
 ```powershell
 $env:RECOMP_GPU_MIPS = "1"      # upload and sample supported guest mip chains
@@ -762,8 +765,12 @@ LOD clamps and bias. This intentionally can differ from the CPU reference. No
 missing levels are generated; linear textures and render-target aliases remain
 at level zero. Depth/stencil aliases reject multi-level declarations.
 Unreadable or known-short chains may fall back to level zero if that is safe,
-otherwise they are rejected. `[GPU-MIPS]` reports these fallbacks,
-approximated or unknown filters, and Vulkan multi-level uploads;
+otherwise they are rejected. `[GPU-MIPS]` reports these fallbacks (once per
+texture and reason), approximated or unknown filters, and Vulkan multi-level
+uploads. On D3D11 it also prints a census with each 10-second statistics
+line: sampled bindings, how many declare lower levels, request mip filtering,
+can reach a lower level under their LOD clamps, and are given one, with
+distinct texture counts and multi-level uploads;
 `RECOMP_GPU_TEXLOG=1` reports D3D11 declared `levels` and the number
 `uploaded`. One stopped Vulkan legacy-navigation probe reached the wrong
 multiplayer menu but did upload one supplied six-level BC chain without a

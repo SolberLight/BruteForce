@@ -70,3 +70,30 @@ unsigned gpu_texture_filter_state(GpuTextureFilterState *state,
     }
     return warnings;
 }
+
+unsigned gpu_texture_mip_census(uint32_t filter, uint32_t control0,
+                                unsigned declared_levels, unsigned exposed_levels)
+{
+    uint32_t min = (filter >> 16) & 0xFFu;
+    unsigned flags = 0;
+
+    if (declared_levels > 1)
+        flags |= GPU_MIP_DECLARED;
+    if (min >= 3 && min <= 6)
+        flags |= GPU_MIP_FILTERED;
+    if (flags == (GPU_MIP_DECLARED | GPU_MIP_FILTERED)) {
+        /* Inverted clamps collapse to the maximum, as in the sampler. */
+        uint32_t max_lod = (control0 >> 6) & 0xFFFu;
+        if (max_lod > (declared_levels - 1) * 256u)
+            max_lod = (declared_levels - 1) * 256u;
+        if (max_lod)
+            flags |= GPU_MIP_REACHABLE;
+    }
+    if ((flags & GPU_MIP_REACHABLE) && exposed_levels > 1) {
+        GpuTextureFilterState state;
+        gpu_texture_filter_state(&state, filter, control0, exposed_levels, 1, 0);
+        if (state.max_lod > 0.0f)
+            flags |= GPU_MIP_SAMPLED;
+    }
+    return flags;
+}

@@ -10,6 +10,103 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-11 D3D11 dropped a glow pass; mip census
+
+Generation `20261211-182357-1ba3179b`, North American retail, one guest
+CPU, audio on, 12 raster threads, legacy readiness, `bench.py --scene
+movement`. Three runs in total, the campaign limit. Results are local under
+`analysis\bench\mip-census-20261211`, `region-alias-briefing-20261211` and
+`region-alias-briefing2-20261211`.
+
+### A glow downsample was dropped on D3D11
+
+**Observed.** Every D3D11 run that reached the world since at least
+2026-11-11 logged `color texture alias at 814EF300 is conflicting, ambiguous
+or unsafe; draw rejected` (32 reports, then suppressed); CPU and Vulkan runs
+did not. The existing CPU frame trace of the mission briefing
+(`cpu-briefing-trace-20261211`) shows what that address is. The glow's bright
+pass draws rows 34–204 of a 320×240 surface at `0x814E4900` (pitch 1280).
+The next pass, an additive 48-triangle draw into the 160×120 glow surface,
+samples a 320×170 linear A8R8G8B8 texture at `0x814EF300`. That is
+34 × 1280 bytes into the 320×240 surface: the bright pass's output without
+the letterbox rows. The D3D11 back end sampled a render target only when a
+texture started at the surface's first byte, and rejected the whole draw when
+a texture lay inside a GPU-written surface at an offset. Vulkan already
+copies such a sub-rectangle.
+
+**Fix.** `src/gpu/d3d11_backend.c` now treats a linear texture that lies
+wholly inside one tracked surface, with the surface's pitch, a compatible
+pixel size and a pixel-aligned start, as a region alias. It copies those
+physical pixels (scaled at internal resolutions) into a per-stage texture
+and samples that. Overlaps of several surfaces, other pitches, partial
+containment and conflicting guest writes are rejected as before. The
+`gpu-color-alias` fixture now also checks offsets, per-stage copies, a bound
+target, rejection of regions past the surface or between pixels, and that
+the draw is made (WARP and hardware, scale 1 and 2, strict bounds on and
+off). It fails without the change. The whole D3D11 suite passes (394 cases
+with hardware enabled).
+
+**Retail result** (executable `3f7d32dc…`, D3D11 at scale 1, the options of
+the earlier matched comparison; two runs, the second with every flip
+captured from 55 s): no alias rejections. In the first run, 615 region copies
+were made between the tutorial load and the world (flip 9908), and none in
+gameplay, so this pass belongs to the letterboxed briefing. Pairing the
+second run's captures with the existing CPU capture by vertex-constant hash,
+as before:
+
+| D3D11 capture | Pairs | Within 10% brightness | Fly-over pairs | Fly-over mean luma, CPU / D3D11 | Fly-over pixels over 8/255 (median) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| before (`briefing-0053-compare`) | 119 | 93 | 26 | 84.6 / 32.5 | 70.4% |
+| with the fix | 123 | 123 | 22 | 85.1 / 85.2 | 40.0% |
+
+A side-by-side review of one fly-over pair (CPU flip 6159) shows the same
+soft glow on CPU and on fixed D3D11, and a darker image without it on the
+old D3D11 capture. The remaining pixel differences in these shots have not
+been reviewed one by one; wind-moved grass and effects differ throughout the
+briefing.
+
+**Conclusion.** The 2.5–3 times brightness difference in the fly-over shots
+was the missing D3D11 pass, not the depth-sampled bright pass, which was the
+leading hypothesis. The CPU and D3D11 renderers now agree in brightness
+throughout the paired briefing. Whether either matches hardware is still
+not established; no xemu or hardware frame of these shots exists. The fix was
+not run at 4.5x on retail (the run limit); the scale-2 fixture covers the
+scaled copy.
+
+### Mip census
+
+A new `[GPU-MIPS] census` line (D3D11, printed with the stats when
+`RECOMP_GPU_MIPS=1`) counts sampled texture bindings that declare lower
+levels, request mip filtering, can reach a lower level under their
+CONTROL0 clamps, and are given one by the back end. One run with the
+launcher's 2160p and Mipmaps + 8x anisotropic settings (executable
+`3a06f374…`, before the alias fix), world at 88.4 s:
+
+- In world windows, 45–82% of sampled bindings (265,219–522,769 per
+  10-second window) declare lower levels, request mip filtering and allow a
+  lower level; 69–221 distinct textures per window. All of them were given
+  their uploaded chain; 204 multi-level uploads happened at the tutorial load,
+  then the cache served them.
+- Menus, movies and the briefing sample no declared chain; their few mip
+  filter requests are on single-level textures such as the tutorial panel
+  (`0x81CBFA00`).
+- No sampler warning (unknown filter, inverted clamps, clamped bias) and no
+  capped or unreadable chain was reported.
+
+So the title supplies and requests mip chains for most world textures, and
+without `RECOMP_GPU_MIPS=1` they are sampled at level zero only. The earlier
+4.5x report, that the observed texture "declared no additional levels", came
+from that one panel texture using up all 32 fallback reports; the reports are
+now limited to one per texture and reason. This establishes use, not
+correctness: the LOD the back end selects, the 4.8 clamp interpretation and
+a matched comparison against xemu remain open (NEXTSTEPS B10).
+
+**Default change (user decision, 2026-12-11):** on this evidence both
+launchers now default to Mipmaps (`RECOMP_GPU_MIPS=1`) without anisotropy,
+in the Graphics tab. The executable and benchmarks keep mips off. No retail
+performance or VRAM measurement of mips was made; the census run is one
+unmatched run, not a comparison.
+
 ## 2026-12-11 30 fps flip-pacing trial
 
 **Question.** Can the framework's opt-in flip hold (`RECOMP_FLIP_PACING=1`)
@@ -299,6 +396,10 @@ pass.
   earlier depth/stencil-alias hypothesis for the reported bloom
   ([sun-facing bloom](#rectangular-clears-and-software-depth-ownership)). Which renderer matches hardware is not
   known; no xemu or hardware frame has been compared.
+- **Superseded the same day:** the difference was D3D11 dropping the glow's
+  downsample pass, not the depth-sampled bright pass. With that fixed, the
+  fly-over shots match CPU in brightness
+  ([D3D11 dropped a glow pass](#2026-12-11-d3d11-dropped-a-glow-pass-mip-census)).
 
 Not established: which renderer's brightness is correct in the fly-over
 shots, other titles' or scenes' use of partial clears, the stencil part of a
@@ -1457,7 +1558,8 @@ The mip diagnostic repeatedly found the observed format-`0x0E` tutorial
 texture declared no additional levels and therefore sampled level zero,
 eventually suppressing duplicate reports. The run proves the switches and
 4.5x path can coexist, not that the title supplied or sampled lower mip
-levels. Guest-sized captures also do not prove physical 4K presentation, and
+levels. (A 2026-12-11 census found that it does, for most world textures;
+see [mip census](#mip-census).) Guest-sized captures also do not prove physical 4K presentation, and
 the available 3440x1440 display is not a native 4K validation target.
 
 ## Phase 4 synthetic integration boundary

@@ -106,6 +106,11 @@ SETTINGS = (
         (("async", "Asynchronous (default)"), ("sync", "Synchronous")), "async", True,
     ),
     Setting(
+        "texture_filtering", "Graphics", "Mipmaps and anisotropic filtering",
+        "Sample the mip levels the game supplies for most world textures, optionally with 8x anisotropy. On by default; not yet checked against the console.",
+        (("0", "Off"), ("mips", "Mipmaps (default)"), ("aniso", "Mipmaps + 8x anisotropic")), "mips", True,
+    ),
+    Setting(
         "window_clip", "Experimental", "Guest window clipping",
         "Apply the guest's window clipping on either renderer. Gameplay coverage is limited.",
         (("0", "Off"), ("1", "On")), "0",
@@ -126,11 +131,6 @@ SETTINGS = (
         "stencil_alias", "Experimental", "Packed depth/stencil aliases",
         "Use GPU stencil for supported exact aliases. May darken glow; gameplay fidelity is unverified.",
         (("0", "Off"), ("1", "On")), "0", True,
-    ),
-    Setting(
-        "texture_filtering", "Experimental", "Mipmaps and anisotropic filtering",
-        "Sample the mip levels the game supplies, optionally with 8x anisotropy. Not checked against the console; textures without mip levels are unchanged.",
-        (("0", "Off"), ("mips", "Mipmaps"), ("aniso", "Mipmaps + 8x anisotropic")), "0", True,
     ),
     Setting(
         "direct_present", "Experimental", "Shared GPU presentation",

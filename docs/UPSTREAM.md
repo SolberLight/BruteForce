@@ -2991,8 +2991,9 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     `85ee9c13ddcf51b14453e795ad62e3e18a988505`), the CPU briefing had 2
     known-black flips among 241 (D3D11 also 2) and 231 distinct pictures. Of
     119 frames paired with D3D11 by vertex-constant hash, 91 are within 10% in
-    brightness. 26 opening fly-over frames are 2.5–3 times brighter on CPU;
-    that is a separate difference, not caused by the clear (below). Not
+    brightness. 26 opening fly-over frames were 2.5–3 times brighter on CPU;
+    that was a separate difference, not caused by the clear: the project's
+    D3D11 back end dropped a glow pass there, since fixed (below). Not
     observed: other titles or partial stencil clears.
     *Change:* [0053-cpu-clear-rect.patch](../patches/xboxrecomp/0053-cpu-clear-rect.patch).
     A helper, `clear_rect_bounds`, gives the rectangle in real pixels: the
@@ -3002,10 +3003,12 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     behave as before (the whole clip, the whole depth buffer). The swizzled
     path (#212) is unchanged. A plain bug fix, generic, with no switch.
     The CPU depth buffer now keeps the scene's depth outside the bars, so a
-    later pass that samples it as a texture sees real depth there; in Brute
-    Force's briefing that exposes the brightness difference recorded in
-    [FINDINGS](./FINDINGS.md#2026-12-11-cpu-black-mission-briefing-clear-rectangle),
-    whose cause is open.
+    later pass that samples it as a texture sees real depth there. The
+    brightness difference first recorded in
+    [FINDINGS](./FINDINGS.md#2026-12-11-cpu-black-mission-briefing-clear-rectangle)
+    was not caused by that depth: it was a pass the project's D3D11 back end
+    (not the framework) rejected, now fixed
+    ([FINDINGS](./FINDINGS.md#2026-12-11-d3d11-dropped-a-glow-pass-mip-census)).
     *Tests:* new fixture `tests/nv2a_clear_rect` drives the CPU path with no
     back end: a clear with no rectangle still covers the whole clip;
     letterbox bars cleared to colour 0 and depth 0 change only the bars, and

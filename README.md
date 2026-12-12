@@ -108,9 +108,9 @@ before pressing Play.
   render a sharper 4:3 picture; they do not widen it. If the game runs
   slowly on your graphics card, choose a lower resolution. A setting taller than the
   window is averaged down to fit, which smooths jagged edges
-  (supersampling); there is no separate anti-aliasing option.
-- **Experimental** tab: among other options, mipmaps with optional 8x
-  anisotropic filtering, off by default and not yet checked against the
+  (supersampling); there is no separate anti-aliasing option. Mipmaps are
+  on by default (most world textures carry them); 8x anisotropic filtering
+  can be added, or mipmaps turned off. Neither is yet checked against the
   console.
 
 Outside the launcher, set the matching environment variable before running

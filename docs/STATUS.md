@@ -59,9 +59,12 @@ This is an experimental Windows release for the North American retail game:
   (4.5x); the performance gates and VRAM budget for 4K remain open, so
   slower graphics cards may need a lower setting. Earlier saved choices,
   including 480p, are kept. A resolution above the output acts as supersampling; FSR,
-  MSAA and FXAA are not implemented. Mipmaps with optional 8x anisotropy are
-  now an Experimental launcher choice (default off); their retail
-  reference gate remains open.
+  MSAA and FXAA are not implemented. By user decision (2026-12-11) both
+  launchers now turn mipmaps on by default (Graphics tab), with 8x
+  anisotropy as an option. Most world textures carry mip chains that the
+  game asks to be filtered; without mipmaps they are sampled at full size
+  only ([FINDINGS](FINDINGS.md#mip-census)). Their match with the console is
+  not yet checked; the executable and benchmarks keep them off.
 - There is no frame-rate lock. The title requests 30 Hz presentation
   (interval 2), but the framework's opt-in flip hold does not enforce it for
   this title (FINDINGS, 2026-12-11 flip-pacing trial), so the launchers offer
@@ -112,9 +115,12 @@ This is an experimental Windows release for the North American retail game:
   give-ups ([FINDINGS](FINDINGS.md#2026-12-11-v019-regeneration)). On the
   CPU renderer the opening mission briefing was black apart from its text,
   because the CPU path's clears ignored the letterbox clear rectangle;
-  framework patch 0053 fixes it. Its opening fly-over shots are now much
-  brighter on CPU than on D3D11, and which is correct is not yet known
-  ([FINDINGS](FINDINGS.md#2026-12-11-cpu-black-mission-briefing-clear-rectangle)).
+  framework patch 0053 fixes it. Its opening fly-over shots were then much
+  brighter on CPU than on D3D11, because D3D11 dropped one of the glow's
+  passes in every briefing frame; that is fixed, and the two renderers now
+  agree in brightness through the briefing. Whether they match the console
+  there is not yet known
+  ([FINDINGS](FINDINGS.md#2026-12-11-d3d11-dropped-a-glow-pass-mip-census)).
   The experimental tutorial now uses the
   framework's own software-method trap (`RECOMP_PGRAPH_TRAP=1`);
   `RECOMP_PGRAPH_IRQ=1` selects the previous local one. The previous

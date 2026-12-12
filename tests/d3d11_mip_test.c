@@ -195,6 +195,29 @@ static int test_sampler_math(void)
     gpu_texture_sampler_desc(&d, 3, 3, 2u << 24 | 6u << 16, control, 1, 1, 1);
     REQUIRE(d.Filter != D3D11_FILTER_ANISOTROPIC && d.MaxLOD == 0.0f,
             "anisotropy requires an exposed mip chain");
+    {
+        const uint32_t point = 1u << 24 | 1u << 16, mipped = 2u << 24 | 5u << 16;
+        const uint32_t reach = 0x100u << 6, inverted = 0x300u << 18 | 0x100u << 6;
+        REQUIRE(gpu_texture_mip_census(point, reach, 4, 4) == GPU_MIP_DECLARED,
+                "census: declared chain without a mip filter is not reachable");
+        REQUIRE(gpu_texture_mip_census(mipped, reach, 1, 1) == GPU_MIP_FILTERED,
+                "census: mip filter on a one-level texture");
+        REQUIRE(gpu_texture_mip_census(mipped, 0, 4, 4) ==
+                (GPU_MIP_DECLARED | GPU_MIP_FILTERED),
+                "census: a zero maximum LOD clamp keeps level zero");
+        REQUIRE(gpu_texture_mip_census(mipped, reach, 4, 1) ==
+                (GPU_MIP_DECLARED | GPU_MIP_FILTERED | GPU_MIP_REACHABLE),
+                "census: reachable but not exposed with the switch off");
+        REQUIRE(gpu_texture_mip_census(mipped, reach, 4, 4) ==
+                (GPU_MIP_DECLARED | GPU_MIP_FILTERED | GPU_MIP_REACHABLE | GPU_MIP_SAMPLED),
+                "census: reachable and exposed");
+        REQUIRE(gpu_texture_mip_census(mipped, inverted, 4, 2) & GPU_MIP_SAMPLED,
+                "census: inverted clamps collapse to the maximum");
+        REQUIRE(gpu_texture_mip_census(mipped, 0xFFFu << 6, 2, 2) & GPU_MIP_SAMPLED,
+                "census: maximum clamp beyond the declared chain");
+        REQUIRE(gpu_texture_mip_census(2u << 24 | 7u << 16, reach, 4, 4) == GPU_MIP_DECLARED,
+                "census: convolution minification is not a mip filter");
+    }
     puts("mip sampler cases passed");
     return 1;
 }

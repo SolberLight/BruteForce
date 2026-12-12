@@ -786,6 +786,10 @@ surface can be initialized from guest memory when its layout permits it;
 the GPU copy then holds rendering results. A compatible exact colour alias
 is sampled after reconciling its checked guest shadow; a currently bound
 target uses an ordered GPU copy, with the target restored before drawing.
+A linear texture wholly inside one surface, with its pitch, a compatible
+pixel size and a pixel-aligned start, is sampled from an ordered copy of that
+sub-rectangle's physical pixels, one destination per stage (the title's glow
+chain samples its bright pass this way, skipping the letterbox rows).
 Partial or ambiguous GPU-dirty overlaps and conflicting guest writes are
 rejected rather than sampled from stale backing bytes. Aliased views do not
 establish a general guest-reader or guest-writer synchronization contract.
@@ -1372,7 +1376,7 @@ setting-to-environment mapping.
 | Renderer | D3D11 hardware | The launcher and graphical `build.py` runs select D3D11 unless `RECOMP_GPU` explicitly selects `vulkan`, `cpu` or `null`. Vulkan is a non-default bring-up path with CPU-transformed extended draws; CPU remains the correctness reference, and `null` is a probe. `RECOMP_D3D11_WARP=1` selects the D3D11 software device. |
 | Internal resolution | 2160p (`RECOMP_GPU_SCALE=4.5`) | Native, 1440p, 1080p, 720p and 480p guest are available for D3D11. The CPU renderer remains at guest resolution. The executable without a launcher, and the benchmarks, keep scale 1. |
 | Vertex programs / texture decoding | GPU / GPU where supported | CPU fallbacks remain; `RECOMP_GPU_VSH=0` and `RECOMP_GPU_TEX_DECODE=0` are comparison switches. |
-| Guest mipmaps / anisotropy | Off / off | The Experimental tab's one choice sets `RECOMP_GPU_MIPS=1` (supported supplied chains on D3D11 and Vulkan) and optionally `RECOMP_GPU_ANISO=1` (eligible D3D11 samplers). |
+| Guest mipmaps / anisotropy | On / off | The Graphics tab's one choice sets `RECOMP_GPU_MIPS=1` (supported supplied chains on D3D11 and Vulkan) and optionally `RECOMP_GPU_ANISO=1` (eligible D3D11 samplers). The executable without a launcher, and the benchmarks, keep both off. |
 | Visibility | Asynchronous | The executable without a launcher stays synchronous; `RECOMP_GPU_ZPASS=sync` is the comparison path. |
 | Clean readback elision | Off | `RECOMP_GPU_SKIP_CLEAN_READBACK=1` is an environment-only experiment; dirty and diagnostic frames retain readback. |
 | Persistent pixel-shader cache | On | The executable without a launcher leaves it off; `RECOMP_GPU_PSCACHE=0` disables it. |

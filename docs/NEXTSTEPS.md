@@ -283,13 +283,15 @@ black-frame intervals and a missing character in some runs, an unsupported
 the CPU-path census. The CPU reference also renders the opening mission
 briefing mostly black; patch 0053 fixed that (the letterbox clears ignored
 the clear rectangle; [COMPLETED](COMPLETED.md)). The matched comparison that
-followed shows the opening fly-over shots of the briefing 2.5–3 times
-brighter on CPU than on D3D11, while the rest matches in brightness
-([FINDINGS](FINDINGS.md#2026-12-11-cpu-black-mission-briefing-clear-rectangle)).
-The leading hypothesis is the glow's bright pass, which samples the depth
-buffer as a `0x41` texture: CPU now gives it real depth, D3D11 does not by
-default. Which is correct needs an xemu or hardware reference; until then
-neither renderer is a reference for those shots. Upstream: contribute the
+followed showed the opening fly-over shots of the briefing 2.5–3 times
+brighter on CPU than on D3D11. The cause was D3D11 dropping a glow
+downsample pass every briefing frame: it samples the bright pass's surface
+from row 34 on, and D3D11 rejected render-target textures that do not start
+at the surface's first byte. D3D11 now copies such a sub-rectangle, and all
+123 paired briefing frames match CPU within 10% in brightness
+([FINDINGS](FINDINGS.md#2026-12-11-d3d11-dropped-a-glow-pass-mip-census);
+[COMPLETED](COMPLETED.md)). Whether either matches hardware in those shots
+still needs an xemu or hardware reference. Upstream: contribute the
 0053 depth half and fixture to #222 ([UPSTREAM](UPSTREAM.md) item 55), with
 approval.
 
@@ -451,7 +453,10 @@ window without retry, logged a 2880x2160 4:3 render size, and produced reviewed
 sample gameplay frames without a panel, cinematic, missing character or
 solid-black image. Mipmaps and 8x anisotropy were enabled, but the bounded
 runtime diagnostic observed only a tutorial texture with no additional levels
-declared, so the run does not establish lower-level sampling. It was not a
+declared. A later census (2026-12-11) found that 45–82% of world texture
+bindings declare and request lower levels, all of which the switch exposes
+([FINDINGS](FINDINGS.md#mip-census)); whether the selected LODs match
+hardware is not established. The integrated attempt was not a
 matched or A/B/A campaign, and the 3440x1440 display cannot validate native
 4K output; G4/G5 remain open.
 
@@ -530,7 +535,9 @@ matched or A/B/A campaign, and the 3440x1440 display cannot validate native
     reference and retail gates open.** `RECOMP_GPU_MIPS=1` uploads declared
     swizzled, P8 and BC chains for 2D and cube textures and exposes their
     valid levels to D3D11 sampling. `RECOMP_GPU_ANISO=1` separately opts
-    eligible mipped samplers into 8x anisotropy. Both default off; the CPU
+    eligible mipped samplers into 8x anisotropy. Both default off in the
+    executable and benchmarks; by user decision (2026-12-11) the launchers
+    default to mipmaps without anisotropy. The CPU
     reference and the disabled D3D11 path remain at level zero. Linear
     textures and render-target aliases remain level-zero-only; depth/stencil
     aliases reject multi-level declarations. These paths report diagnostics;
@@ -540,11 +547,15 @@ matched or A/B/A campaign, and the 3440x1440 display cannot validate native
     [FINDINGS](./FINDINGS.md#experimental-mipmap-sampling-synthetic-evidence-2026-11-11)
     for the evidence and the unresolved xemu/NV2A clamp interpretation.
 
-    Next establish the retail title's supplied chains and compare identical
+    The retail title's supplied chains are now established: the 2026-12-11
+    census found most world bindings declare, request and can reach lower
+    levels ([FINDINGS](FINDINGS.md#mip-census)), so with the switch off
+    they are sampled at level zero. Next compare identical
     scale-1 frames against xemu and the CPU reference with the switches off
     and on, including mip transitions and aliases. Resolve the 4.8 clamp
     interpretation and declared cube-face spacing against stronger reference
-    evidence before considering a default change. Generate levels only if
+    evidence; the launcher default rests on the census, not on that
+    evidence. Generate levels only if
     evidence shows the console samples levels the title did not supply.
     Measure texture-cache cost, VRAM and distinct-world-frame performance
     with controlled A/B/A runs at 1080p and 4K; native 4K-display and
@@ -1021,7 +1032,8 @@ derived from the disc.
    code is MIT; the linked combined executable is GPL-2.0-or-later, with the
    component exceptions and notices recorded in the repository (C).
 3. **Mipmaps:** wanted at 4K; the earlier deferral is lifted for scaled
-   modes (B10).
+   modes (B10). On 2026-12-11 the user made mipmaps (without anisotropy) the
+   launcher default; the executable and benchmarks stay off.
 4. **Audio:** keep stereo and audio default-on. Simple is the recommended
    default after Accurate failed the dialogue/effects listening gate; retain
    explicit Off and experimental Accurate modes. Simple listening remains a
