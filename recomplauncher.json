@@ -68,7 +68,7 @@
     },
     {
       "id": "keyboard", "label": "Keyboard & Mouse", "group": "Controls",
-      "help": "The keys for each Xbox control, up to four each. The keyboard plays alongside a controller as player 1. Mouse aiming and the mouse wheel aren't available.",
+      "help": "The keys for each Xbox control, up to four each. The keyboard and mouse play alongside a controller as player 1. Mouse buttons can be bound here; the mouse wheel can't. Mouse aim is its own setting below.",
       "bindings": {
         "separator": "|", "max": 4,
         "actions": [
@@ -187,6 +187,52 @@
         { "label": "Not used", "set": { "settings/pad_right_stick": "\"none\"" } }
       ],
       "defaults": { "settings/pad_right_stick": "\"right\"" }
+    },
+    {
+      "id": "mouse_aim", "label": "Mouse aim", "group": "Controls",
+      "help": "Moving the mouse turns the camera, as the right stick does. While the game is in front the pointer is hidden and kept in its window; F9 releases it and captures it again. Mouse buttons are set in Keyboard & Mouse.",
+      "choices": [
+        { "label": "Off", "set": { "settings/mouse_aim": "\"0\"" } },
+        { "label": "On", "set": { "settings/mouse_aim": "\"1\"" } }
+      ],
+      "defaults": { "settings/mouse_aim": "\"0\"" }
+    },
+    {
+      "id": "mouse_speed", "label": "Mouse aim speed", "group": "Controls",
+      "help": "How far the mouse moves for the camera to turn at full speed. 1 is the slowest, 8 the fastest.",
+      "choices": [
+        { "label": "1", "set": { "settings/mouse_speed": "\"96\"" } },
+        { "label": "2", "set": { "settings/mouse_speed": "\"64\"" } },
+        { "label": "3", "set": { "settings/mouse_speed": "\"48\"" } },
+        { "label": "4", "set": { "settings/mouse_speed": "\"32\"" } },
+        { "label": "5", "set": { "settings/mouse_speed": "\"24\"" } },
+        { "label": "6", "set": { "settings/mouse_speed": "\"16\"" } },
+        { "label": "7", "set": { "settings/mouse_speed": "\"12\"" } },
+        { "label": "8", "set": { "settings/mouse_speed": "\"8\"" } }
+      ],
+      "defaults": { "settings/mouse_speed": "\"32\"", "settings/mouse_aim": "\"0\"" },
+      "when": { "settings/mouse_aim": "\"1\"" }
+    },
+    {
+      "id": "mouse_smoothing", "label": "Mouse smoothing", "group": "Controls",
+      "help": "Averages mouse movement over a short time, so the camera turns steadily instead of in jerks. More smoothing is steadier but responds later.",
+      "choices": [
+        { "label": "Light", "set": { "settings/mouse_smoothing": "\"33\"" } },
+        { "label": "Medium", "set": { "settings/mouse_smoothing": "\"50\"" } },
+        { "label": "Heavy", "set": { "settings/mouse_smoothing": "\"100\"" } }
+      ],
+      "defaults": { "settings/mouse_smoothing": "\"50\"", "settings/mouse_aim": "\"0\"" },
+      "when": { "settings/mouse_aim": "\"1\"" }
+    },
+    {
+      "id": "mouse_invert_y", "label": "Invert mouse Y", "group": "Controls",
+      "help": "Moving the mouse forward looks down instead of up.",
+      "choices": [
+        { "label": "Off", "set": { "settings/mouse_invert_y": "\"0\"" } },
+        { "label": "On", "set": { "settings/mouse_invert_y": "\"1\"" } }
+      ],
+      "defaults": { "settings/mouse_invert_y": "\"0\"", "settings/mouse_aim": "\"0\"" },
+      "when": { "settings/mouse_aim": "\"1\"" }
     },
     {
       "id": "window", "label": "Window", "group": "Display",

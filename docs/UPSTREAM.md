@@ -597,6 +597,7 @@ project has not commented on or amended it.
 | PR | Purpose | Pinned commit | Status checked 2026-12-12 |
 | --- | --- | --- | --- |
 | [#405](https://github.com/sp00nznet/xboxrecomp/pull/405) (moff3tt) | Keyboard rebinding: `RECOMP_KEY_<CONTROL>`, port layouts, a walk key, round diagonals; the Win32 window ignores `SC_KEYMENU` while the keyboard is a pad. | `1b44320ed6456d0e8229522f8663c38a14a89663` | Open, mergeable, one commit on v0.19.0. Selected 2026-12-12 for the launchers' Controls tab. Its `input_keyboard` checks and the frozen `input_keyboard_map` resolver pass on the combined tree. Patch 0039's `fb_present.c` hunk had its context refreshed to apply after it (same added lines). A retail smoke with `RECOMP_KEY_TRACE=1` printed the launcher's bindings, including a key moved off its default control. |
+| [#406](https://github.com/sp00nznet/xboxrecomp/pull/406) (moff3tt) | Mouse-and-keyboard layer (`mkb_input.c`): a held mouse button stays pressed; `RECOMP_MKB_KEYS=0` (aim only, keys left to #405); `RECOMP_MKB_LOOK_HOLD`; `RECOMP_MKB_SMOOTH=<ms>`; `RECOMP_MKB_TRACE`; the `tests/input_mkb` fixture. | `35bf8ba77ab7112f2dfea51ddf48c6100b08c598`, `6e1d8898ce2c79f2e4d9b8ec884b35cf3cccf5ce`, `a0ae84c1c2802587ac1eeaceda4defe18891d7f6` | Open, mergeable, three commits on v0.19.0. Selected 2026-12-12 for the launchers' mouse aim, which sets `RECOMP_MKB=1`, `_KEYS=0`, `_FULL` and `_SMOOTH`. Its `input_mkb` fixture (21 checks) passes on the combined tree. Patch 0055's environment-variable table hunk had its context refreshed to #406's `RECOMP_MKB` row (same added line). Why smoothing matters here: the USB pad report, and so the layer's drain, runs on every 4 ms OHCI tick, while the title reads its pad once per world frame, so without a window it sees only the last tick's movement; the retail trace showed about 12 counts drained per poll from 30 counts per 10 ms. A retail run with the launcher's defaults turned the camera steadily right for rightward movement and held it still after ([FINDINGS](FINDINGS.md#2026-12-12-mouse-aim-turns-the-camera)). Patch 0056 (item 58) fixes where it holds the pointer. |
 
 ## Previously selected, now in the v0.18 base
 
@@ -3128,6 +3129,48 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     run the fixture on POSIX and check a real controller. Request explicit
     user approval before any issue, pull request or comment.
     *Status:* local framework patch; synthetic validation passes. Not filed.
+
+58. **Hold the hidden pointer in the client area while the mouse aims.**
+    *Problem:* while the mouse-and-keyboard layer captures the mouse it hides
+    the pointer and confines it with `ClipCursor` to `GetWindowRect` of the
+    foreground window. Windows keeps moving the hidden pointer under raw-input
+    aim, so it soon rests at an edge of that rectangle. In a framed window
+    the top edge is the title bar or the resize border, where a click belongs
+    to the window (a drag, a double-click maximising it) and never reaches the
+    game as the `WM_LBUTTONDOWN` a `RECOMP_KEY_*` mouse binding needs.
+    Borderless fullscreen is unaffected, as there the two rectangles are the
+    same.
+    *Evidence:* `mkb_manage_cursor` on v0.19.0 and in #406 (both use
+    `GetWindowRect`). The new fixture's negative control, which returns the
+    window rectangle, fails 7 of its 14 checks: on a 640x480
+    `WS_OVERLAPPEDWINDOW` at (100,120) the window rectangle starts at y 120,
+    the client area at 151. In a retail run with the patch (2026-12-12),
+    2 s of injected upward movement left the hidden pointer on the client
+    area's top row, below a 31-unit title bar, and `WM_NCHITTEST` there gave
+    `HTCLIENT` ([FINDINGS](FINDINGS.md#2026-12-12-mouse-aim-turns-the-camera)).
+    A DPI-aware check showed `ClipCursor` keeps the pointer inside right and
+    bottom edges (x 899 for a right edge of 900).
+    *Change:* [0056-mkb-client-clip.patch](../patches/xboxrecomp/0056-mkb-client-clip.patch)
+    adds `mkb_capture_rect(hwnd, &rect)`, the client area in screen
+    coordinates, and clips to it. Applied after #406. A plain bug fix with no
+    switch; no new variable; no title knowledge.
+    *Tests:* new `tests/input_mkb_capture` (Windows MSVC, clean at `/W4`):
+    on a framed window the rectangle equals the client area, excludes the
+    title bar, contains no non-client point above it, and its corner hit-tests
+    as client; it follows a moved window; a borderless popup gives its window
+    rectangle; a null window, an empty client area and a null output give
+    none. The window-rectangle negative control fails it. `input_mkb` still
+    passes. Not covered: a window that changes between framed and borderless
+    while captured (the clip is renewed every 500 ms).
+    *Overlap:* checked 2026-12-12. Open and merged PRs mentioning MKB, cursor
+    or ClipCursor: #406 (selected; keeps `GetWindowRect`) and merged #205
+    (the layer's origin). None changes the clip rectangle. No upstream
+    interaction was performed.
+    *Before filing:* it applies on #406; file it as a follow-up to #406 or
+    offer it to #406's author, rather than against v0.19.0. Request explicit
+    user approval before any issue, pull request or comment.
+    *Status:* local framework patch; synthetic and retail validation pass.
+    Not filed.
 
 ### Open upstream work to select or coordinate with
 

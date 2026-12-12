@@ -1,9 +1,9 @@
 diff --git a/docs/runtime/environment-variables.md b/docs/runtime/environment-variables.md
-index d7a8c3a..42d02b5 100644
+index 4838548..20e89fb 100644
 --- a/docs/runtime/environment-variables.md
 +++ b/docs/runtime/environment-variables.md
 @@ -180,6 +180,7 @@ See [xbox_input](../../src/input/README.md).
- | `RECOMP_MKB` | off | Keyboard-and-mouse layer; tuned by `RECOMP_MKB_SENS`, `_DZ`, `_ACC`, `_FULL`, `_INVERT_Y`, `_SWAP_STICKS` or an `RECOMP_MKB_INI` file. | `mkb_input.c` |
+ | `RECOMP_MKB` | off | Keyboard-and-mouse layer; tuned by `RECOMP_MKB_SENS`, `_DZ`, `_ACC`, `_FULL`, `_INVERT_Y`, `_SWAP_STICKS` or an `RECOMP_MKB_INI` file. `RECOMP_MKB_KEYS=0` leaves keys and mouse buttons to `RECOMP_KEYBOARD`'s bindings and only aims; `RECOMP_MKB_LOOK_HOLD=<key>` (e.g. `mouse3`) aims only while that key or button is held, dropping movement made without it, and hides and holds the pointer only then. `RECOMP_MKB_SMOOTH=<ms>` averages the aim over that window, so a slow mouse gives a steady push rather than one that flickers to rest between reports. `RECOMP_MKB_TRACE=1` logs what the first 200 active polls drained. | `mkb_input.c` |
  | `RECOMP_KEY_TRACE` | off | Prints the first 40 key-downs. | `keyboard_sdl.c`, `fb_present.c` |
  | `RECOMP_KEY_<CONTROL>` | the map | Rebinds one control of the keyboard pad: `RECOMP_KEY_A=space, mouse1`. Controls: `DPAD_UP` ... `RIGHT_THUMB`, `A` `B` `X` `Y` `BLACK` `WHITE`, `LEFT_TRIGGER`, `RIGHT_TRIGGER`, `LEFT_STICK_UP` ... `RIGHT_STICK_RIGHT`; `none` unbinds. A key named here leaves the control the map gave it. Also `RECOMP_KEY_WALK` (keys that hold the left stick at `RECOMP_KEY_WALK_SCALE`, default 0.5, of full throw) and `RECOMP_KEY_DIAGONAL` (`full` or `round`). | `keyboard.c` |
 +| `RECOMP_PAD_MAP_<CONTROL>` | the pad's own | Remaps a host controller's buttons: `RECOMP_PAD_MAP_A=east`. Controls: `DPAD_UP` ... `RIGHT_THUMB`, `A` `B` `X` `Y` `BLACK` `WHITE`, `LEFT_TRIGGER`, `RIGHT_TRIGGER`; sources are `input_map`'s positional names (`south`, `east`, `left_shoulder`, `left_trigger`, `left_stick_up` ...) or `none`. `RECOMP_PAD_MAP_LEFT_STICK` and `_RIGHT_STICK` take `left`, `right` or `none`. Every port; sticks pass through unchanged. | `pad_remap.c` |

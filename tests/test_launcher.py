@@ -147,7 +147,7 @@ def test_launcher_maps_every_setting_and_preserves_unrelated_environment():
         "RECOMP_WINDOW_CLIP": "1", "RECOMP_PROGRAM_NEAR_ZERO": "1", "RECOMP_GPU_ZPASS": "async",
         "RECOMP_GPU_DEPTH_TEXTURE": "1", "RECOMP_GPU_STENCIL_ALIAS": "1",
         "RECOMP_GPU_SCALE": "1", "RECOMP_GPU_DIRECT_PRESENT": "1",
-        "RECOMP_GPU_MIPS": "1", "RECOMP_GPU_ANISO": "1",
+        "RECOMP_GPU_MIPS": "1", "RECOMP_GPU_ANISO": "1", "RECOMP_MKB": "0",
     }
     assert original == {"RECOMP_GPU": "null", "RECOMP_PRESENT_VSYNC": "1", "UNRELATED": "keep"}
     defaults = launcher.game_environment({}, {})
@@ -622,8 +622,42 @@ def test_default_controls_pass_no_input_variables():
         "RECOMP_KEY_WALK": "alt", "RECOMP_KEY_TRACE": "1", "UNRELATED": "keep",
     }
     env = launcher.game_environment({}, inherited)
-    assert not any(launcher._managed_input_variable(key) for key in env)
+    # Mouse aim is off by default, and said so: nothing else of the tab's.
+    managed = {key: value for key, value in env.items() if launcher._managed_input_variable(key)}
+    assert managed == {"RECOMP_MKB": "0"}
     assert (env["RECOMP_KEY_WALK"], env["RECOMP_KEY_TRACE"], env["UNRELATED"]) == ("alt", "1", "keep")
+
+
+def test_mouse_aim_environment():
+    assert launcher.mouse_environment(launcher.validate_settings({})) == {"RECOMP_MKB": "0"}
+    on = launcher.mouse_environment(launcher.validate_settings({"mouse_aim": "1"}))
+    # Only aiming: keys and mouse buttons stay with the bindings (#405).
+    assert on == {
+        "RECOMP_MKB": "1", "RECOMP_MKB_KEYS": "0", "RECOMP_MKB_FULL": "32",
+        "RECOMP_MKB_SMOOTH": "50", "RECOMP_MKB_INVERT_Y": "0",
+    }
+    tuned = launcher.mouse_environment(launcher.validate_settings({
+        "mouse_aim": "1", "mouse_speed": "8", "mouse_smoothing": "100", "mouse_invert_y": "1",
+    }))
+    assert (tuned["RECOMP_MKB_FULL"], tuned["RECOMP_MKB_SMOOTH"], tuned["RECOMP_MKB_INVERT_Y"]) == (
+        "8", "100", "1")
+    # The launcher's mouse variables replace inherited ones, whatever their
+    # case; the layer's other tuning variables are left alone.
+    inherited = {
+        "RECOMP_MKB": "1", "recomp_mkb_keys": "1", "RECOMP_MKB_FULL": "3",
+        "RECOMP_MKB_SMOOTH": "0", "RECOMP_MKB_INVERT_Y": "1",
+        "RECOMP_MKB_DZ": "0.25", "RECOMP_MKB_TRACE": "1",
+    }
+    off = launcher.game_environment({}, inherited)
+    assert {k: v for k, v in off.items() if k.upper().startswith("RECOMP_MKB")} == {
+        "RECOMP_MKB": "0", "RECOMP_MKB_DZ": "0.25", "RECOMP_MKB_TRACE": "1"}
+    aimed = launcher.game_environment({"mouse_aim": "1", "mouse_speed": "16"}, inherited)
+    assert {k: v for k, v in aimed.items() if k.upper().startswith("RECOMP_MKB")} == {
+        **on, "RECOMP_MKB_FULL": "16", "RECOMP_MKB_DZ": "0.25", "RECOMP_MKB_TRACE": "1"}
+    # Every speed is a count the layer accepts (1..999), every smoothing a
+    # window it accepts (0..500 ms).
+    assert all(0 < int(v) < 1000 for v, _ in launcher.BY_KEY["mouse_speed"].choices)
+    assert all(0 <= int(v) <= 500 for v, _ in launcher.BY_KEY["mouse_smoothing"].choices)
 
 
 def test_controls_environment_reads_launcher_and_recomplauncher_names():
@@ -676,7 +710,8 @@ def test_key_names_round_trip():
 
 @pytest.mark.parametrize("values", [
     {"key_a": 5}, {"pad_a": None}, {"key_a": "x" * 201}, {"key_unknown": "Z"},
-    {"pad_left_stick": "up"},
+    {"pad_left_stick": "up"}, {"mouse_aim": "2"}, {"mouse_speed": "7"},
+    {"mouse_smoothing": "0"}, {"mouse_invert_y": True},
 ])
 def test_invalid_control_settings_are_rejected(values):
     with pytest.raises(launcher.LauncherError):
@@ -734,6 +769,14 @@ def test_controls_tab_moves_keys_and_saves_them(tmp_path, monkeypatch):
         app.pad_variables["pad_a"].set("B")
         app.pad_variables["pad_start"].set(launcher.PAD_NONE_LABEL)
         app.variables["pad_left_stick"].set("Right stick")
+
+        # Mouse aim: its tuning boxes follow the switch.
+        assert str(app.boxes["mouse_speed"]["state"]) == "disabled"
+        app.variables["mouse_aim"].set("On")
+        app.refresh()
+        assert all(str(app.boxes[k]["state"]) == "readonly" for k in launcher.MOUSE_SETTINGS)
+        app.variables["mouse_speed"].set("6")
+        app.variables["mouse_invert_y"].set("On")
         app.play()
         deadline = time.monotonic() + 5
         while not calls and time.monotonic() < deadline:
@@ -744,10 +787,14 @@ def test_controls_tab_moves_keys_and_saves_them(tmp_path, monkeypatch):
         assert (saved["key_a"], saved["key_b"], saved["pad_a"], saved["pad_start"]) == (
             "W", "Space|Mouse Left|F1|F2", "B", "")
         assert saved["pad_left_stick"] == "right"
+        assert (saved["mouse_aim"], saved["mouse_speed"], saved["mouse_invert_y"]) == ("1", "16", "1")
 
         app.reset_controls()
         assert app.current_settings() == {**saved, **launcher.BINDING_DEFAULTS,
-                                          "pad_left_stick": "left", "pad_right_stick": "right"}
+                                          "pad_left_stick": "left", "pad_right_stick": "right",
+                                          "mouse_aim": "0", "mouse_speed": "32",
+                                          "mouse_smoothing": "50", "mouse_invert_y": "0"}
+        assert str(app.boxes["mouse_speed"]["state"]) == "disabled"
     finally:
         app.process = None
         app.close()

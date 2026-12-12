@@ -49,6 +49,34 @@ SETTINGS = (
         (("right", "Right stick (default)"), ("left", "Left stick"), ("none", "Not used")),
         "right",
     ),
+    # Mouse aim (xboxrecomp's mouse layer, RECOMP_MKB with #406): mouse movement
+    # pushes the game's right stick, so the camera turns at the game's own
+    # stick speed. Keys and mouse buttons stay with the bindings above.
+    Setting(
+        "mouse_aim", "Controls", "Mouse aim",
+        "Moving the mouse turns the camera, as the right stick does. While the game "
+        "window is in front the pointer is hidden and kept inside it; F9 releases it "
+        "and captures it again.",
+        (("0", "Off (default)"), ("1", "On")), "0",
+    ),
+    Setting(
+        "mouse_speed", "Controls", "Mouse aim speed",
+        "How far the mouse moves for the camera to turn at full speed.",
+        (("96", "1 (slowest)"), ("64", "2"), ("48", "3"), ("32", "4 (default)"),
+         ("24", "5"), ("16", "6"), ("12", "7"), ("8", "8 (fastest)")), "32",
+    ),
+    Setting(
+        "mouse_smoothing", "Controls", "Mouse smoothing",
+        "Averages mouse movement over a short time, so the camera turns steadily "
+        "instead of in jerks. More smoothing is steadier but responds later.",
+        (("33", "Light (33 ms)"), ("50", "Medium (50 ms, default)"), ("100", "Heavy (100 ms)")),
+        "50",
+    ),
+    Setting(
+        "mouse_invert_y", "Controls", "Invert mouse Y",
+        "Moving the mouse forward looks down instead of up.",
+        (("0", "Off (default)"), ("1", "On")), "0",
+    ),
     Setting(
         "config", "Display", "Build configuration",
         "Use the configuration of the most recently built executable.",
@@ -156,9 +184,9 @@ BY_KEY = {setting.key: setting for setting in SETTINGS}
 TAB_NOTES = {
     "Game": "The game is 4:3, with black bars in a wider window. It has no "
             "widescreen setting of its own, and widescreen isn't available yet.",
-    "Controls": "The keyboard and a controller both play as player 1. Change gives a "
-                "control up to four keys or mouse buttons, taking them from any other "
-                "control. Mouse aiming is not available.",
+    "Controls": "The keyboard, mouse and a controller all play as player 1. Change gives "
+                "a control up to four keys or mouse buttons, taking them from any other "
+                "control. Mouse aim, below the table, turns the camera with the mouse.",
 }
 
 # ---- controls ---------------------------------------------------------------
@@ -360,6 +388,30 @@ def controls_environment(settings):
     return env, warnings
 
 
+PAD_STICK_SETTINGS = ("pad_left_stick", "pad_right_stick")
+MOUSE_SETTINGS = ("mouse_aim", "mouse_speed", "mouse_smoothing", "mouse_invert_y")
+# The mouse layer's variables the launcher sets. Its other tuning variables
+# (RECOMP_MKB_DZ, _ACC, _SENS, _LOOK_HOLD, _TRACE ...) are left to the user.
+_MOUSE_VARIABLES = frozenset({
+    "RECOMP_MKB", "RECOMP_MKB_KEYS", "RECOMP_MKB_FULL", "RECOMP_MKB_SMOOTH",
+    "RECOMP_MKB_INVERT_Y",
+})
+
+
+def mouse_environment(settings):
+    """The RECOMP_MKB_* variables for the mouse settings. With mouse aim on, the
+    layer only aims (RECOMP_MKB_KEYS=0): keys and mouse buttons are the bindings'."""
+    if settings["mouse_aim"] != "1":
+        return {"RECOMP_MKB": "0"}
+    return {
+        "RECOMP_MKB": "1",
+        "RECOMP_MKB_KEYS": "0",
+        "RECOMP_MKB_FULL": settings["mouse_speed"],
+        "RECOMP_MKB_SMOOTH": settings["mouse_smoothing"],
+        "RECOMP_MKB_INVERT_Y": settings["mouse_invert_y"],
+    }
+
+
 def describe_keys(text):
     return ", ".join(split_keys(text)) or "Not set"
 
@@ -377,7 +429,7 @@ def pad_value(label):
 
 def _managed_input_variable(key):
     key = key.upper()
-    if key.startswith("RECOMP_PAD_MAP_"):
+    if key.startswith("RECOMP_PAD_MAP_") or key in _MOUSE_VARIABLES:
         return True
     return key.startswith("RECOMP_KEY_") and key[11:].lower() in {c.name for c in CONTROLS}
 
@@ -490,6 +542,7 @@ def game_environment(values, base_env=None):
         if _managed_input_variable(key):
             del env[key]
     env.update(controls_environment(settings)[0])
+    env.update(mouse_environment(settings))
     if settings["program_near_zero"] != "inherit":
         if settings["program_near_zero"] in ("1", "hud") and env.get(
             "RECOMP_CLIP_NEAR_Z", ""
@@ -736,7 +789,7 @@ class Launcher:
                 self.pad_boxes[pad] = box
         # The sticks of a controller are routed whole, at the end of the table.
         for index, setting in enumerate(
-                (s for s in SETTINGS if s.tab == "Controls"), start=len(CONTROLS) + 1):
+                (BY_KEY[key] for key in PAD_STICK_SETTINGS), start=len(CONTROLS) + 1):
             ttk.Label(table, text=setting.label.removeprefix("Controller: ").capitalize()).grid(
                 row=index, column=0, columnspan=3, sticky="w", pady=(6 if index == len(CONTROLS) + 1 else 0, 0)
             )
@@ -748,8 +801,25 @@ class Launcher:
             self.boxes[setting.key] = box
         table.update_idletasks()
         canvas.configure(width=table.winfo_reqwidth())
+        # Mouse aim, under the table and always in view.
+        mouse = ttk.Frame(frame)
+        mouse.grid(row=row + 1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        mouse.columnconfigure(1, weight=1)
+        for index, key in enumerate(MOUSE_SETTINGS):
+            setting = BY_KEY[key]
+            ttk.Label(mouse, text=setting.label).grid(row=index, column=0, sticky="w", padx=(0, 12))
+            box = ttk.Combobox(
+                mouse, textvariable=self.variables[key],
+                values=[label for _, label in setting.choices], state="readonly", width=24,
+            )
+            box.grid(row=index, column=1, sticky="w", pady=1)
+            self.boxes[key] = box
+        self.boxes["mouse_aim"].bind("<<ComboboxSelected>>", self.refresh)
+        ttk.Label(mouse, text=BY_KEY["mouse_aim"].description, wraplength=690).grid(
+            row=len(MOUSE_SETTINGS), column=0, columnspan=2, sticky="w", pady=(2, 0)
+        )
         ttk.Button(frame, text="Reset controls", command=self.reset_controls).grid(
-            row=row + 1, column=0, sticky="w", pady=(8, 0)
+            row=row + 2, column=0, sticky="w", pady=(8, 0)
         )
 
     def change_keys(self, control):
@@ -787,8 +857,9 @@ class Launcher:
             self.set_keys(control, split_keys(control.keys))
             if control.pad:
                 self.pad_variables[f"pad_{control.name}"].set(pad_label(control.pad))
-        for stick in ("pad_left_stick", "pad_right_stick"):
-            self.variables[stick].set(dict(BY_KEY[stick].choices)[BY_KEY[stick].default])
+        for key in (*PAD_STICK_SETTINGS, *MOUSE_SETTINGS):
+            self.variables[key].set(dict(BY_KEY[key].choices)[BY_KEY[key].default])
+        self.refresh()
         if announce:
             self.status.configure(text="Controls reset; save them or press Play.")
 
@@ -810,6 +881,9 @@ class Launcher:
         for setting in SETTINGS:
             if setting.gpu_only:
                 self.boxes[setting.key].configure(state="readonly" if gpu else "disabled")
+        aim = self.variables["mouse_aim"].get() == dict(BY_KEY["mouse_aim"].choices)["1"]
+        for key in MOUSE_SETTINGS[1:]:
+            self.boxes[key].configure(state="readonly" if aim else "disabled")
 
     def defaults(self):
         for setting in SETTINGS:

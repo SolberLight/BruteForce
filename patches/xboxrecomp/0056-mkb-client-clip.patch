@@ -1,0 +1,206 @@
+diff --git a/src/input/mkb_input.c b/src/input/mkb_input.c
+index 3d6a503..0ba5d5a 100644
+--- a/src/input/mkb_input.c
++++ b/src/input/mkb_input.c
+@@ -366,6 +366,29 @@ static int game_is_foreground(void)
+  * does not move the pointer by itself, but Windows still moves it from
+  * the same physical movement, so it would wander across the screen and
+  * end up clicking other apps' title bars. */
++/* Where the hidden pointer is kept: the window's client area, in screen
++ * coordinates. Windows goes on moving the pointer under raw-input aim, so
++ * it ends up pinned at an edge; held to the whole window rectangle, that
++ * edge was the title bar or a border in a framed window, where a click is
++ * the window's (a drag, a double-click maximising) and never reaches the
++ * game as the mouse button a binding names. */
++int mkb_capture_rect(HWND hwnd, RECT *out)
++{
++    POINT tl, br;
++    RECT c;
++
++    if (!hwnd || !out || !GetClientRect(hwnd, &c) || c.right <= c.left
++            || c.bottom <= c.top)
++        return 0;
++    tl.x = c.left;  tl.y = c.top;
++    br.x = c.right; br.y = c.bottom;
++    if (!ClientToScreen(hwnd, &tl) || !ClientToScreen(hwnd, &br))
++        return 0;
++    out->left = tl.x;  out->top = tl.y;
++    out->right = br.x; out->bottom = br.y;
++    return 1;
++}
++
+ static void mkb_manage_cursor(int capture)
+ {
+     static int captured;        /* hidden and clipped by us           */
+@@ -378,8 +401,7 @@ static void mkb_manage_cursor(int capture)
+          * the window can move or resize under it. */
+         if (!captured || now - last >= 500) {
+             RECT r;
+-            HWND fg = GetForegroundWindow();
+-            if (fg && GetWindowRect(fg, &r))
++            if (mkb_capture_rect(GetForegroundWindow(), &r))
+                 ClipCursor(&r);
+             last = now;
+         }
+diff --git a/src/input/mkb_input.h b/src/input/mkb_input.h
+index f4c375a..34cfa6b 100644
+--- a/src/input/mkb_input.h
++++ b/src/input/mkb_input.h
+@@ -76,6 +76,11 @@ void mkb_set_option(const char *key, const char *value);
+ int  mkb_poll(XBOX_INPUT_STATE *pState);
+ int  mkb_poll_at(XBOX_INPUT_STATE *pState, double now_ms);   /* with a given clock */
+ 
++/* The screen rectangle the pointer is held to while captured: the client
++ * area of hwnd, so a click at its edge is still the game's. 0 when hwnd has
++ * no client area. */
++int  mkb_capture_rect(HWND hwnd, RECT *out);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/tests/input_mkb_capture/CMakeLists.txt b/tests/input_mkb_capture/CMakeLists.txt
+new file mode 100644
+index 0000000..485fbef
+--- /dev/null
++++ b/tests/input_mkb_capture/CMakeLists.txt
+@@ -0,0 +1,16 @@
++cmake_minimum_required(VERSION 3.20)
++project(input_mkb_capture_regression C)
++# Where the mouse+keyboard layer holds the hidden pointer while it aims
++# (src/input/mkb_input.c, mkb_capture_rect): the client area, not the whole
++# window with its title bar. Windows only, as the layer is; makes windows
++# but never shows them.
++set(CMAKE_C_STANDARD 11)
++enable_testing()
++add_executable(input_mkb_capture_test test_main.c
++    ../../src/input/mkb_input.c ../../src/input/input_map.c)
++target_include_directories(input_mkb_capture_test PRIVATE ../../src/input ../../src)
++target_link_libraries(input_mkb_capture_test PRIVATE user32)
++if(MSVC)
++    target_compile_options(input_mkb_capture_test PRIVATE /W4)
++endif()
++add_test(NAME input_mkb_capture COMMAND input_mkb_capture_test)
+diff --git a/tests/input_mkb_capture/test_main.c b/tests/input_mkb_capture/test_main.c
+new file mode 100644
+index 0000000..a941d13
+--- /dev/null
++++ b/tests/input_mkb_capture/test_main.c
+@@ -0,0 +1,118 @@
++/*
++ * input_mkb_capture test: see CMakeLists.txt.
++ *
++ * While the layer aims, Windows keeps moving the hidden pointer, so it ends
++ * up pinned at an edge of the rectangle it is held to. That rectangle used
++ * to be the whole window: in a framed window the top edge is the title bar,
++ * where a click is the window's and never a mouse-button binding's. The
++ * rectangle has to be the client area, in screen coordinates.
++ */
++#include <windows.h>
++#include "mkb_input.h"
++
++#include <stdio.h>
++#include <string.h>
++
++static int g_fail, g_checks;
++
++#define CHECK(cond, ...) do { \
++    g_checks++; \
++    if (!(cond)) { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
++                   printf(__VA_ARGS__); printf("\n"); } } while (0)
++
++static HWND make_window(DWORD style, int x, int y, int w, int h)
++{
++    return CreateWindowExA(0, "STATIC", "mkb capture", style, x, y, w, h,
++                           NULL, NULL, GetModuleHandleA(NULL), NULL);
++}
++
++/* The client area in screen coordinates, worked out independently. */
++static RECT client_on_screen(HWND hwnd)
++{
++    RECT c;
++    POINT p = { 0, 0 };
++    GetClientRect(hwnd, &c);
++    ClientToScreen(hwnd, &p);
++    OffsetRect(&c, p.x, p.y);
++    return c;
++}
++
++static void test_framed_window(void)
++{
++    HWND h = make_window(WS_OVERLAPPEDWINDOW, 100, 120, 640, 480);
++    RECT r, win, want;
++
++    CHECK(h != NULL, "window creation failed (%lu)", (unsigned long)GetLastError());
++    if (!h)
++        return;
++    GetWindowRect(h, &win);
++    want = client_on_screen(h);
++    CHECK(mkb_capture_rect(h, &r), "no rectangle for a framed window");
++    CHECK(EqualRect(&r, &want), "framed: got %ld,%ld-%ld,%ld, client is %ld,%ld-%ld,%ld",
++          r.left, r.top, r.right, r.bottom, want.left, want.top, want.right, want.bottom);
++    /* The point of the change: the title bar is outside it. */
++    CHECK(r.top > win.top, "framed: the title bar (top %ld) is inside (top %ld)",
++          win.top, r.top);
++    CHECK(r.left >= win.left && r.right <= win.right && r.bottom <= win.bottom,
++          "framed: rectangle leaves the window");
++    /* A point on the title bar is not in the client area, and the
++     * rectangle's own top-left corner is. */
++    {
++        POINT title = { (win.left + win.right) / 2, r.top - 4 };  /* just above */
++        POINT corner = { r.left, r.top };
++        CHECK(!PtInRect(&r, title), "framed: title bar point is inside");
++        /* DefWindowProc's hit test: STATIC's own answers HTTRANSPARENT. */
++        CHECK(DefWindowProcA(h, WM_NCHITTEST, 0, MAKELPARAM(corner.x, corner.y)) == HTCLIENT,
++              "framed: the rectangle's corner is not client area");
++        /* The caption or the resize border, depending on the frame; either
++         * way not the game's. */
++        CHECK(DefWindowProcA(h, WM_NCHITTEST, 0, MAKELPARAM(title.x, title.y)) != HTCLIENT,
++              "framed: the probe point above the client area is client area");
++    }
++
++    /* Moved: the rectangle follows. */
++    SetWindowPos(h, NULL, 300, 260, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
++    want = client_on_screen(h);
++    CHECK(mkb_capture_rect(h, &r) && EqualRect(&r, &want), "framed: did not follow a move");
++    DestroyWindow(h);
++}
++
++static void test_borderless_window(void)
++{
++    /* Borderless fullscreen: client and window are the same rectangle. */
++    HWND h = make_window(WS_POPUP, 0, 0, 800, 600);
++    RECT r, win;
++
++    CHECK(h != NULL, "popup creation failed (%lu)", (unsigned long)GetLastError());
++    if (!h)
++        return;
++    GetWindowRect(h, &win);
++    CHECK(mkb_capture_rect(h, &r) && EqualRect(&r, &win),
++          "borderless: got %ld,%ld-%ld,%ld, window is %ld,%ld-%ld,%ld",
++          r.left, r.top, r.right, r.bottom, win.left, win.top, win.right, win.bottom);
++    DestroyWindow(h);
++}
++
++static void test_no_window(void)
++{
++    RECT r;
++    HWND h;
++
++    memset(&r, 0x5A, sizeof r);
++    CHECK(!mkb_capture_rect(NULL, &r), "a null window gave a rectangle");
++    h = make_window(WS_POPUP, 0, 0, 0, 0);
++    if (h) {
++        CHECK(!mkb_capture_rect(h, &r), "an empty client area gave a rectangle");
++        DestroyWindow(h);
++    }
++    CHECK(!mkb_capture_rect(GetDesktopWindow(), NULL), "a null output was written");
++}
++
++int main(void)
++{
++    test_framed_window();
++    test_borderless_window();
++    test_no_window();
++    printf("input_mkb_capture: %d checks, %d failed\n", g_checks, g_fail);
++    return g_fail ? 1 : 0;
++}

@@ -198,6 +198,20 @@ bindings
 ([FINDINGS](FINDINGS.md#2026-12-12-launcher-controls-reach-the-game));
 controller remapping is synthetic-tested only.
 
+Later on 2026-12-12 both launchers gained mouse aim, off by default: Mouse
+aim, speed (1–8, `RECOMP_MKB_FULL` 96 to 8), smoothing (33, 50 or 100 ms,
+`RECOMP_MKB_SMOOTH`) and invert Y. It uses the framework's mouse layer in
+aim-only mode (`RECOMP_MKB_KEYS=0`), so keys and mouse buttons stay with the
+#405 bindings. The toolkit selects open PR #406 (three commits) for that mode,
+the held-button fix and smoothing, and adds framework patch 0056, which holds
+the hidden pointer in the client area rather than the whole window, so a
+bound click at the edge still reaches the game (tree
+`fb4284a2d29c150d93429259406f8f7af85ab729`, [UPSTREAM](UPSTREAM.md) item 58).
+A retail run with injected movement turned the camera steadily right and held
+it still afterwards
+([FINDINGS](FINDINGS.md#2026-12-12-mouse-aim-turns-the-camera)); the defaults
+are not yet tuned with a real mouse.
+
 xboxrecomp v0.18.0 was released on 2026-11-20. The rebase preserves #286's
 RAM-mirror names in the external DSP. Its cached translation fallback remains
 for low image/stack names, which are not aliased, and for all low names when

@@ -99,8 +99,15 @@ This is an experimental Windows release for the North American retail game:
   to the game through selected upstream PR #405 (`RECOMP_KEY_*`); a retail
   run confirmed the game applies them. Controller buttons and stick routing
   go through framework patch 0055 (`RECOMP_PAD_MAP_*`), which is covered by a
-  synthetic fixture but has not been run with a controller attached. Mouse
-  aiming is not offered.
+  synthetic fixture but has not been run with a controller attached.
+  **Mouse aim** (off by default) turns the camera with the mouse through the
+  framework's mouse layer and selected PR #406, as a push on the right stick,
+  with speed, smoothing and invert-Y settings; framework patch 0056 keeps the
+  hidden pointer in the window's client area so bound mouse buttons still
+  reach the game. A retail run with injected movement turned the camera
+  steadily in the right direction and held it still afterwards; the feel with
+  a real mouse, slow movement and vertical aim are not yet checked
+  ([FINDINGS](FINDINGS.md#2026-12-12-mouse-aim-turns-the-camera)).
 - Closing the game window no longer risks an access violation in the
   DirectSound thread while audio shuts down; framework patch 0049 detaches
   the APU first. The old exit crashed in four of six local closes; the fix had

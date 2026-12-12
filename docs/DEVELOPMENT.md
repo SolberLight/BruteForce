@@ -262,7 +262,23 @@ compares the default key map with a frozen copy of the original resolver.
 The launchers' side is in `tests\test_launcher.py`: the controls environment
 for launcher and RecompLauncher key and button names, name round trips, the
 Controls tab's key moves and saving, and the manifest's Keyboard & Mouse and
-Controller bindings against the launcher's defaults.
+Controller bindings against the launcher's defaults. They also cover mouse
+aim: the `RECOMP_MKB_*` variables for the defaults and tuned choices, that
+the launcher replaces inherited copies and leaves the layer's other
+variables alone, that every choice is in the range the layer accepts, and
+that the tuning boxes follow the Mouse aim switch.
+
+`input_mkb` (selected PR #406, Windows) feeds the mouse layer's poll events
+as its raw-input thread would: a mouse button held across polls stays
+pressed, a click shorter than a poll is seen once, look-hold drops movement
+made without its key, `RECOMP_MKB_KEYS=0` leaves keys and buttons alone, and
+smoothing holds the stick for its window and then lets go (21 checks).
+`input_mkb_capture` (patch 0056, Windows; makes windows but never shows them)
+checks where the hidden pointer is held while the mouse aims: on a framed
+window, the client area in screen coordinates, excluding the title bar and
+following a move; on a borderless popup, its window rectangle; nothing for a
+null window, an empty client area or a null output (14 checks). Returning the
+whole window rectangle, as before the patch, fails 7 checks.
 
 `nv2a_clear_rect` (patch 0053) drives the executor's CPU path with no back
 end. A clear with no rectangle sent still covers the whole clip. Letterbox
@@ -321,6 +337,8 @@ rebuilt without game data:
 $fixtures = @(
   "display_awake",
   "input_pad_remap",
+  "input_mkb",
+  "input_mkb_capture",
   "input_keyboard",
   "input_keyboard_map",
   "input_map",

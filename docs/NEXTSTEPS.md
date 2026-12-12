@@ -4,15 +4,19 @@ The rendering architecture is in [RENDERING.md](RENDERING.md),
 the performance plan is in [PERFPLAN.md](PERFPLAN.md), measured
 results are in [FINDINGS.md](FINDINGS.md), and framework work is
 tracked in [UPSTREAM.md](UPSTREAM.md). The current framework pin is xboxrecomp
-v0.19.0 at `e71693bb389e604cefd2f39dc35cc18b1a8ff5c2` with 49 local patches
-and one selected upstream commit, open PR #405 (keyboard rebinding). Its
-reconstructed tree is `92daff11db35662e302646441bbc91e1dc541edc`: the
-rebase's tree `9575e4dbf5a410d0553bb2a40f35268203062118` plus patch 0053,
-which makes the CPU path's clears honour the clear rectangle; patch 0054,
-which corrects the EEPROM defaults comment; and, for the launchers' Controls
-tab (2026-12-12), #405 and patch 0055's controller remapping. The tree before
-the controls work was `84405d8b4ed6ad46c633ba8d1c12283b1d7cf929`, and with
-0053 alone `85ee9c13ddcf51b14453e795ad62e3e18a988505`. The 2026-12-11 rebase retired
+v0.19.0 at `e71693bb389e604cefd2f39dc35cc18b1a8ff5c2` with 50 local patches
+and two selected upstream pull requests: open PR #405 (keyboard rebinding)
+and open PR #406 (mouse-layer fixes, aim-only mode and smoothing, three
+commits). Its reconstructed tree is
+`fb4284a2d29c150d93429259406f8f7af85ab729`: the rebase's tree
+`9575e4dbf5a410d0553bb2a40f35268203062118` plus patch 0053, which makes the
+CPU path's clears honour the clear rectangle; patch 0054, which corrects the
+EEPROM defaults comment; for the launchers' Controls tab (2026-12-12), #405
+and patch 0055's controller remapping; and for mouse aim (2026-12-12), #406
+and patch 0056, which keeps the hidden pointer in the client area. The tree
+before mouse aim was `92daff11db35662e302646441bbc91e1dc541edc`, before the
+controls work `84405d8b4ed6ad46c633ba8d1c12283b1d7cf929`, and with 0053 alone
+`85ee9c13ddcf51b14453e795ad62e3e18a988505`. The 2026-12-11 rebase retired
 0037 (merged #371) and 0046 (replaced by #365's method runs), reduced 0019,
 adopted #368/#369's segment wrap and window handling in 0008, and added 0052
 to adapt the v0.19 fixtures. The experimental tutorial now uses #377's
@@ -642,6 +646,20 @@ These are synthetic results, not a title comparison.
   start through a native executable so the launcher's ReShade looks can be
   enabled. The executable started directly still uses the framework's save
   defaults rather than the [data folder](USER_GUIDE.md#data-folder).
+- Mouse aim (2026-12-12, off by default) is retail-checked with injected
+  movement only ([FINDINGS](FINDINGS.md#2026-12-12-mouse-aim-turns-the-camera)).
+  Remaining, in order: play with a real mouse to tune the default speed (4,
+  `RECOMP_MKB_FULL=32`) and smoothing (50 ms) and check slow movement and
+  vertical aim; check the pointer is actually hidden in the game window
+  (`ShowCursor` runs on the poll thread, which owns no window); then decide
+  whether mouse aim should default on and whether to suggest mouse-button
+  trigger bindings with it (which trigger fires is not yet established). Watch
+  for the reported HUD and glow loss with mouse movement in the live window.
+  If stick emulation still feels soft after tuning, one-to-one aim would mean
+  writing the camera's yaw and pitch from `src/`, a title-specific
+  investigation that has not started. Before filing patch 0056
+  ([UPSTREAM](UPSTREAM.md) item 58), decide with the user whether it goes as a
+  follow-up to #406.
 - The current-generation guest surface-read diagnostic is complete; see
   [COMPLETED](COMPLETED.md#d-pipeline-and-compatibility). Treat it as a requirement to retain readback, not proof
   of a live title surface read, and do not repeat it unless its live

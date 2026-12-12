@@ -10,6 +10,70 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-12 mouse aim turns the camera
+
+Three bounded retail runs checked the launchers' new mouse aim. North
+American retail generation `20261211-182357-1ba3179b`, Release, toolkit tree
+`fb4284a2d29c150d93429259406f8f7af85ab729` (#405, #406, patches 0055 and
+0056), D3D11 at the launcher's default 4K, windowed at 2x, audio off, no
+controller attached, isolated empty saves. The environment came from
+`launcher.game_environment` with mouse aim on and the other mouse settings at
+their defaults: `RECOMP_MKB=1`, `RECOMP_MKB_KEYS=0`, `RECOMP_MKB_FULL=32`,
+`RECOMP_MKB_SMOOTH=50`, `RECOMP_MKB_INVERT_Y=0`. Bench's Quick Campaign pad
+script reached the tutorial; `RECOMP_MKB_TRACE=1`. At 100 s a helper focused
+the game window and injected relative mouse movement with `SendInput`, which
+raw input receives as it does a mouse's. Each run was stopped at about 119 s
+(exit 1 is the termination). The display is 144 DPI (150%).
+
+- **Run 1 is void.** The helper set `RECOMP_FB_DUMP_FLIP_ID` without
+  `RECOMP_FRAME_STATS`, and the renderer aborts on the first tagged dump by
+  design (exit `0xC0000409`) when the first capture started, before any
+  movement.
+- **Run 2 never left the Basic Controls panel**, which holds the game until A
+  or Y is pressed; every flip from about 100 s has the same hash. The
+  pointer check below still applies.
+- **Run 3** pressed A through the keyboard (Z, the default binding, sent with
+  `SendInput`) when the picture stood still for 8 flips, as bench does. One
+  press cleared the panel, and the picture was changing for 3 s before any
+  mouse movement. This is also the first retail evidence that a real keyboard
+  event, not a window message, reaches the game through #405.
+
+Observations from run 3, using 1 s flip captures (640x480 guest frames)
+before, during and after 3 s of rightward movement at 30 counts per 10 ms
+(about 3000 counts/s, enough for full push at `FULL=32`):
+
+- Mean luminance difference across each 1 s capture: 1.39 idle, 20.98 while
+  turning, 1.83 afterwards. The view swung from the hill ahead to a rock face
+  and stayed there.
+- Horizontal cross-correlation of a horizon band, three flips apart: 0 px
+  throughout idle and afterwards; 52–80 px of leftward image motion while
+  the mouse moved right, that is, the camera turned right at a steady rate
+  without dropping to rest between reports.
+- The trace confirmed the reports are built on the 4 ms OHCI tick: rightward
+  injection drained about 12 counts per poll. Without `RECOMP_MKB_SMOOTH`,
+  the title, reading its pad once per world frame, would see only the last
+  tick's movement.
+
+Pointer confinement (patch 0056), runs 2 and 3: after 2 s of upward
+movement the hidden pointer rested on the top row of the client area (y 227
+in the helper's DPI-virtualised coordinates; window top 196), and
+`WM_NCHITTEST` there gave `HTCLIENT` in run 2. In run 3 the same reading had
+x one unit past the client's right edge (`HTRIGHT`). The helper was not
+DPI-aware, so its coordinates are scaled; a DPI-aware check afterwards
+showed `ClipCursor` keeps the pointer inside right and bottom edges (x 899
+for a right edge of 900), so the run 3 reading is the helper's rounding.
+
+Not verified: how the default speed (4, `FULL=32`) and smoothing feel to a
+player with a real mouse; slow movement (the trace's 200 polls were used up
+before the slow-drift phase); vertical aim in play; mouse buttons bound to
+the triggers in play; and that the hidden pointer is actually hidden
+(`ShowCursor` is called from the poll thread). On the reported HUD and glow
+loss with mouse movement (see
+[user-reported HUD and glow correlation](#user-reported-hud-and-glow-correlation)):
+run 3's guest-surface captures kept the HUD before, during and after the
+movement, but the live window was not captured, so that report is neither
+reproduced nor ruled out.
+
 ## 2026-12-12 launcher controls reach the game
 
 One bounded retail run checked that the launchers' Controls settings reach
