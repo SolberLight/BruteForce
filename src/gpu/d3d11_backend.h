@@ -13,6 +13,7 @@ int bruteforce_d3d11_install(void);
 typedef struct BruteforceD3D11TestSnapshot {
     uintptr_t color, color_rtv, color_srv, depth, depth_dsv;
     uintptr_t shared, shared_rtv, shared_mutex, resolve, resolve_rtv, staging;
+    uintptr_t shared_fsr, shared_fsr_rtv, shared_fsr_srv;
     uintptr_t bound_color, bound_depth;
     uint32_t color_width, color_height, depth_width, depth_height;
     uint32_t shared_width, shared_height, resolve_width, resolve_height;

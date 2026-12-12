@@ -62,8 +62,12 @@ This is an experimental Windows release for the North American retail game:
   By user decision (2026-12-11) both launchers default to 2160p
   (4.5x); the performance gates and VRAM budget for 4K remain open, so
   slower graphics cards may need a lower setting. Earlier saved choices,
-  including 480p, are kept. A resolution above the output acts as supersampling; FSR,
-  MSAA and FXAA are not implemented. By user decision (2026-12-11) both
+  including 480p, are kept. A resolution above the output acts as supersampling.
+  An experimental, default-off FSR 1 upscale (`RECOMP_GPU_UPSCALE=fsr1`,
+  D3D11 only) can replace Catmull-Rom when the picture is rendered below the
+  output. It has passed synthetic WARP and hardware fixtures, but it is not
+  yet in the launchers and has not been reviewed in retail play. MSAA and
+  FXAA are not implemented. By user decision (2026-12-11) both
   launchers now turn mipmaps on by default (Graphics tab), with 8x
   anisotropy as an option. Most world textures carry mip chains that the
   game asks to be filtered; without mipmaps they are sampled at full size

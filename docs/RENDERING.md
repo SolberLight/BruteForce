@@ -876,6 +876,30 @@ picture. Invalid values, dimensions beyond D3D11's 16384-pixel limit and
 resource-creation failures are reported; the renderer does not silently lower
 the selected resolution.
 
+With `RECOMP_GPU_UPSCALE=fsr1` (experimental, default off), AMD FidelityFX
+Super Resolution 1 replaces Catmull-Rom wherever `publish_shared_present`
+would choose it, which is a physical surface smaller than the output picture
+on both axes. Exact copy and box downsampling are unchanged. Two full-screen
+pixel-shader passes follow AMD's 32-bit path. EASU gathers the surface
+through the linear clamp sampler into an output-sized `R10G10B10A2_UNORM`
+intermediate. RCAS then loads that intermediate, clamped at its edges, into
+the shared frame, using `RECOMP_GPU_FSR_SHARPNESS` stops (default 0.2).
+Alpha is written as 1, which the presenter ignores. The EASU and RCAS
+constants come from the headers' own C setup functions.
+
+The FSR passes run inside the same producer keyed-mutex hold and flush as
+the Catmull-Rom pass, so the handoff, flip and readback ordering is
+unchanged. The intermediate texture and its views belong to the shared-frame
+candidate. They are created, rolled back on failure, installed and released
+with it, so a native resize or an allocation failure follows the existing
+transaction rules. The FSR shaders are compiled at runtime, from the
+vendored headers embedded in the binary, only when FSR is selected (about 60
+ms once, on WARP and on an RTX 5070). They are created with the scaled
+resolve resources. If either fails, both are released and the configuration
+is not committed. The CPU reference path, guest readback and the framework
+presenter's own stretch (the CPU renderer, 480p, pinned or PVIDEO frames)
+are unaffected. Vulkan validates the options but keeps its own filter.
+
 ### Proposed true-widescreen boundary
 
 True widescreen is not implemented. A default-off title camera trace now

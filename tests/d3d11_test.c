@@ -12,6 +12,7 @@
  * fixed-function pipeline; "gpu-vsh" runs it on the GPU (draw_vsh) with
  * every batch verified against the interpreter.
  */
+#define COBJMACROS
 #include <windows.h>
 #include <math.h>
 #include <stdint.h>
@@ -2677,6 +2678,12 @@ static int prepare_scale_fixture(ScaleFixture *f)
     return 1;
 }
 
+static int fsr1_selected(void)
+{
+    const char *filter = getenv("RECOMP_GPU_UPSCALE");
+    return filter && _stricmp(filter, "fsr1") == 0;
+}
+
 static int test_scale_transaction(const char *mode)
 {
     ScaleFixture f;
@@ -2684,6 +2691,7 @@ static int test_scale_transaction(const char *mode)
     const char *stage = strstr(mode, "scale-txn-") + strlen("scale-txn-");
     unsigned occurrence = 1;
     int busy = strcmp(stage, "busy") == 0;
+    int fsr = fsr1_selected();
 
     REQUIRE(prepare_scale_fixture(&f), "prepare transaction fixture");
     REQUIRE(bruteforce_d3d11_test_snapshot(f.a, f.az, &a) &&
@@ -2693,6 +2701,9 @@ static int test_scale_transaction(const char *mode)
             a.depth_width == 64 && b.color_width == 32 && b.depth_width == 32 &&
             a.shared && a.shared_width == 640 && a.shared_height == 480 &&
             !a.resolve && a.staging, "baseline contains all expected resources");
+    REQUIRE(fsr ? a.shared_fsr && a.shared_fsr_rtv && a.shared_fsr_srv
+                : !a.shared_fsr && !a.shared_fsr_rtv && !a.shared_fsr_srv,
+            "the FSR 1 intermediate exists with the shared frame only when selected");
     if (busy) {
         REQUIRE(bruteforce_d3d11_test_shared_busy(1), "make shared frame consumer-owned");
     } else {
@@ -2730,6 +2741,10 @@ static int test_scale_transaction(const char *mode)
             after_a.shared_height == 960 && after_a.resolve &&
             after_a.staging != a.staging,
             "retry commits every replacement and the new epoch together");
+    REQUIRE(fsr ? after_a.shared_fsr && after_a.shared_fsr != a.shared_fsr &&
+                  after_a.shared_fsr_srv != a.shared_fsr_srv
+                : !after_a.shared_fsr,
+            "the FSR 1 intermediate is replaced with the shared frame");
     REQUIRE(bruteforce_d3d11_test_readback(f.a) &&
             ((uint32_t *)guest(f.a))[0] == 0xFFFF0000u &&
             bruteforce_d3d11_test_readback(f.b) &&
@@ -2811,6 +2826,8 @@ static int test_scale_window(void)
             before.scale == 1.25f && before.epoch == 1 &&
             before.color_width == 80 && before.shared_width == 800 &&
             before.shared_height == 600, "live wide window commits its 4:3 picture");
+    REQUIRE(!fsr1_selected() || before.shared_fsr,
+            "the FSR 1 intermediate is committed with the live picture");
     REQUIRE(SetWindowPos(window, NULL, 0, 0, 600, 800,
                          SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE),
             "resize to portrait client");
@@ -2965,6 +2982,232 @@ static int test_scale_query(void)
         return 0;
     }
     puts("mixed-AA target query count 48");
+    return 1;
+}
+
+static int test_upscale_options(void)
+{
+    static const char *const invalid_filters[] = {"bicubic", "fsr", "fsr12", " fsr1", "1"};
+    static const char *const invalid_sharpness[] = {"-0.1", "2.01", "nan", "inf", "0.2x", "x"};
+    GpuUpscaleConfig config;
+    unsigned i;
+
+    REQUIRE(gpu_scale_parse_upscale(NULL, NULL, &config) &&
+            config.filter == GPU_UPSCALE_CATMULL_ROM &&
+            config.sharpness == GPU_UPSCALE_FSR1_DEFAULT_SHARPNESS,
+            "unset options keep Catmull-Rom and the default sharpness");
+    REQUIRE(gpu_scale_parse_upscale("", "", &config) &&
+            config.filter == GPU_UPSCALE_CATMULL_ROM, "empty options are unset");
+    REQUIRE(gpu_scale_parse_upscale("catmull", NULL, &config) &&
+            config.filter == GPU_UPSCALE_CATMULL_ROM, "catmull selects Catmull-Rom");
+    REQUIRE(gpu_scale_parse_upscale("FSR1", "0", &config) &&
+            config.filter == GPU_UPSCALE_FSR1 && config.sharpness == 0.0f,
+            "fsr1 is case-insensitive and 0 stops is the sharpest");
+    REQUIRE(gpu_scale_parse_upscale("fsr1", "2", &config) && config.sharpness == 2.0f,
+            "2 stops is accepted");
+    for (i = 0; i < sizeof invalid_filters / sizeof invalid_filters[0]; ++i)
+        REQUIRE(!gpu_scale_parse_upscale(invalid_filters[i], NULL, &config),
+                "reject an unknown upscale filter");
+    for (i = 0; i < sizeof invalid_sharpness / sizeof invalid_sharpness[0]; ++i)
+        REQUIRE(!gpu_scale_parse_upscale("fsr1", invalid_sharpness[i], &config),
+                "reject an out-of-range or malformed sharpness");
+    puts("upscale options verified");
+    return 1;
+}
+
+typedef struct Fsr1Probe {
+    float min[3], max[3];
+    unsigned non_finite;
+} Fsr1Probe;
+
+/* One EASU+RCAS run of a BGRA8 source into float intermediate and target. */
+static int fsr1_run(const uint32_t *source, UINT sw, UINT sh, UINT tw, UINT th,
+                    float sharpness, float *out)
+{
+    ID3D11Device *device = bruteforce_d3d11_test_device();
+    ID3D11DeviceContext *context = bruteforce_d3d11_test_context();
+    ID3D11Texture2D *src = NULL, *mid = NULL, *dst = NULL, *staging = NULL;
+    ID3D11ShaderResourceView *src_srv = NULL, *mid_srv = NULL;
+    ID3D11RenderTargetView *mid_rtv = NULL, *dst_rtv = NULL;
+    D3D11_TEXTURE2D_DESC td;
+    D3D11_SUBRESOURCE_DATA init;
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    int ok = 0;
+    UINT y;
+
+    if (!device || !context)
+        return 0;
+    memset(&td, 0, sizeof td);
+    td.Width = sw;
+    td.Height = sh;
+    td.MipLevels = td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    init.pSysMem = source;
+    init.SysMemPitch = sw * 4;
+    init.SysMemSlicePitch = 0;
+    if (FAILED(ID3D11Device_CreateTexture2D(device, &td, &init, &src)) ||
+        FAILED(ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)src, NULL,
+                                                     &src_srv)))
+        goto done;
+    td.Width = tw;
+    td.Height = th;
+    td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;    /* keeps a NaN visible */
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    if (FAILED(ID3D11Device_CreateTexture2D(device, &td, NULL, &mid)) ||
+        FAILED(ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)mid, NULL,
+                                                   &mid_rtv)) ||
+        FAILED(ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)mid, NULL,
+                                                     &mid_srv)))
+        goto done;
+    td.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    if (FAILED(ID3D11Device_CreateTexture2D(device, &td, NULL, &dst)) ||
+        FAILED(ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)dst, NULL,
+                                                   &dst_rtv)))
+        goto done;
+    td.Usage = D3D11_USAGE_STAGING;
+    td.BindFlags = 0;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(ID3D11Device_CreateTexture2D(device, &td, NULL, &staging)))
+        goto done;
+    if (!gpu_scale_fsr1(src_srv, sw, sh, mid_rtv, mid_srv, dst_rtv, tw, th, sharpness))
+        goto done;
+    ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)dst);
+    if (FAILED(ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0,
+                                       &mapped)))
+        goto done;
+    for (y = 0; y < th; ++y)
+        memcpy(out + (size_t)y * tw * 4, (const uint8_t *)mapped.pData + (size_t)y * mapped.RowPitch,
+               (size_t)tw * 16);
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+    ok = 1;
+
+done:
+    if (staging) ID3D11Texture2D_Release(staging);
+    if (dst_rtv) ID3D11RenderTargetView_Release(dst_rtv);
+    if (dst) ID3D11Texture2D_Release(dst);
+    if (mid_srv) ID3D11ShaderResourceView_Release(mid_srv);
+    if (mid_rtv) ID3D11RenderTargetView_Release(mid_rtv);
+    if (mid) ID3D11Texture2D_Release(mid);
+    if (src_srv) ID3D11ShaderResourceView_Release(src_srv);
+    if (src) ID3D11Texture2D_Release(src);
+    return ok;
+}
+
+static void fsr1_probe(const float *out, UINT x0, UINT x1, UINT y0, UINT y1, UINT width,
+                       Fsr1Probe *probe)
+{
+    UINT x, y, c;
+    for (c = 0; c < 3; ++c) {
+        probe->min[c] = INFINITY;
+        probe->max[c] = -INFINITY;
+    }
+    probe->non_finite = 0;
+    for (y = y0; y < y1; ++y)
+        for (x = x0; x < x1; ++x)
+            for (c = 0; c < 3; ++c) {
+                float v = out[((size_t)y * width + x) * 4 + c];
+                if (!isfinite(v)) {
+                    probe->non_finite++;
+                    continue;
+                }
+                if (v < probe->min[c]) probe->min[c] = v;
+                if (v > probe->max[c]) probe->max[c] = v;
+            }
+}
+
+#define FSR1_SW 32u
+#define FSR1_SH 24u
+
+static int fsr1_flat(uint32_t argb, UINT tw, UINT th, float sharpness, float *out)
+{
+    static uint32_t source[FSR1_SW * FSR1_SH];
+    const float expected[3] = {((argb >> 16) & 0xFF) / 255.0f, ((argb >> 8) & 0xFF) / 255.0f,
+                               (argb & 0xFF) / 255.0f};
+    Fsr1Probe probe;
+    unsigned i, c;
+    for (i = 0; i < FSR1_SW * FSR1_SH; ++i)
+        source[i] = argb;
+    REQUIRE(fsr1_run(source, FSR1_SW, FSR1_SH, tw, th, sharpness, out), "run FSR 1 on a flat source");
+    fsr1_probe(out, 0, tw, 0, th, tw, &probe);
+    if (probe.non_finite) {
+        fprintf(stderr, "FAIL: flat %08X gave %u non-finite channels\n", argb, probe.non_finite);
+        return 0;
+    }
+    for (c = 0; c < 3; ++c)
+        if (fabsf(probe.min[c] - expected[c]) > 2.0f / 255.0f ||
+            fabsf(probe.max[c] - expected[c]) > 2.0f / 255.0f) {
+            fprintf(stderr, "FAIL: flat %08X channel %u spans %f..%f, expected %f\n",
+                    argb, c, probe.min[c], probe.max[c], expected[c]);
+            return 0;
+        }
+    return 1;
+}
+
+static int test_fsr1_pixels(void)
+{
+    static uint32_t source[FSR1_SW * FSR1_SH];
+    static float out[(FSR1_SW * 2) * (FSR1_SH * 2) * 4];
+    static const UINT sizes[][2] = {{FSR1_SW * 2, FSR1_SH * 2}, {FSR1_SW * 3 / 2, FSR1_SH * 3 / 2},
+                                    {FSR1_SW + 1, FSR1_SH}};
+    static const float sharpness[] = {0.0f, GPU_UPSCALE_FSR1_DEFAULT_SHARPNESS, 2.0f};
+    uint32_t easu[16], rcas[4];
+    float value;
+    Fsr1Probe probe;
+    unsigned i, s, x, y, c;
+
+    REQUIRE(bruteforce_d3d11_test_initialize_device(), "initialize scaled device with FSR 1");
+    gpu_scale_fsr1_constants(FSR1_SW, FSR1_SH, FSR1_SW * 2, FSR1_SH * 2, 0.0f, easu, rcas);
+    memcpy(&value, &easu[0], sizeof value);
+    REQUIRE(value == 0.5f, "EASU maps a 2x output pixel to half an input pixel");
+    memcpy(&value, &easu[2], sizeof value);
+    REQUIRE(value == -0.25f, "EASU centres the 2x output pixel");
+    memcpy(&value, &rcas[0], sizeof value);
+    REQUIRE(value == 1.0f, "zero stops is full RCAS sharpness");
+    gpu_scale_fsr1_constants(FSR1_SW, FSR1_SH, FSR1_SW * 2, FSR1_SH * 2, 2.0f, easu, rcas);
+    memcpy(&value, &rcas[0], sizeof value);
+    REQUIRE(value == 0.25f, "two stops quarter the RCAS sharpness");
+
+    for (s = 0; s < sizeof sizes / sizeof sizes[0]; ++s)
+        for (i = 0; i < sizeof sharpness / sizeof sharpness[0]; ++i) {
+            UINT tw = sizes[s][0], th = sizes[s][1];
+            REQUIRE(fsr1_flat(0xFF8040C0u, tw, th, sharpness[i], out) &&
+                    fsr1_flat(0xFF000000u, tw, th, sharpness[i], out) &&
+                    fsr1_flat(0xFFFFFFFFu, tw, th, sharpness[i], out),
+                    "flat colours stay flat, including black and white");
+
+            for (y = 0; y < FSR1_SH; ++y)        /* vertical black/white edge */
+                for (x = 0; x < FSR1_SW; ++x)
+                    source[y * FSR1_SW + x] = x < FSR1_SW / 2 ? 0xFF000000u : 0xFFFFFFFFu;
+            REQUIRE(fsr1_run(source, FSR1_SW, FSR1_SH, tw, th, sharpness[i], out),
+                    "run FSR 1 on an edge");
+            fsr1_probe(out, 0, tw, 0, th, tw, &probe);
+            REQUIRE(!probe.non_finite, "edge output is finite");
+            for (c = 0; c < 3; ++c)
+                REQUIRE(probe.min[c] >= -1.0f / 1024.0f && probe.max[c] <= 1.0f + 1.0f / 1024.0f,
+                        "edge output stays within the source range");
+            fsr1_probe(out, 0, tw / 4, 0, th, tw, &probe);
+            REQUIRE(probe.max[0] < 1.0f / 255.0f, "far black side stays black");
+            fsr1_probe(out, tw * 3 / 4, tw, 0, th, tw, &probe);
+            REQUIRE(probe.min[0] > 254.0f / 255.0f, "far white side stays white");
+
+            for (y = 0; y < FSR1_SH; ++y)        /* one-pixel checker */
+                for (x = 0; x < FSR1_SW; ++x)
+                    source[y * FSR1_SW + x] = (x ^ y) & 1 ? 0xFFE0C0A0u : 0xFF201008u;
+            REQUIRE(fsr1_run(source, FSR1_SW, FSR1_SH, tw, th, sharpness[i], out),
+                    "run FSR 1 on a checker");
+            fsr1_probe(out, 0, tw, 0, th, tw, &probe);
+            REQUIRE(!probe.non_finite, "checker output is finite");
+            for (c = 0; c < 3; ++c)
+                REQUIRE(probe.min[c] >= -1.0f / 1024.0f && probe.max[c] <= 1.0f + 1.0f / 1024.0f,
+                        "RCAS's limiter keeps checker output within 0 to 1");
+            printf("checker %ux%u sharpness %.1f: red %.4f..%.4f (source %.4f..%.4f)\n",
+                   tw, th, sharpness[i], probe.min[0], probe.max[0], 0x20 / 255.0f, 0xE0 / 255.0f);
+        }
+    puts("FSR 1 pixels verified");
     return 1;
 }
 
@@ -3857,6 +4100,8 @@ int main(int argc, char **argv)
         return 1;
     if (strcmp(argv[2], "scale-api-config") == 0)
         return test_scale_config() ? 0 : 1;
+    if (strcmp(argv[2], "scale-api-upscale") == 0)
+        return test_upscale_options() ? 0 : 1;
     if (strcmp(argv[2], "scale-api-stale") == 0)
         return test_scale_stale_update() ? 0 : 1;
     if (strncmp(argv[2], "scale-init-retry-", strlen("scale-init-retry-")) == 0)
@@ -3914,6 +4159,8 @@ int main(int argc, char **argv)
     } else if (strncmp(argv[2], "cpu", 3) != 0) {
         return 2;
     }
+    if (strstr(argv[2], "fsr1-pixels"))
+        return test_fsr1_pixels() ? 0 : 1;
     if (strstr(argv[2], "scale-txn-"))
         return test_scale_transaction(argv[2]) ? 0 : 1;
     if (strstr(argv[2], "scale-small"))

@@ -902,3 +902,29 @@ def test_non_ascii_data_folder_keeps_saves_under_the_unicode_root(tmp_path):
     assert env["BRUTEFORCE_SAVE_ROOT"] == str(root.resolve() / "saves")
     assert "RECOMP_SAVE_DIR" not in env
     assert (root / "saves").is_dir()
+
+
+def test_fsr1_headers_embed_only_when_unmodified(tmp_path):
+    import embed_fsr1
+
+    source = ROOT / "src" / "fidelityfx_fsr"
+    output = tmp_path / "fsr1_sources.h"
+    assert embed_fsr1.main(["--source-dir", str(source), "--output", str(output)]) == 0
+    text = output.read_text(encoding="ascii")
+    for name, symbol, _ in embed_fsr1.HEADERS:
+        size = (source / name).stat().st_size
+        assert f"static const char {symbol}[] = {{" in text
+        assert f"/* {name}, {size} bytes */" in text
+    stamp = output.stat().st_mtime_ns
+    time.sleep(0.01)
+    assert embed_fsr1.main(["--source-dir", str(source), "--output", str(output)]) == 0
+    assert output.stat().st_mtime_ns == stamp, "an unchanged header is not rewritten"
+
+    tampered = tmp_path / "tampered"
+    tampered.mkdir()
+    for name, _, _ in embed_fsr1.HEADERS:
+        (tampered / name).write_bytes((source / name).read_bytes())
+    with (tampered / "ffx_fsr1.h").open("ab") as handle:
+        handle.write(b"\n")
+    with pytest.raises(RuntimeError, match="must stay unmodified"):
+        embed_fsr1.read_verified(tampered)

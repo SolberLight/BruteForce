@@ -87,6 +87,18 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/vulkan_base.hlsl"
         "${BRUTEFORCE_DXC}"
     VERBATIM)
+set(BRUTEFORCE_FSR1_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/generated/fsr1_sources.h")
+add_custom_command(
+    OUTPUT "${BRUTEFORCE_FSR1_SOURCES}"
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_fsr1.py"
+            --source-dir "${CMAKE_CURRENT_SOURCE_DIR}/src/fidelityfx_fsr"
+            --output "${BRUTEFORCE_FSR1_SOURCES}"
+    DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_fsr1.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/fidelityfx_fsr/ffx_a.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/fidelityfx_fsr/ffx_fsr1.h"
+    VERBATIM)
 set(BRUTEFORCE_GPU_SOURCES src/gpu/combiner_state.c src/gpu/d3d11_backend.c
     src/gpu/guest_snapshot.c
     src/gpu/render_scale.c src/gpu/render_scale_d3d11.c src/gpu/rc_hlsl.c src/gpu/renderer_startup.c
@@ -94,7 +106,7 @@ set(BRUTEFORCE_GPU_SOURCES src/gpu/combiner_state.c src/gpu/d3d11_backend.c
     src/gpu/vsh_hlsl.c src/gpu/texture_decode.c src/gpu/texture_filter.c
     src/gpu/texture_sampler.c
     src/gpu/vulkan_backend.c src/gpu/vulkan_present.c
-    "${BRUTEFORCE_VULKAN_SHADERS}")
+    "${BRUTEFORCE_VULKAN_SHADERS}" "${BRUTEFORCE_FSR1_SOURCES}")
 add_executable(bruteforce src/main.c src/recomp_manual.c src/crash_diagnostics.c
     src/perf_counters.c src/profile.c src/gpu/null_backend.c
     ${BRUTEFORCE_GPU_SOURCES} ${RECOMP_SOURCES})

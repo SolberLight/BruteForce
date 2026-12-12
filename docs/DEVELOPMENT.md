@@ -559,6 +559,29 @@ Fault-injection hooks exist only in the native test target. They do not prove
 retail gameplay, depth/stencil reinitialization, device recovery, a VRAM
 budget or performance.
 
+For the FSR 1 upscale (`RECOMP_GPU_UPSCALE=fsr1`), use the same build:
+
+```powershell
+python -m pytest -q --basetemp build\smoke\pytest-fsr1 tests\test_d3d11.py `
+  -k "upscale or fsr1 or scale_configuration_is_transactional or native_resize"
+```
+
+They check strict parsing of `RECOMP_GPU_UPSCALE` and
+`RECOMP_GPU_FSR_SHARPNESS` and startup rejection of invalid values. They
+check the EASU and RCAS constants against known 2x and sharpness values. On
+WARP and, when enabled, hardware, they upscale 32x24 sources to 2x, 1.5x and
+one extra column at 0, 0.2 and 2 stops, through float targets so that a NaN
+would show. Flat mid-grey-blue, black and white stay within 2/255, a hard
+edge stays within 0 to 1 and keeps its far sides, and a one-pixel checker
+stays within RCAS's 0 to 1 limit. The fixture prints the checker's range,
+because RCAS sharpens past the source's local range. Injected failures of
+the FSR shaders, constant buffer and intermediate texture or views roll back
+the resolve initialization or native resize, and a retry then succeeds. The
+hidden live-window resize runs with Catmull-Rom and with FSR 1. These
+fixtures do not judge picture quality, retail content or GPU time.
+`python -m pytest -q tests\test_build.py -k fsr1` checks that
+`tools/embed_fsr1.py` embeds the vendored headers and refuses modified ones.
+
 For the focused mipmap and texture-regression matrix, use the same synthetic
 build and set `BRUTEFORCE_TEST_D3D11` as above:
 

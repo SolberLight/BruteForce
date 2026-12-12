@@ -69,6 +69,38 @@ static int parse_output(const char *text, uint32_t *width, uint32_t *height)
     return picture_size(dimensions[0], dimensions[1], width, height);
 }
 
+int gpu_scale_parse_upscale(const char *filter, const char *sharpness,
+                            GpuUpscaleConfig *config)
+{
+    char *end;
+    float parsed;
+
+    if (!config)
+        return 0;
+    config->filter = GPU_UPSCALE_CATMULL_ROM;
+    config->sharpness = GPU_UPSCALE_FSR1_DEFAULT_SHARPNESS;
+    if (filter && *filter) {
+        if (_stricmp(filter, "fsr1") == 0) {
+            config->filter = GPU_UPSCALE_FSR1;
+        } else if (_stricmp(filter, "catmull") != 0) {
+            fprintf(stderr, "[GPU-SCALE] RECOMP_GPU_UPSCALE must be catmull or fsr1\n");
+            return 0;
+        }
+    }
+    if (sharpness && *sharpness) {
+        errno = 0;
+        parsed = strtof(sharpness, &end);
+        if (end == sharpness || *end || errno == ERANGE || !isfinite(parsed) ||
+            parsed < 0.0f || parsed > GPU_UPSCALE_FSR1_MAX_SHARPNESS) {
+            fprintf(stderr, "[GPU-SCALE] RECOMP_GPU_FSR_SHARPNESS must be a number of"
+                            " stops from 0 (sharpest) to 2\n");
+            return 0;
+        }
+        config->sharpness = parsed;
+    }
+    return 1;
+}
+
 int gpu_scale_prepare_config(GpuScaleConfig *config)
 {
     const char *scale = getenv("RECOMP_GPU_SCALE");

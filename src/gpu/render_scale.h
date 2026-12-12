@@ -7,8 +7,23 @@
 enum GpuScaleBlitMode {
     GPU_SCALE_BLIT_BILINEAR,
     GPU_SCALE_BLIT_BOX,
-    GPU_SCALE_BLIT_CATMULL_ROM
+    GPU_SCALE_BLIT_CATMULL_ROM,
+    GPU_SCALE_BLIT_FSR1
 };
+
+/* The filter for presented frames rendered below the output size. */
+enum GpuUpscaleFilter {
+    GPU_UPSCALE_CATMULL_ROM,
+    GPU_UPSCALE_FSR1
+};
+
+#define GPU_UPSCALE_FSR1_DEFAULT_SHARPNESS 0.2f
+#define GPU_UPSCALE_FSR1_MAX_SHARPNESS 2.0f
+
+typedef struct GpuUpscaleConfig {
+    enum GpuUpscaleFilter filter;
+    float sharpness;            /* RCAS stops: 0 sharpest, each stop halves */
+} GpuUpscaleConfig;
 
 typedef struct GpuScaleConfig {
     float scale;
@@ -24,6 +39,8 @@ typedef struct GpuScaleUpdate {
     int changed, scale_changed;
 } GpuScaleUpdate;
 
+int gpu_scale_parse_upscale(const char *filter, const char *sharpness,
+                            GpuUpscaleConfig *config);
 int gpu_scale_prepare_config(GpuScaleConfig *config);
 int gpu_scale_commit_config(const GpuScaleConfig *config);
 int gpu_scale_configured(void);

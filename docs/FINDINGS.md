@@ -10,6 +10,38 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-12 FSR 1 D3D11 producer, synthetic
+
+**Synthetic only; no retail run.** These results are for the D3D11 FSR 1
+pass (NEXTSTEPS milestone 11, steps 1 and 2) in the synthetic build
+`build\smoke`, on WARP and on an NVIDIA GeForce RTX 5070.
+
+- **Compile cost.** `D3DCompile` at `ps_5_0` with `/O3` takes 43–50 ms for
+  EASU and 11 ms for RCAS in a standalone timing. Inside the renderer, both
+  take 53–64 ms, once at resolve initialization and only when FSR is
+  selected. That is small enough to keep the existing runtime-compile
+  pattern. A build-time fxc step would add a Windows SDK tool dependency.
+- **Matching output.** WARP and the RTX 5070 gave identical
+  four-decimal ranges for every fixture case.
+- **RCAS overshoot.** RCAS's limiter keeps its output within 0 to 1, not
+  within the source's local range. A one-pixel checker with red 0x20/0xE0
+  (0.1255 to 0.8784) upscaled 2x comes out at 0.1056 to 0.9391 at 0 stops,
+  0.1087 to 0.9261 at the default 0.2, and 0.1209 to 0.8881 at 2. At one
+  extra column (33 from 32) it reaches 0.0866 to 0.9973 at 0 stops. HUD
+  text and fine high-contrast patterns are the likely places to see
+  ringing; the retail review in step 6 should look there.
+- **Flat colours.** Flat colour, black and white stay within 2/255 at 2x,
+  1.5x and one extra column, at 0, 0.2 and 2 stops. In float targets no
+  channel was NaN or infinite, including on flat black, where RCAS's `hitMin`
+  term multiplies zero by the reciprocal of zero.
+- **A hidden build defect.** The project builds C at MSVC `/W1`, which hides
+  C4013 (implicit function declaration, level 3). `ffx_a.h` expects the
+  includer to provide `<math.h>`. Without it, `exp2f` was implicitly
+  declared and `FsrRcasCon` silently produced all-zero constants, which
+  means no sharpening. The constant check in the fixture caught it, and
+  `render_scale_d3d11.c` now includes `<math.h>`. A `/W4` syntax pass over
+  the changed files shows no warnings in the new code.
+
 ## 2026-12-12 real-mouse speed preference
 
 **User report, real mouse, direct look (toolkit tree `00856c86`):** at the

@@ -1,3 +1,5 @@
 *.patch text eol=lf -whitespace
 *.bat text eol=crlf
 *.cmd text eol=crlf
+src/fidelityfx_fsr/ffx_*.h -text
+LICENSES/MIT-FidelityFX-FSR.txt -text

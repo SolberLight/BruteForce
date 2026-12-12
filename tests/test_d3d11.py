@@ -1600,21 +1600,65 @@ def test_invalid_native_output_scale_is_rejected(tmp_path):
 @pytest.mark.parametrize("mode", [
     "scale-api-config", "scale-api-stale", "scale-init-retry-preflight",
     "scale-init-retry-vertex", "scale-init-retry-pixel", "scale-init-retry-sampler",
-    "scale-init-retry-buffer",
+    "scale-init-retry-buffer", "scale-init-retry-fsr1-pixel", "scale-init-retry-fsr1-buffer",
 ])
 def test_scale_configuration_is_transactional(tmp_path, mode):
-    result = render_compatibility_fixture(mode, tmp_path / "unused.raw")
+    options = {"RECOMP_GPU_UPSCALE": "fsr1"} if "fsr1" in mode else {}
+    result = render_compatibility_fixture(mode, tmp_path / "unused.raw", **options)
     assert result.returncode == 0, result.stderr
     if mode.startswith("scale-init-retry-"):
         assert "configuration not committed" in result.stderr
         assert "scale initialization retried" in result.stdout
+    if "fsr1" in mode:
+        assert "FSR 1 resources failed" in result.stderr
+        assert "FSR 1 EASU/RCAS shaders ready" in result.stderr
+
+
+def test_upscale_options_are_parsed_strictly(tmp_path):
+    result = render_compatibility_fixture("scale-api-upscale", tmp_path / "unused.raw")
+    assert result.returncode == 0, result.stderr
+    assert "upscale options verified" in result.stdout
+
+
+@pytest.mark.parametrize(("options", "diagnostic"), [
+    ({"RECOMP_GPU_UPSCALE": "bicubic"}, "RECOMP_GPU_UPSCALE must be catmull or fsr1"),
+    ({"RECOMP_GPU_UPSCALE": "fsr1", "RECOMP_GPU_FSR_SHARPNESS": "2.5"},
+     "RECOMP_GPU_FSR_SHARPNESS must be a number of stops from 0 (sharpest) to 2"),
+])
+def test_invalid_upscale_options_are_rejected_at_startup(tmp_path, options, diagnostic):
+    result = render_compatibility_fixture("gpu-scale2", tmp_path / "unused.raw", **options)
+    assert result.returncode != 0
+    assert diagnostic in result.stderr
+
+
+def test_fsr1_without_render_scale_is_reported_inactive(tmp_path):
+    result = render_compatibility_fixture(
+        "gpu", tmp_path / "gpu.raw", RECOMP_GPU_UPSCALE="fsr1"
+    )
+    assert result.returncode == 0, result.stderr
+    assert "FSR 1 upscaling selected (RCAS sharpness 0.20 stops) but inactive" in result.stderr
+    assert "EASU/RCAS shaders ready" not in result.stderr
+
+
+@pytest.mark.parametrize("device", [
+    "warp",
+    pytest.param("hardware", marks=pytest.mark.skipif(
+        not HARDWARE, reason="set BRUTEFORCE_TEST_D3D11_HARDWARE=1 for a hardware device")),
+])
+def test_fsr1_upscale_keeps_flat_colour_and_range(tmp_path, device):
+    result = render_compatibility_fixture(
+        f"gpu-{device}-scale2-fsr1-pixels", tmp_path / "unused.raw", RECOMP_GPU_UPSCALE="fsr1"
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert "FSR 1 upscaling selected (RCAS sharpness 0.20 stops); used where" in result.stderr
+    assert "FSR 1 pixels verified" in result.stdout
 
 
 @pytest.mark.parametrize("stage", [
     "shared-texture", "shared-rtv", "shared-handle", "shared-mutex",
     "color-second", "color-rtv", "color-srv", "migration-second",
     "depth-texture", "depth-view", "readback-texture", "readback-rtv",
-    "staging-texture", "busy",
+    "staging-texture", "busy", "fsr-texture", "fsr-rtv", "fsr-srv",
 ])
 @pytest.mark.parametrize("device", [
     "warp",
@@ -1622,8 +1666,11 @@ def test_scale_configuration_is_transactional(tmp_path, mode):
         not HARDWARE, reason="set BRUTEFORCE_TEST_D3D11_HARDWARE=1 for a hardware device")),
 ])
 def test_native_resize_retains_every_resource_on_failure_and_retries(tmp_path, stage, device):
+    # The FSR 1 intermediate is allocated with the shared frame, so its
+    # failures roll back the same transaction.
+    options = {"RECOMP_GPU_UPSCALE": "fsr1"} if stage.startswith("fsr-") else {}
     result = render_compatibility_fixture(
-        f"gpu-{device}-scale-txn-{stage}", tmp_path / "unused.raw"
+        f"gpu-{device}-scale-txn-{stage}", tmp_path / "unused.raw", **options
     )
     assert result.returncode == 0, result.stderr
     assert "not committed; retaining scale 1.000, epoch 1 and prior resources" in result.stderr
@@ -1648,11 +1695,13 @@ def test_native_output_only_and_rounded_size_changes(tmp_path, device):
 @pytest.mark.skipif(
     not HARDWARE, reason="set BRUTEFORCE_TEST_D3D11_HARDWARE=1 for a hardware device"
 )
-def test_native_resize_tracks_the_live_letterboxed_presenter(tmp_path):
+@pytest.mark.parametrize("upscale", ["catmull", "fsr1"])
+def test_native_resize_tracks_the_live_letterboxed_presenter(tmp_path, upscale):
     result = render_compatibility_fixture(
-        "gpu-hardware-scale-window", tmp_path / "unused.raw"
+        "gpu-hardware-scale-window", tmp_path / "unused.raw", RECOMP_GPU_UPSCALE=upscale
     )
     assert result.returncode == 0, result.stderr
+    assert "final scaled presentation resolve failed" not in result.stderr
     assert "live native window resize verified" in result.stdout
     assert "output picture 600x450 not committed" in result.stderr
     assert "shared frame resize deferred: prior frame is pending or busy" in result.stderr

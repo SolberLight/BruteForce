@@ -992,6 +992,30 @@ upscale to fit the output picture. Visibility-query samples are normalized
 back to guest-pixel units. Scale 1 keeps the prior allocation and readback
 paths and remains the default.
 
+`RECOMP_GPU_UPSCALE=fsr1` (experimental, D3D11 only) replaces that final
+Catmull-Rom upscale with AMD FidelityFX Super Resolution 1. Its EASU pass
+upscales with edge-adaptive filtering, and its RCAS pass then sharpens.
+`RECOMP_GPU_FSR_SHARPNESS` sets RCAS's strength in stops: 0 is the
+sharpest, each stop halves it, the default is 0.2, and the maximum is 2.
+The default `RECOMP_GPU_UPSCALE=catmull` is unchanged. FSR applies only
+when the rendered picture is smaller than the output picture, for example
+the 1080p preset on a 4K display or 720p on a 1440p display. It does not
+apply to a resolution at or above the output, which is copied or
+downsampled as before. Without `RECOMP_GPU_SCALE` it is inactive and says
+so at startup. It changes only presented pixels. Guest readback, the CPU
+reference and captures of guest surfaces are not affected. Other values of
+either option stop startup with a `[GPU-SCALE]` diagnostic. Vulkan checks
+both options but keeps its own filter. The CPU renderer and the 480p preset
+are stretched by the framework presenter, which FSR does not cover yet. The
+launchers do not offer FSR yet, and it has not been reviewed in retail
+play:
+
+```powershell
+$env:RECOMP_GPU_SCALE = "2.25"      # 1080p picture
+$env:RECOMP_GPU_UPSCALE = "fsr1"
+$env:RECOMP_GPU_FSR_SHARPNESS = "0.2"
+```
+
 Bink opening movies write decoded pixels directly into the guest colour
 surface rather than using PVIDEO or D3D11 draws. Keep `RECOMP_AUDIO=1` when
 validating them: disabling the runtime APU caused this title to skip the

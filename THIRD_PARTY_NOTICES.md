@@ -96,6 +96,35 @@ Generic code adapted from bloodwake-recomp at commit
   request accounting adapted from `src/gpu/bw_gpu_audit.c` and `.h`. The
   framework observer contains no Blood Wake-specific hooks or assets.
 
+The D3D11 FSR 1 upscaling pass uses `ffx_a.h` and `ffx_fsr1.h` from AMD's
+[FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR)
+release `v1.0.2` (commit `a21ffb8f6c13233ba336352bdff293894c706575`),
+vendored unmodified under `src/fidelityfx_fsr`. They are MIT-licensed; the
+licence text is below and in `LICENSES/MIT-FidelityFX-FSR.txt`, and
+`src/fidelityfx_fsr/NOTICE.md` lists their hashes.
+
+## AMD FidelityFX Super Resolution 1 MIT license
+
+Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
 ## bloodwake-recomp MIT license
 
 MIT License

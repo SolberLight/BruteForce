@@ -155,6 +155,32 @@ with it:
   isolated by a runtime switch. The v0.19 smokes' matched CPU/D3D11 frames
   include its effect.
 
+The rebase also reduced 0019, adopted #368/#369's segment wrap and window
+handling in 0008, and added 0052 to adapt the v0.19 fixtures. Framework tools
+passed (1,104 passed, 2 skipped), as did 37 native fixture groups (108
+CTests) and the full project suite against a v0.19 synthetic build (879
+passed, 152 skipped; four fixtures adapted to #359 and #369). Regeneration
+`20261211-182357-1ba3179b` matches discovery exactly. (Moved from NEXTSTEPS
+on 2026-12-12, with the tree history below.) The toolkit tree after each
+later patch: 0053 alone `85ee9c13ddcf51b14453e795ad62e3e18a988505`; with
+0054, before the controls work, `84405d8b4ed6ad46c633ba8d1c12283b1d7cf929`;
+with #405 and 0055, before mouse aim,
+`92daff11db35662e302646441bbc91e1dc541edc`; with #406 and 0056, before 0057,
+`fb4284a2d29c150d93429259406f8f7af85ab729`; with 0057, before 0058,
+`71d1a7196629abe092afebb0fb779f6bcc06481e`; and with 0058
+`00856c864ca37686c4aac27e1dc1ac625404c7cd`.
+
+The preceding v0.18.0 pin (`37b61d589168adee3680fabd51805ee81427bf07`, 47
+patches, tree `a4ff697fa73b7b17347f6dc277a8d58bec6afc96`) passed its clean
+replay, focused fixtures and toolkit verification. Retail regeneration,
+exact discovery/translation comparison, and bounded one-core, audio-on
+CPU/D3D11 smokes passed on its 43-patch runtime tree. Patch 0048 is default-
+inactive; its generic seam has synthetic fixture coverage, while its
+downstream Vulkan consumer later reached visible retail Basic Controls
+and carried changing Bink frames in a bounded audio-on native trace. Details,
+limits and the 128 MB host-mirror observation are in
+[FINDINGS](FINDINGS.md). (Moved from NEXTSTEPS on 2026-12-12.)
+
 The CPU reference's black opening mission briefing (about 64% of its flips
 with draws known-black, on v0.18 and v0.19) was fixed on 2026-12-11 by
 framework patch 0053 (toolkit tree
@@ -400,6 +426,15 @@ implemented, but this is not a broad parity or performance claim. See
 Completed, superseded or closed entries moved from the NEXTSTEPS "Current
 boundary" list. Entries with open follow-up remain there.
 
+- A null-backend surface-guard run aborted on the GPU semaphore after a
+  guarded range covered its page. A new explicitly reported page exclusion
+  permitted a completed movement diagnostic, but leaves that page unobserved.
+  The report recorded seven non-NV2A reads within an estimated depth range;
+  offline symbolization provisionally points to a USB rumble-report read,
+  but the original module base and actual resource ownership remain unknown.
+  (Moved 2026-12-12; the guest surface-read diagnostic it enabled is complete,
+  under D below.)
+
 - Local framework patch 0048 adds a default-inactive, host-owned framebuffer
   presentation-provider seam. Registration is frozen before window
   initialization; provider lifecycle and presentation run on the framebuffer
@@ -579,6 +614,29 @@ Completed steps from workstream B; numbering matches NEXTSTEPS.
    4:3 picture, rather than treated as the picture itself. Fixed 720p,
    1080p, 1440p and 4K presets are in the launcher.
    Workstream E owns true widescreen; 480p 4:3 remains the default here.
+11. **FSR 1 upscaling, steps 1 and 2 (2026-12-12; synthetic only).**
+    - *Source.* AMD FidelityFX-FSR v1.0.2 (commit `a21ffb8f`) `ffx_a.h`
+      and `ffx_fsr1.h` are vendored unmodified in `src/fidelityfx_fsr`,
+      marked `-text` so that their SHA-256 hashes hold. The MIT licence is
+      in `LICENSES/MIT-FidelityFX-FSR.txt` and `THIRD_PARTY_NOTICES.md`.
+      `tools/embed_fsr1.py` checks the hashes and embeds both headers as
+      byte arrays in `fsr1_sources.h` for the runtime HLSL compile. The same
+      headers compile as C (`A_CPU`) for the constant setup.
+    - *Producer.* `render_scale_d3d11.c` compiles the EASU and RCAS 32-bit
+      pixel shaders only when FSR is selected, and releases every resolve
+      resource if they fail, so the device retry starts clean.
+      `publish_shared_present` chooses FSR where it chose Catmull-Rom.
+      The shared-frame candidate creates, rolls back, installs and releases
+      the output-sized intermediate with the frame. Options parse in
+      `render_scale.c` for both renderers.
+    - *Tests.* `test_d3d11.py` has 521 passing tests on WARP plus an RTX
+      5070, including the new FSR option, pixel, initialization-retry,
+      transaction and live-window cases. The Vulkan fixture's new
+      rejection checks pass. Its presentation step fails with a lost
+      swap-chain surface both with and without this change, so that
+      failure is pre-existing on this machine. Measurements and the RCAS
+      overshoot are in
+      [FINDINGS](FINDINGS.md#2026-12-12-fsr-1-d3d11-producer-synthetic).
 
 ## C. Game audio
 
@@ -612,28 +670,6 @@ long-session acceptance remain open.
   fixture covers held, concurrent and post-detach accesses. Shipped in
   release `v0.1.3` on 2026-11-29, with asynchronous visibility reports and
   the shader cache as launcher defaults.
-- Release `v0.1.5` (2026-12-12) is the first published since `v0.1.3`. It
-  carries the xboxrecomp v0.19.0 rebase, the language setting (patches 0050
-  and 0051), the Controls tab and RecompLauncher binding lists with game
-  actions, mouse aim with direct look (patches 0056 to 0058 and the title's
-  look hook), the D3D11 glow fix, patch 0053's CPU clear rectangle, the
-  4K and mipmap launcher defaults, and settings version 6's one-time move
-  from a saved 480p to 4K. The `v0.1.4` tag (`8eac1dd`) was drafted
-  by the release workflow but never published; its draft was deleted on
-  2026-12-12, and the tag stays. The release was first
-  published without the settings upgrade, then on the same day re-tagged
-  on the commit that adds it, rebuilt by the release workflow and published
-  again. The release updates the `.recomp.json` notes and tags.
-  Both JSON files validate against their published schemas (recomp.fyi v1
-  and recomplauncher.com).
-- Settings version 6 (release `v0.1.5`) moves a saved 480p, the old default,
-  to 4K once, unless the 480p-only depth or stencil aliases are on. The
-  launcher writes the upgraded file back, because RecompLauncher edits the
-  file in place without changing its version; without that the upgrade
-  would undo a later choice of 480p on every start. The version 4 migration
-  of Synchronous and cache Off no longer runs on version 5 files.
-  RecompLauncher's new files start at version 6. Covered by
-  `tests\test_launcher.py`.
 - Xboxrecomp v0.17.0 includes former selected PR #264 commit
   `eb7b1f5833205a24fcc0eda6eb4ed2df4f2bc2e3` for the observed 2,048-sample
   sequencer restart hold, and merged #261 is current-base behavior. Open #266
@@ -749,6 +785,39 @@ long-session acceptance remain open.
   readback. Treat the result as a requirement to retain readback, not proof of
   a live title surface read. Do not repeat the same diagnostic unless its live
   lifetime/access model changes.
+- Release `v0.1.5` (2026-12-12) is the first published since `v0.1.3`. It
+  carries the xboxrecomp v0.19.0 rebase, the language setting (patches 0050
+  and 0051), the Controls tab and RecompLauncher binding lists with game
+  actions, mouse aim with direct look (patches 0056 to 0058 and the title's
+  look hook), the D3D11 glow fix, patch 0053's CPU clear rectangle, the
+  4K and mipmap launcher defaults, and settings version 6's one-time move
+  from a saved 480p to 4K. The `v0.1.4` tag (`8eac1dd`) was drafted
+  by the release workflow but never published; its draft was deleted on
+  2026-12-12, and the tag stays. The release was first
+  published without the settings upgrade, then on the same day re-tagged
+  on the commit that adds it, rebuilt by the release workflow and published
+  again. The release updates the `.recomp.json` notes and tags.
+  Both JSON files validate against their published schemas (recomp.fyi v1
+  and recomplauncher.com).
+- Settings version 6 (release `v0.1.5`) moves a saved 480p, the old default,
+  to 4K once, unless the 480p-only depth or stencil aliases are on. The
+  launcher writes the upgraded file back, because RecompLauncher edits the
+  file in place without changing its version; without that the upgrade
+  would undo a later choice of 480p on every start. The version 4 migration
+  of Synchronous and cache Off no longer runs on version 5 files.
+  RecompLauncher's new files start at version 6. Covered by
+  `tests\test_launcher.py`.
+- The reproduced Phase 4 loading hang was a segment/PGRAPH/PFB dependency
+  cycle and is fixed on the current tree. (Moved from NEXTSTEPS on
+  2026-12-12.)
+- Retained complete audit generation `20261111-002138-a9dbc18a` counted
+  73,787,237 `ARRAY_ELEMENT16` words and 115,904 `ARRAY_ELEMENT32` words.
+  Their 147,690,378 expanded indices exactly match `ARRAY_REQUESTED` and
+  `ARRAY_BUFFERED`; there was no `DRAW_ARRAYS` method row. This establishes
+  material dispatch volume, not performance or reviewed scene identity.
+  The index-run A/B campaign closed with patch 0046's retirement (see
+  [the v0.19 rebase](#framework-base-generations-and-campaigns)). (Moved
+  from NEXTSTEPS on 2026-12-12.)
 - Ordinary texture descriptors now use a 4,096-bucket exact index instead of
   scanning as many as 2,048 entries. A synthetic invariant fixture covers
   exact fields, collisions, rewrite/rekey, failed-upload discard relocation

@@ -9,59 +9,34 @@ and two selected upstream pull requests: open PR #405 (keyboard rebinding)
 and open PR #406 (mouse-layer fixes, aim-only mode and smoothing, three
 commits). Its reconstructed tree is
 `00856c864ca37686c4aac27e1dc1ac625404c7cd`: the rebase's tree
-`9575e4dbf5a410d0553bb2a40f35268203062118` plus patch 0053, which makes the
-CPU path's clears honour the clear rectangle; patch 0054, which corrects the
-EEPROM defaults comment; for the launchers' Controls tab (2026-12-12), #405
-and patch 0055's controller remapping; and for mouse aim (2026-12-12), #406
-and patch 0056, which keeps the hidden pointer in the client area; patch
-0057, which hides that pointer from the window's own thread; and patch 0058,
-which hands mouse movement to the title's look hook. The tree before 0058 was
-`71d1a7196629abe092afebb0fb779f6bcc06481e`, before 0057 `fb4284a2d29c150d93429259406f8f7af85ab729`, before mouse aim `92daff11db35662e302646441bbc91e1dc541edc`, before the
-controls work `84405d8b4ed6ad46c633ba8d1c12283b1d7cf929`, and with 0053 alone
-`85ee9c13ddcf51b14453e795ad62e3e18a988505`. The 2026-12-11 rebase retired
-0037 (merged #371) and 0046 (replaced by #365's method runs), reduced 0019,
-adopted #368/#369's segment wrap and window handling in 0008, and added 0052
-to adapt the v0.19 fixtures. The experimental tutorial now uses #377's
-`RECOMP_PGRAPH_TRAP=1`; `RECOMP_PGRAPH_IRQ=1` selects the legacy local trap.
-Framework tools pass (1,104 passed, 2 skipped), as do 37 native fixture
-groups (108 CTests) and the full project suite against a v0.19 synthetic
-build (879 passed, 152 skipped; four fixtures adapted to #359 and #369).
-Regeneration `20261211-182357-1ba3179b` matches discovery exactly; see
-[FINDINGS](FINDINGS.md#2026-12-11-v019-regeneration). The current
-generation, `20261212-021054-cec1ff96`, adds the mouse-look entry hook
-`sub_0011E570`. Bounded one-core,
-audio-on CPU and D3D11 smokes reached Basic Controls under the new trap
-default, with no trap give-ups, so the v0.19 base-acceptance gate is met
-(same section). The rebase dispositions are in
-[UPSTREAM](UPSTREAM.md#2026-12-11-rebase-onto-v0190). The v0.18 checkout is
-preserved locally as `.deps/xboxrecomp-v0.18.0-preserved`.
+`9575e4dbf5a410d0553bb2a40f35268203062118` plus patches 0053 (CPU clear
+rectangle), 0054 (EEPROM defaults comment), 0055 (controller remapping) and
+0056-0058 (mouse aim). The tree after each of those patches, the rebase's
+retired and reduced patches and its test counts are in
+[COMPLETED](COMPLETED.md#framework-base-generations-and-campaigns); the
+rebase dispositions are in
+[UPSTREAM](UPSTREAM.md#2026-12-11-rebase-onto-v0190). The experimental
+tutorial uses #377's `RECOMP_PGRAPH_TRAP=1`; `RECOMP_PGRAPH_IRQ=1` selects
+the legacy local trap. The v0.18 checkout is preserved locally as
+`.deps/xboxrecomp-v0.18.0-preserved`.
 
-The preceding v0.18.0 pin (`37b61d589168adee3680fabd51805ee81427bf07`, 47
-patches, tree `a4ff697fa73b7b17347f6dc277a8d58bec6afc96`) passed its clean
-replay, focused fixtures and toolkit verification. Retail regeneration,
-exact discovery/translation comparison, and bounded one-core, audio-on
-CPU/D3D11 smokes passed on its 43-patch runtime tree. Patch 0048 is default-
-inactive; its generic seam has synthetic fixture coverage, while its
-downstream Vulkan consumer later reached visible retail Basic Controls
-and carried changing Bink frames in a bounded audio-on native trace. Details,
-limits and the 128 MB host-mirror observation are in
-[FINDINGS](FINDINGS.md).
+The latest regeneration-validated generation is `20261211-182357-1ba3179b`:
+its discovery is unchanged from v0.18, and bounded one-core, audio-on CPU
+and D3D11 smokes reached Basic Controls, which meets the v0.19
+base-acceptance gate ([FINDINGS](FINDINGS.md#2026-12-11-v019-regeneration)).
+The current generation, `20261212-021054-cec1ff96`, adds only the mouse-look
+entry hook `sub_0011E570`. The accepted default and visibility performance
+baselines still use old generation `20261103-145850-21e3091e` on tree
+`25a2a713738b7aabb1c21ef6720765ff93ccffea`; do not compare those
+measurements numerically with current-generation campaigns. Do not restart
+the closed texture-index campaign or reuse the interrupted no-capture
+renderer sequence.
 
 Completed generations, campaigns, fixed defects, closed candidates and
 finished milestone steps are recorded in [COMPLETED.md](COMPLETED.md); this
 file keeps open work, ordering and settled decisions.
 
-The latest full regeneration-validated generation is
-`20261120-163420-f9e3b4ed` on runtime tree
-`8938ce1b635e25832539a0bc6500b2fe2fa14565`; it predates patch 0048. The v0.18
-base-acceptance and focused-bring-up completion gate is met. The accepted
-default and visibility performance baselines still use old generation
-`20261103-145850-21e3091e` on tree
-`25a2a713738b7aabb1c21ef6720765ff93ccffea`; do not compare those measurements
-numerically with current-generation campaigns. Do not restart the closed
-texture-index campaign or reuse the interrupted no-capture renderer sequence.
-
-Open from that work:
+Open from the base work:
 
 - Extend the exact native xemu evidence, matched so far only at Basic
   Controls against v0.17 CPU and D3D11 captures, through the sun-facing and
@@ -74,8 +49,7 @@ Open from that work:
   isolated.
 - The software-interrupt ABI fix is the strongest small upstream candidate,
   followed by the immediate-entry guard, firmware-exit half of patch 0032 and
-  patch 0013. The v0.19.0 rebase and its bounded retail smokes are done
-  (see the top of this file). The remaining decision is whether to retire
+  patch 0013. The remaining rebase decision is whether to retire
   0008's legacy `RECOMP_PGRAPH_IRQ` trap now that the framework trap has
   passed them, or to keep it for comparison until movement and longer
   sessions have run under `RECOMP_PGRAPH_TRAP`. Patch 0007
@@ -231,12 +205,6 @@ Completed, superseded and closed boundary entries are in
   write detection is not established. Synthetic device-loss injection
   covers producer and Windows presenter fail-stop boundaries; automatic
   recovery and real-driver loss races remain open.
-- A null-backend surface-guard run aborted on the GPU semaphore after a
-  guarded range covered its page. A new explicitly reported page exclusion
-  permitted a completed movement diagnostic, but leaves that page unobserved.
-  The report recorded seven non-NV2A reads within an estimated depth range;
-  offline symbolization provisionally points to a USB rumble-report read,
-  but the original module base and actual resource ownership remain unknown.
 
 ## Direction (2026-10-30)
 
@@ -292,17 +260,11 @@ over-bright vegetation and sky that begin as the scripted opening ends, a much
 darker stationary background with the packed depth/stencil alias,
 black-frame intervals and a missing character in some runs, an unsupported
 `LIN_D24S8` (`0x2E`) texture format, and 149 distinct unhandled GPU methods in
-the CPU-path census. The CPU reference also renders the opening mission
-briefing mostly black; patch 0053 fixed that (the letterbox clears ignored
-the clear rectangle; [COMPLETED](COMPLETED.md)). The matched comparison that
-followed showed the opening fly-over shots of the briefing 2.5–3 times
-brighter on CPU than on D3D11. The cause was D3D11 dropping a glow
-downsample pass every briefing frame: it samples the bright pass's surface
-from row 34 on, and D3D11 rejected render-target textures that do not start
-at the surface's first byte. D3D11 now copies such a sub-rectangle, and all
-123 paired briefing frames match CPU within 10% in brightness
-([FINDINGS](FINDINGS.md#2026-12-11-d3d11-dropped-a-glow-pass-mip-census);
-[COMPLETED](COMPLETED.md)). Whether either matches hardware in those shots
+the CPU-path census. The CPU reference's black mission briefing (patch 0053)
+and D3D11's dropped briefing glow pass are fixed, and the paired briefing
+frames now match within 10% in brightness
+([COMPLETED](COMPLETED.md#framework-base-generations-and-campaigns)).
+Whether either renderer matches hardware in the briefing's fly-over shots
 still needs an xemu or hardware reference. Upstream: contribute the
 0053 depth half and fixture to #222 ([UPSTREAM](UPSTREAM.md) item 55), with
 approval.
@@ -573,6 +535,62 @@ matched or A/B/A campaign, and the 3440x1440 display cannot validate native
     with controlled A/B/A runs at 1080p and 4K; native 4K-display and
     matched retail gameplay remain external gates.
 
+11. **FSR 1 upscaling (steps 1 and 2 done 2026-12-12, synthetic only).** AMD FidelityFX
+    Super Resolution 1 (EASU edge-adaptive upsampling, then RCAS
+    sharpening; MIT) would replace Catmull-Rom wherever the picture is
+    upscaled for display. It changes only presented pixels: guest readback,
+    the CPU reference, captures of guest surfaces and every
+    synchronization point stay as they are. Its use is a picture rendered
+    below the output: a 1080p or 1440p preset on a 4K display, 720p or 1080p
+    on the 1440p display, and 480p or CPU-renderer frames stretched by the
+    presenter. The 4.5x default on a 1440p display is downsampled by the box
+    filter and is unaffected. Upstream check (2026-12-12): no open or merged
+    xboxrecomp PR or issue mentions FSR, FidelityFX, upscaling or
+    sharpening; Blood Wake has CAS sharpening and FXAA in `bw_vfx_post.c`
+    but no FSR.
+    1. *Done: vendor the source.* FidelityFX-FSR v1.0.2 `ffx_a.h` and
+       `ffx_fsr1.h`, unmodified, are in `src/fidelityfx_fsr` (hashes in
+       its NOTICE; `tools/embed_fsr1.py` refuses changed bytes). Settled:
+       runtime `D3DCompile` with an include handler over the embedded
+       headers (about 60 ms once), not a build-time fxc step
+       ([COMPLETED](COMPLETED.md#b-internal-upscaling)).
+    2. *Done: D3D11 producer.* `RECOMP_GPU_UPSCALE=catmull|fsr1` (default
+       `catmull`) and `RECOMP_GPU_FSR_SHARPNESS` (0 to 2 stops, default
+       0.2) are parsed strictly at startup. EASU writes an output-sized
+       `R10G10B10A2_UNORM` intermediate owned by the shared-frame
+       transaction, and RCAS writes the shared frame. Both apply only
+       where Catmull-Rom was chosen. Vulkan validates the options and keeps
+       its filter. Step 5's flat, edge, checker, NaN, constant, resize and
+       injected-failure gates are covered by synthetic WARP and hardware
+       fixtures ([FINDINGS](FINDINGS.md#2026-12-12-fsr-1-d3d11-producer-synthetic)).
+    3. *Framework presenter (patch, upstream candidate).* In
+       `gpu_present.c`, accept `RECOMP_PRESENT_FILTER=fsr1` for the frames
+       it stretches itself (480p, CPU renderer, pinned/PVIDEO fallback).
+       Default stays linear. Add a synthetic fixture and an UPSTREAM entry,
+       and recheck overlap before writing it.
+    4. *Launchers.* One upscaling choice (Smooth, Sharp pixels, FSR 1) that
+       sets both variables, plus a sharpness choice, in the Tk launcher and
+       `recomplauncher.json`; Catmull-Rom/linear stays the default until the
+       user has reviewed FSR in play. Explain that FSR helps only when the
+       internal resolution is below the display's.
+    5. *Synthetic gates (D3D11 covered with step 2).* Remaining: an
+       injected failure of the FSR pass itself at publish time (the
+       `shared-resolve` hook exists, no fixture drives it yet), the
+       presenter filter's fixture with step 3, and the launcher tests with
+       step 4. The existing scale matrix and launcher tests pass unchanged
+       with the default.
+    6. *Retail gates.* With the user's approval, at a reviewed matched state
+       on the 1440p display, capture the presented frame (a test-only
+       readback of the shared frame) at the 720p preset with Catmull-Rom and
+       with FSR, and have the user review the HUD text, movies and the
+       aliased edges the title does not anti-alias. Measure the pass's GPU
+       time with timestamp queries. Any frame-rate claim (for example FSR
+       from 1080p against the 4K preset) needs the same-generation A/B/A
+       protocol, reporting distinct world frames.
+    7. *Later.* The Vulkan WSI blit can compile the same HLSL with DXC once
+       D3D11 passes. RCAS alone at 1:1 and an FXAA pre-pass (Blood Wake prior
+       art) are separate options, not part of this step.
+
 *Done when:* the 4K preset runs a scripted movement campaign with the output
 matching the scale-1 picture on average once downsampled, no scale-specific
 artifacts that the fixtures do not cover, and G5 is recorded.
@@ -638,12 +656,10 @@ memory, decoder, PFB and display-awake fixtures passed 17 cases, and the
 separate synchronization, presenter, pushbuffer and toolkit suite passed 61.
 These are synthetic results, not a title comparison.
 
-- RecompLauncher support shipped in release `v0.1.0`, `v0.1.2` fixed its
-  Python detection, `v0.1.3` (2026-11-29) shipped the window-close exit
-  fix and the asynchronous-visibility and shader-cache defaults, and
-  `v0.1.5` (2026-12-12) shipped language selection, remapping, mouse aim
-  and the rendering fixes on xboxrecomp v0.19.0; see
-  [COMPLETED](COMPLETED.md#d-pipeline-and-compatibility). Remaining: install
+- RecompLauncher support has shipped since release `v0.1.0`; the latest
+  release is `v0.1.5` (2026-12-12), on xboxrecomp v0.19.0. The release
+  history is in [COMPLETED](COMPLETED.md#d-pipeline-and-compatibility).
+  Remaining: install
   the latest release through RecompLauncher's developer tools ("Add a build") and
   confirm setup, the settings page and Play, then submit the project to the
   catalog and point the README badge at its game page. Add Redump sizes and CRC32s to the manifest's
@@ -652,26 +668,25 @@ These are synthetic results, not a title comparison.
   start through a native executable so the launcher's ReShade looks can be
   enabled. The executable started directly still uses the framework's save
   defaults rather than the [data folder](USER_GUIDE.md#data-folder).
-- Mouse aim (2026-12-12, off by default) now turns by the mouse's movement
-  through patch 0058's direct look and the title hook `sub_0011E570_enter`
-  ([COMPLETED](COMPLETED.md); retail check with injected movement:
-  [FINDINGS](FINDINGS.md#2026-12-12-direct-mouse-look-turns-one-to-one)).
-  **Settled 2026-12-12 (user decision):** with a real mouse, speed 8
-  (0.2° per count) feels natural, so it is the launchers' default, with
-  speeds 9 and 10 added above it. With mouse aim on, the left mouse button
-  fires (right trigger, Fire in the game manual) and the right button zooms
-  (right stick click), while those controls keep their default keys and no
-  other control has the button. Next: check in a retail run that the clicks
-  fire and zoom. Decide whether a zoomed weapon should slow the
-  mouse as it slows the stick (the hook adds after the game's zoom scaling
-  at `0x00133F47`), and whether mouse aim should default on. Watch for the reported HUD and glow
-  loss with mouse movement in the live window. Before filing patches 0056,
-  0057 and 0058 ([UPSTREAM](UPSTREAM.md) items 58, 59 and 61), decide with
-  the user whether they go as a follow-up to #406.
-- The current-generation guest surface-read diagnostic is complete; see
-  [COMPLETED](COMPLETED.md#d-pipeline-and-compatibility). Treat it as a requirement to retain readback, not proof
-  of a live title surface read, and do not repeat it unless its live
-  lifetime/access model changes.
+- Mouse aim (off by default) turns by the mouse's movement through patch
+  0058's direct look and the title hook `sub_0011E570_enter`. It is
+  implemented, retail-checked with injected movement and shipped in `v0.1.5`
+  ([COMPLETED](COMPLETED.md#framework-base-generations-and-campaigns)).
+  **Settled 2026-12-12 (user decision):** speed 8 (0.2° per count) is the
+  launchers' default, and with mouse aim on the left button fires and the
+  right button zooms. Open:
+  - check in a retail run that the clicks fire and zoom;
+  - decide whether a zoomed weapon should slow the mouse as it slows the
+    stick (the hook adds after the game's zoom scaling at `0x00133F47`), and
+    whether mouse aim should default on;
+  - watch for the reported HUD and glow loss with mouse movement in the live
+    window;
+  - decide with the user how patches 0056-0058 ([UPSTREAM](UPSTREAM.md)
+    items 58, 59 and 61) go upstream.
+- Retain readback: the completed guest surface-read diagnostic
+  ([COMPLETED](COMPLETED.md#d-pipeline-and-compatibility)) requires it,
+  without proving a live title surface read. Do not repeat that diagnostic
+  unless its live lifetime/access model changes.
 - Extend the opt-in shared GPU presenter only after establishing guest
   surface lifetimes, intercepting arbitrary guest accesses and defining a safe
   on-demand-readback contract. The bounded
@@ -699,26 +714,16 @@ These are synthetic results, not a title comparison.
   current implementation on one generation with matched scene/input and
   alternating A/B/A runs; retain an uninstrumented baseline because detailed
   counters add overhead.
-- The exact texture-descriptor index is implemented; both matched campaigns
-  are closed as inconclusive (Decision 11 and [COMPLETED](COMPLETED.md#d-pipeline-and-compatibility)). Do not claim
-  a speedup or use their unbalanced diagnostics to select another cache
-  policy.
-- Retained complete audit generation `20261111-002138-a9dbc18a` counted
-  73,787,237 `ARRAY_ELEMENT16` words and 115,904 `ARRAY_ELEMENT32` words.
-  Their 147,690,378 expanded indices exactly match `ARRAY_REQUESTED` and
-  `ARRAY_BUFFERED`; there was no `DRAW_ARRAYS` method row. This establishes
-  material dispatch volume, not performance or reviewed scene identity.
-  The index-run A/B campaign closed with patch 0046's retirement
-  ([COMPLETED](COMPLETED.md#framework-base-generations-and-campaigns)).
 - The supported compiler profile remains the ordinary Release build. Separate
   `ltcg` and `avx2` Release profiles now build in isolated directories, apply
   only to title-executable sources, cannot be combined, and carry exact
   metadata. The multi-binary benchmark alternates default/candidate
   executables and rejects runtime-switch changes or unstable hashes. Both
   candidates compile, but neither has been started or matched against retail,
-  CPU/D3D11 output or performance. Run default/LTCG and default/AVX2 as
-  separate reviewed campaigns only after the higher-priority texture-index
-  and index-word gates; keep AVX2 optional because it narrows compatibility.
+  CPU/D3D11 output or performance. The texture-index and index-word
+  campaigns that came first are closed. Run default/LTCG and default/AVX2 as
+  separate reviewed campaigns; keep AVX2 optional because it narrows
+  compatibility.
 - The fixed segment-only and all-three bring-up smokes reached reviewed
   movement once each without retry. The 24-run isolation/combined campaign is
   deferred; do not schedule the three poll/event pairs or the idle, segment
@@ -755,11 +760,10 @@ These are synthetic results, not a title comparison.
   and precompiles raw, gathered, point, and fixed-function variants during
   loading. Reuse the cache/preparation concept only through Brute Force's own
   routes and identities; do not copy its wrapper addresses or shader groups.
-- The reproduced Phase 4 loading hang was a segment/PGRAPH/PFB dependency
-  cycle and is fixed on the current tree. Retain the bounded PFB-wait,
-  shader-preparation and verification-skip diagnostics for any unrelated
-  loading hang; they provide evidence without satisfying a wait or changing
-  shader-worker ordering.
+- Retain the bounded PFB-wait, shader-preparation and verification-skip
+  diagnostics for any new loading hang (the Phase 4 hang they found is fixed;
+  [COMPLETED](COMPLETED.md#d-pipeline-and-compatibility)). They provide
+  evidence without satisfying a wait or changing shader-worker ordering.
 - The independent `RECOMP_DISPLAY_AWAKE=1` candidate requests a display hold
   only for a visible foreground, non-minimized host and releases on background,
   minimize or close. Synthetic API-substitution covers failures and window

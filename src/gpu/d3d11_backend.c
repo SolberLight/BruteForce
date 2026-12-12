@@ -88,6 +88,7 @@ static int s_tex_mips;
 static volatile LONG s_device_thread;
 static GpuScaleConfig s_pending_scale;
 static int s_scale_pending;
+static GpuUpscaleConfig s_upscale;
 
 #ifdef BRUTEFORCE_D3D11_TESTING
 static const char *s_test_fail_stage;
@@ -581,6 +582,18 @@ static ID3D11PixelShader *get_rc_shader(const GpuRcKey *k)
 
 /* ---- device -------------------------------------------------------------- */
 
+/* Scaled resolves, plus FSR 1 when selected; all or nothing. */
+static int scale_resolve_init(void)
+{
+    if (!gpu_scale_gpu_init(s_dev, s_ctx))
+        return 0;
+    if (s_upscale.filter == GPU_UPSCALE_FSR1 && !gpu_scale_fsr1_init()) {
+        gpu_scale_gpu_release();
+        return 0;
+    }
+    return 1;
+}
+
 static int ensure_device_for_scale(int scale_requested)
 {
     static const D3D11_INPUT_ELEMENT_DESC base_il[3] = {
@@ -610,7 +623,7 @@ static int ensure_device_for_scale(int scale_requested)
     if (s_failed)
         return 0;
     if (s_dev)
-        return !scale_requested || gpu_scale_gpu_init(s_dev, s_ctx);
+        return !scale_requested || scale_resolve_init();
     s_failed = 1;               /* until everything below has worked */
     hr = D3D11CreateDevice(NULL, s_warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE,
                            NULL, D3D11_CREATE_DEVICE_SINGLETHREADED, &fl, 1,
@@ -688,7 +701,7 @@ static int ensure_device_for_scale(int scale_requested)
         || !s_rs_cull[1][0] || !s_rs_cull[1][1] || !s_ps)
         goto failed;
     if (scale_requested &&
-        (scale_test_failure("resolve-init") || !gpu_scale_gpu_init(s_dev, s_ctx))) {
+        (scale_test_failure("resolve-init") || !scale_resolve_init())) {
         gpu_d3d11_check_device(s_dev, S_OK, "initializing scaled resolve");
         fprintf(stderr, "[GPU-SCALE] resolve initialization failed; configuration not committed\n");
         goto failed;
@@ -5595,6 +5608,10 @@ static IDXGIKeyedMutex *s_present_mutex;
 static HANDLE s_present_handle;
 static uint32_t s_present_w, s_present_h;
 static int s_present_unsubmitted, s_present_failed;
+/* Output-sized EASU result that RCAS reads; only with RECOMP_GPU_UPSCALE=fsr1. */
+static ID3D11Texture2D *s_present_fsr;
+static ID3D11RenderTargetView *s_present_fsr_rtv;
+static ID3D11ShaderResourceView *s_present_fsr_srv;
 
 typedef struct {
     ID3D11Texture2D *texture;
@@ -5602,10 +5619,16 @@ typedef struct {
     IDXGIKeyedMutex *mutex;
     HANDLE handle;
     uint32_t width, height;
+    ID3D11Texture2D *fsr;
+    ID3D11RenderTargetView *fsr_rtv;
+    ID3D11ShaderResourceView *fsr_srv;
 } SharedPresent;
 
 static void release_shared_candidate(SharedPresent *present)
 {
+    if (present->fsr_srv) ID3D11ShaderResourceView_Release(present->fsr_srv);
+    if (present->fsr_rtv) ID3D11RenderTargetView_Release(present->fsr_rtv);
+    if (present->fsr) ID3D11Texture2D_Release(present->fsr);
     if (present->mutex) IDXGIKeyedMutex_Release(present->mutex);
     if (present->rtv) ID3D11RenderTargetView_Release(present->rtv);
     if (present->texture) ID3D11Texture2D_Release(present->texture);
@@ -5614,6 +5637,12 @@ static void release_shared_candidate(SharedPresent *present)
 
 static void release_shared_present(void)
 {
+    if (s_present_fsr_srv) ID3D11ShaderResourceView_Release(s_present_fsr_srv);
+    if (s_present_fsr_rtv) ID3D11RenderTargetView_Release(s_present_fsr_rtv);
+    if (s_present_fsr) ID3D11Texture2D_Release(s_present_fsr);
+    s_present_fsr_srv = NULL;
+    s_present_fsr_rtv = NULL;
+    s_present_fsr = NULL;
     if (s_present_mutex) IDXGIKeyedMutex_Release(s_present_mutex);
     if (s_present_rtv) ID3D11RenderTargetView_Release(s_present_rtv);
     if (s_present_shared) ID3D11Texture2D_Release(s_present_shared);
@@ -5659,6 +5688,22 @@ static int create_shared_present(uint32_t width, uint32_t height, SharedPresent 
                                             (void **)&present->mutex);
     if (resource)
         IDXGIResource_Release(resource);
+    if (SUCCEEDED(hr) && s_upscale.filter == GPU_UPSCALE_FSR1) {
+        /* 10-bit, so the EASU result is not requantized to 8 bits before RCAS. */
+        td.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        td.MiscFlags = 0;
+        hr = scale_test_failure("fsr-texture") ? E_OUTOFMEMORY :
+             ID3D11Device_CreateTexture2D(s_dev, &td, NULL, &present->fsr);
+        if (SUCCEEDED(hr))
+            hr = scale_test_failure("fsr-rtv") ? E_OUTOFMEMORY :
+                 ID3D11Device_CreateRenderTargetView(s_dev, (ID3D11Resource *)present->fsr,
+                                                     NULL, &present->fsr_rtv);
+        if (SUCCEEDED(hr))
+            hr = scale_test_failure("fsr-srv") ? E_OUTOFMEMORY :
+                 ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)present->fsr,
+                                                       NULL, &present->fsr_srv);
+    }
     if (FAILED(hr) || !present->handle) {
         gpu_d3d11_check_device(s_dev, hr, "creating shared presentation texture");
         fprintf(stderr, "[GPU-D3D11] shared presentation texture failed 0x%08lX;"
@@ -5681,6 +5726,9 @@ static void install_shared_present(SharedPresent *present)
     s_present_handle = present->handle;
     s_present_w = present->width;
     s_present_h = present->height;
+    s_present_fsr = present->fsr;
+    s_present_fsr_rtv = present->fsr_rtv;
+    s_present_fsr_srv = present->fsr_srv;
     memset(present, 0, sizeof *present);
 }
 
@@ -5803,9 +5851,17 @@ static void publish_shared_present(Surf *sf)
                                          (ID3D11Resource *)sf->tex);
     } else {
         enum GpuScaleBlitMode mode =
-            sf->pw > width || sf->ph > height ? GPU_SCALE_BLIT_BOX
-                                              : GPU_SCALE_BLIT_CATMULL_ROM;
-        if (!gpu_scale_blit(sf->srv, sf->pw, sf->ph, s_present_rtv, width, height, mode)) {
+            sf->pw > width || sf->ph > height ? GPU_SCALE_BLIT_BOX :
+            s_upscale.filter == GPU_UPSCALE_FSR1 ? GPU_SCALE_BLIT_FSR1
+                                                 : GPU_SCALE_BLIT_CATMULL_ROM;
+        int ok = mode == GPU_SCALE_BLIT_FSR1
+                 ? gpu_scale_fsr1(sf->srv, sf->pw, sf->ph, s_present_fsr_rtv,
+                                  s_present_fsr_srv, s_present_rtv, width, height,
+                                  s_upscale.sharpness)
+                 : gpu_scale_blit(sf->srv, sf->pw, sf->ph, s_present_rtv, width, height, mode);
+        if (scale_test_failure("shared-resolve"))
+            ok = 0;
+        if (!ok) {
             fprintf(stderr, "[GPU-D3D11] final scaled presentation resolve failed;"
                             " retaining CPU presentation\n");
             hr = IDXGIKeyedMutex_ReleaseSync(s_present_mutex, 0);
@@ -6260,6 +6316,9 @@ int bruteforce_d3d11_test_snapshot(uint32_t color_va, uint32_t depth_va,
     snapshot->shared_mutex = (uintptr_t)s_present_mutex;
     snapshot->shared_width = s_present_w;
     snapshot->shared_height = s_present_h;
+    snapshot->shared_fsr = (uintptr_t)s_present_fsr;
+    snapshot->shared_fsr_rtv = (uintptr_t)s_present_fsr_rtv;
+    snapshot->shared_fsr_srv = (uintptr_t)s_present_fsr_srv;
     snapshot->resolve = (uintptr_t)s_readback_resolve;
     snapshot->resolve_rtv = (uintptr_t)s_readback_resolve_rtv;
     snapshot->resolve_width = s_readback_resolve_w;
@@ -6553,6 +6612,7 @@ int bruteforce_d3d11_install(void)
     const char *direct_present = getenv("RECOMP_GPU_DIRECT_PRESENT");
     const char *skip_clean_readback = getenv("RECOMP_GPU_SKIP_CLEAN_READBACK");
     GpuScaleConfig scale;
+    GpuUpscaleConfig upscale;
     Tex *tex;
 
     if (installed)
@@ -6608,6 +6668,9 @@ int bruteforce_d3d11_install(void)
         fprintf(stderr, "[GPU-D3D11] RECOMP_GPU_SHADER_DIAG must be 0 or 1\n");
         return 0;
     }
+    if (!gpu_scale_parse_upscale(getenv("RECOMP_GPU_UPSCALE"),
+                                 getenv("RECOMP_GPU_FSR_SHARPNESS"), &upscale))
+        return 0;
     if (!gpu_scale_prepare_config(&scale))
         return 0;
     if (scale.requested && direct_present && strcmp(direct_present, "0") == 0) {
@@ -6640,6 +6703,7 @@ int bruteforce_d3d11_install(void)
         s_scale_pending = 1;
     }
     s_warp = warp && strcmp(warp, "1") == 0;
+    s_upscale = upscale;
     s_tex = tex;
     s_ntex = 0;
     s_tex_snapshot_bytes = 0;
@@ -6690,5 +6754,12 @@ int bruteforce_d3d11_install(void)
     if (s_skip_clean_readback)
         fprintf(stderr, "[GPU-D3D11] exact guest-coherent 32-bit readback elision enabled;"
                         " dirty, scaled and diagnostic frames retain readback\n");
+    if (s_upscale.filter == GPU_UPSCALE_FSR1)
+        fprintf(stderr, scale.requested
+                ? "[GPU-SCALE] FSR 1 upscaling selected (RCAS sharpness %.2f stops);"
+                  " used where the picture is rendered below the output\n"
+                : "[GPU-SCALE] FSR 1 upscaling selected (RCAS sharpness %.2f stops) but"
+                  " inactive: it needs RECOMP_GPU_SCALE\n",
+                s_upscale.sharpness);
     return 1;
 }

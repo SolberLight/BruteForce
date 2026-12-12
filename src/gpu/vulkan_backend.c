@@ -5717,6 +5717,7 @@ BruteforceRendererStartupResult bruteforce_vulkan_install(void *context)
     float priority = 1.0f;
     VkResult vk_result;
     GpuScaleConfig scale;
+    GpuUpscaleConfig upscale;
     uint32_t i;
     (void)context;
 
@@ -5733,6 +5734,14 @@ BruteforceRendererStartupResult bruteforce_vulkan_install(void *context)
         return startup_result(BRUTEFORCE_RENDERER_STARTUP_INVALID_CONFIGURATION,
                               "configuration", VK_SUCCESS,
                               "RECOMP_GPU_SCALE or RECOMP_GPU_OUTPUT is invalid");
+    if (!gpu_scale_parse_upscale(getenv("RECOMP_GPU_UPSCALE"), getenv("RECOMP_GPU_FSR_SHARPNESS"),
+                                 &upscale))
+        return startup_result(BRUTEFORCE_RENDERER_STARTUP_INVALID_CONFIGURATION,
+                              "configuration", VK_SUCCESS,
+                              "RECOMP_GPU_UPSCALE or RECOMP_GPU_FSR_SHARPNESS is invalid");
+    if (upscale.filter == GPU_UPSCALE_FSR1)
+        fprintf(stderr, "[GPU-SCALE] RECOMP_GPU_UPSCALE=fsr1 is implemented only for"
+                        " Direct3D 11; Vulkan keeps its existing filter\n");
     s_vk.zpass_async = zpass && strcmp(zpass, "async") == 0;
     s_vk.vsh_verify.enabled = vsh_verify && atoi(vsh_verify) > 0;
     if (test_failure("loader"))

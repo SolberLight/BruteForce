@@ -1623,6 +1623,20 @@ static int run_tests(const char *xbe_path)
     CHECK(result.status == BRUTEFORCE_RENDERER_STARTUP_INVALID_CONFIGURATION,
           "invalid render scale fails before Vulkan startup");
     CHECK(_putenv_s("RECOMP_GPU_SCALE", "") == 0, "clear render scale");
+    CHECK(_putenv_s("RECOMP_GPU_UPSCALE", "bicubic") == 0, "request an unknown upscale filter");
+    result = bruteforce_vulkan_install(NULL);
+    CHECK(result.status == BRUTEFORCE_RENDERER_STARTUP_INVALID_CONFIGURATION &&
+          !bruteforce_vulkan_test_installed(),
+          "invalid upscale filter fails before Vulkan startup");
+    CHECK(_putenv_s("RECOMP_GPU_UPSCALE", "fsr1") == 0 &&
+          _putenv_s("RECOMP_GPU_FSR_SHARPNESS", "3") == 0,
+          "request an out-of-range FSR 1 sharpness");
+    result = bruteforce_vulkan_install(NULL);
+    CHECK(result.status == BRUTEFORCE_RENDERER_STARTUP_INVALID_CONFIGURATION &&
+          !bruteforce_vulkan_test_installed(),
+          "invalid FSR 1 sharpness fails before Vulkan startup");
+    CHECK(_putenv_s("RECOMP_GPU_UPSCALE", "") == 0 &&
+          _putenv_s("RECOMP_GPU_FSR_SHARPNESS", "") == 0, "clear upscale options");
     CHECK(_putenv_s("RECOMP_GPU_MIPS", "invalid") == 0,
           "set invalid mip option");
     result = bruteforce_vulkan_install(NULL);
