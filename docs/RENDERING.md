@@ -926,6 +926,18 @@ on the linear filter rather than falling back to GDI. FSR needs feature
 level 11_0 there too. The launchers set the presenter and the resolve
 options together from one Upscaling choice.
 
+The output size both paths fit to is the window's client area, so it
+depends on DPI awareness. Without it, Windows display scaling virtualizes
+the process. At 150% on a 3440x1440 panel, the fullscreen client area is
+2293x960 logical pixels, the 4:3 picture is 1280x960, and the compositor
+stretches the presented frame a further 1.5x with its own filter. Toolkit
+patch 0060 makes the process per-monitor (v2) DPI aware before the
+framebuffer window opens. The client area, the swap chain and the
+resolve's output should then be in panel pixels (a 1920x1440 picture
+there), with no second stretch. A synthetic fixture confirms the physical
+client area. A retail run has not yet confirmed the picture size
+([UPSTREAM](UPSTREAM.md) item 63).
+
 ### Proposed true-widescreen boundary
 
 True widescreen is not implemented. A default-off title camera trace now

@@ -3383,23 +3383,52 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     ([FINDINGS](FINDINGS.md#2026-12-12-fsr-1-retail-timing-and-matched-captures-at-720p)).
     The framework's SDL presenter already asks for
     `SDL_WINDOW_ALLOW_HIGHDPI`; the Win32 window does not.
-    *Change:* none yet. A candidate patch would declare per-monitor (v2)
-    awareness before the window is created, with a manifest or
-    `SetProcessDpiAwarenessContext`. It would scale the windowed-mode size
-    (`RECOMP_WINDOW_SCALE`) by the monitor's DPI so a window keeps its
-    apparent size, and handle `WM_DPICHANGED`. A plain bug fix could be on
-    by default. The windowed size, the pointer clip rectangle of the mouse
-    layer (items 58 and 59) and any other screen-coordinate code would need
-    checking.
-    *Tests:* none yet. A fixture can make a hidden window in a DPI-aware
-    process and check the client size against `GetDpiForWindow`. The
-    compositor stretch itself needs a scaled display to observe.
+    *Change:* [0060-dpi-aware-window.patch](../patches/xboxrecomp/0060-dpi-aware-window.patch),
+    generic, in `src/video/fb_present.c`. Before the window is created,
+    the window thread sets per-monitor (v2) awareness for the whole
+    process with `SetProcessDpiAwarenessContext`. It is process-wide, not
+    per-thread, so the mouse layer's `ClientToScreen` and `ClipCursor`
+    calls on the pad-poll thread stay in the window's pixel space. The
+    process is not virtualized, so the window, borderless fullscreen and
+    the presenters' swap chains all use the panel's pixels.
+    `RECOMP_WINDOW_SCALE` now gives a client area of frame x scale x
+    DPI/96, measured with `AdjustWindowRectExForDpi`. At 150%, scale 2 is
+    1920x1440, the apparent size of 1280x960 at 100%. It still steps down
+    until the window fits the work area. If the new window's DPI differs
+    from the system DPI it was sized for, it is sized again.
+    `WM_DPICHANGED` takes the suggested rectangle when windowed and covers
+    the new monitor when fullscreen. The functions are looked up at run
+    time; systems before Windows 10 1703 get `SetProcessDPIAware` (system
+    awareness). It is on by default as a bug fix. `RECOMP_DPI_AWARE=0`
+    leaves the process unaware, which gives the old sizes exactly.
+    Awareness already set by a manifest or an earlier call is kept. A
+    startup line reports the awareness, the window's DPI, client size and
+    scale. Documented in `docs/runtime/environment-variables.md`.
+    *Tests:* the new `fb_present_dpi` fixture (Windows; makes a window but
+    never shows it; 21 checks). The process starts unaware. Opting out
+    leaves it unaware and told 96 dpi. By default it becomes per-monitor
+    v2, and a second call keeps that. The window rectangle is checked at
+    96, 120 and 144 dpi on 4K, 3440x1392 and offset work areas: client
+    sizes, centring, the step down to scale 1, and a frame measured at the
+    window's DPI. A real hidden window from `fb_create_window` has the
+    client area asked for at its own DPI. `WM_DPICHANGED` through
+    `fb_wndproc` is checked windowed and fullscreen. On the development
+    machine's 150% display the fixture saw 144 dpi and a physical 960x720
+    client area (scale 2 does not fit 1392 rows). The fixture does not
+    cover moving between monitors with different scales, the compositor
+    stretch, or the mouse layer under scaling. `fb_present` and
+    `input_mkb_capture` still pass, and a clean replay reproduces the
+    toolkit tree.
     *Overlap:* checked 2026-12-12. No open or merged xboxrecomp PR or issue
-    mentions DPI.
-    *Before filing:* write and validate the patch; confirm the windowed
-    size and mouse capture at 100% and 150%. Request explicit user approval
-    before any issue, pull request or comment.
-    *Status:* framework gap found; no local patch. Not filed.
+    mentions DPI (title search of the latest 500 PRs, and PR and issue
+    searches for "DPI"). #215 added the scalable window and fullscreen
+    without DPI handling.
+    *Before filing:* retail check on the 150% display: the fullscreen
+    picture at 1920x1440, the windowed size, and mouse capture and aim.
+    Then check the windowed size and mouse capture at 100%. Request
+    explicit user approval before any issue, pull request or comment.
+    *Status:* local framework patch; synthetic validation passes; not yet
+    run in retail. Not filed.
 
 ### Open upstream work to select or coordinate with
 

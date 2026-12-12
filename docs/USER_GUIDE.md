@@ -209,7 +209,16 @@ places, with **FSR 1 sharpening** from 0 (sharpest) to 2 (default 0.2). FSR
 helps only when the internal resolution is below the display's, for example
 720p or 1080p on a 1440p or 4K display, 480p, or the CPU renderer. At the
 4K default on a smaller display the picture is averaged down, and FSR does
-nothing. The variables are described under
+nothing.
+
+With Windows display scaling above 100% (for example 150% on a 1440p
+display), the game is DPI aware (framework patch 0060). Fullscreen uses the
+display's real pixels instead of a scaled-down desktop that Windows then
+stretches. The initial window size is multiplied by the scaling, so the
+window looks as large as before, now drawn at full resolution. The log's
+`[FBWIN] DPI awareness` line gives the window's DPI and size.
+`RECOMP_DPI_AWARE=0` restores the old, stretched behaviour. This has not yet
+been checked in retail play. The variables are described under
 [D3D11, Vulkan, and benchmark diagnostics](#d3d11-vulkan-and-benchmark-diagnostics).
 If the D3D11 presenter falls back to GDI, its filtering and VSync settings
 do not apply.

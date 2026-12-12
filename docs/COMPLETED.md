@@ -171,7 +171,8 @@ with #405 and 0055, before mouse aim,
 `00856c864ca37686c4aac27e1dc1ac625404c7cd`. On 2026-12-12, 0052 and 0057
 gained presenter-capture fixture stubs, a test-only change that the trees
 above predate. With 0059 (the presenter's FSR 1) the tree is
-`b61c9ef7f9dbd922b814d3ff6d88322cd788bd64`.
+`b61c9ef7f9dbd922b814d3ff6d88322cd788bd64`, and with 0060 (the DPI-aware
+window) `2a98872c74c3f2754cba08d9ffd571c58b89b5c1`.
 
 The preceding v0.18.0 pin (`37b61d589168adee3680fabd51805ee81427bf07`, 47
 patches, tree `a4ff697fa73b7b17347f6dc277a8d58bec6afc96`) passed its clean

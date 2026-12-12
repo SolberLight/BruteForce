@@ -1,0 +1,500 @@
+diff --git a/docs/runtime/environment-variables.md b/docs/runtime/environment-variables.md
+index 878264e..1eb8afa 100644
+--- a/docs/runtime/environment-variables.md
++++ b/docs/runtime/environment-variables.md
+@@ -136,8 +136,9 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
+ | `RECOMP_DISPLAY_AWAKE=1` | off | Windows framebuffer-window thread requests display wakefulness only while its top-level host is visible, foreground and not minimized; releases it on background or close. API failures are reported and retried. | `display_awake.c`, `fb_present.c` |
+ | `RECOMP_FB_VA=<va>` | follows the draw surface | Pins the window to one guest address. | `fb_present.c` |
+ | `RECOMP_FB_WINDOW_DUMP_EVERY=N` | 0 | With `RECOMP_FB_DUMP`: dumps what the window shows every N frames. | `fb_present.c` |
+-| `RECOMP_WINDOW_SCALE=1..8` | 2 | Client-area scale. | `fb_present.c`, `fb_present_sdl.c` |
++| `RECOMP_WINDOW_SCALE=1..8` | 2 | Client-area scale. The Win32 window also multiplies it by the display scaling (2 at 150% is 1920x1440 pixels, the apparent size of 1280x960 at 100%), then lowers it until the window fits the work area. | `fb_present.c`, `fb_present_sdl.c` |
+ | `RECOMP_FULLSCREEN` | off | Starts fullscreen (Win32 and SDL presenters). | `fb_present.c`, `fb_present_sdl.c` |
++| `RECOMP_DPI_AWARE=0` | on | The Win32 window makes the process per-monitor (v2) DPI aware before it opens, so the window, fullscreen and the presenters use the display's real pixels; a process without it is sized to the scaled-down desktop and stretched by the compositor. `0` leaves the process as it was. Awareness already set, by a manifest or earlier call, is kept. | `fb_present.c` |
+ | `RECOMP_HEADLESS` | off | No window and a dummy audio driver. | `fb_present_sdl.c`, `apu_sdl2.c` |
+ | `RECOMP_CLOSE_KEEPS_RUNNING=1` | off | Closing the window only closes it instead of exiting the process. | `fb_present.c` |
+ | `RECOMP_D3D_PRESENT` | off | Presents through a D3D11 swap chain. | `gpu_present.c` |
+diff --git a/src/video/fb_present.c b/src/video/fb_present.c
+index 63e991d..31a04ea 100644
+--- a/src/video/fb_present.c
++++ b/src/video/fb_present.c
+@@ -18,7 +18,8 @@
+  * smaller until it fits the desktop) and can be resized; the frame is
+  * letterboxed to its 4:3 shape. F11 or Alt+Enter toggles borderless
+  * fullscreen, RECOMP_FULLSCREEN=1 starts in it. Closing the window ends the
+- * process, as the SDL window does.
++ * process, as the SDL window does. The process is made per-monitor DPI
++ * aware first (RECOMP_DPI_AWARE=0 does not), so both are in real pixels.
+  *
+  * Off unless RECOMP_FB_WINDOW is set.
+  */
+@@ -399,15 +400,131 @@ void xbox_FramebufferWindowFrameStats(uint32_t draws)
+     InterlockedExchange(&s_frame_draws, (LONG)draws);
+ }
+ 
++/* Windows display scaling. A process that declares no DPI awareness is
++ * DPI-virtualized: at 150% it sees a 3440x1440 screen as 2293x960, sizes
++ * this window and the presenter's swap chain to that, and the compositor
++ * then stretches the picture to the panel with a bitmap filter of its own.
++ * Per-monitor (v2) awareness gives the presenters the panel's real pixels.
++ * It is set for the whole process, not this thread, so that the mouse
++ * layer's screen coordinates (mkb_capture_rect, on the pad-poll thread)
++ * stay in the same space as this window's. RECOMP_DPI_AWARE=0 leaves the
++ * process as it was. A process whose awareness is already set, by its
++ * manifest or an earlier call, keeps it.
++ *
++ * The functions are looked up rather than linked: Windows 10 1607 and 1703
++ * added them, and older systems get system awareness instead. */
++#ifndef WM_DPICHANGED
++#define WM_DPICHANGED 0x02E0
++#endif
++#define FB_DPI_PER_MONITOR_V2 ((HANDLE)(INT_PTR)-4) /* DPI_AWARENESS_CONTEXT */
++
++typedef BOOL (WINAPI *FbSetProcessDpiContext)(HANDLE);
++typedef UINT (WINAPI *FbGetDpiForWindow)(HWND);
++typedef BOOL (WINAPI *FbAdjustWindowRectForDpi)(RECT *, DWORD, BOOL, DWORD, UINT);
++
++static FbGetDpiForWindow s_get_dpi_for_window;
++static FbAdjustWindowRectForDpi s_adjust_rect_for_dpi;
++static int s_fb_fullscreen;
++
++static void (*fb_user32_proc(const char *name))(void)
++{
++    HMODULE user32 = GetModuleHandleA("user32.dll");
++    return user32 ? (void (*)(void))GetProcAddress(user32, name) : NULL;
++}
++
++/* Returns what was done, for the window's startup line. */
++static const char *fb_dpi_aware(void)
++{
++    const char *e = getenv("RECOMP_DPI_AWARE");
++    FbSetProcessDpiContext set_context;
++
++    s_get_dpi_for_window = (FbGetDpiForWindow)fb_user32_proc("GetDpiForWindow");
++    s_adjust_rect_for_dpi =
++        (FbAdjustWindowRectForDpi)fb_user32_proc("AdjustWindowRectExForDpi");
++    if (e && strcmp(e, "0") == 0)
++        return "not set (RECOMP_DPI_AWARE=0)";
++    set_context = (FbSetProcessDpiContext)fb_user32_proc("SetProcessDpiAwarenessContext");
++    if (set_context) {
++        if (set_context(FB_DPI_PER_MONITOR_V2))
++            return "per-monitor v2";
++        return GetLastError() == ERROR_ACCESS_DENIED
++            ? "already set for the process, kept" : "per-monitor v2 refused";
++    }
++    return SetProcessDPIAware() ? "system (no per-monitor support)" : "not available";
++}
++
++/* The window's DPI, or before there is a window the system's (that of the
++ * primary monitor, where the window opens). 96 is 100%. A DPI-unaware
++ * process is told 96 whatever the scaling. */
++static UINT fb_window_dpi(HWND h)
++{
++    UINT dpi = h && s_get_dpi_for_window ? s_get_dpi_for_window(h) : 0;
++    if (!dpi) {
++        HDC dc = GetDC(NULL);
++        if (dc) {
++            dpi = (UINT)GetDeviceCaps(dc, LOGPIXELSX);
++            ReleaseDC(NULL, dc);
++        }
++    }
++    return dpi ? dpi : 96;
++}
++
++/* RECOMP_WINDOW_SCALE's window: a client area of the frame times scale at
++ * this DPI, so that it looks the same size at any display scaling, made a
++ * step smaller until the whole window fits the work area, and centred on
++ * it. Returns the scale used. */
++static int fb_window_rect(UINT frame_width, UINT frame_height, int scale, UINT dpi,
++                          const RECT *work, RECT *window, SIZE *client)
++{
++    for (;; scale--) {
++        RECT r;
++        r.left = r.top = 0;
++        r.right = MulDiv((int)frame_width * scale, (int)dpi, 96);
++        r.bottom = MulDiv((int)frame_height * scale, (int)dpi, 96);
++        client->cx = r.right;
++        client->cy = r.bottom;
++        if (!s_adjust_rect_for_dpi ||
++            !s_adjust_rect_for_dpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi))
++            AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
++        if (scale <= 1 || (r.right - r.left <= work->right - work->left
++                           && r.bottom - r.top <= work->bottom - work->top)) {
++            OffsetRect(&r, work->left + ((work->right - work->left) - (r.right - r.left)) / 2 - r.left,
++                       work->top + ((work->bottom - work->top) - (r.bottom - r.top)) / 2 - r.top);
++            *window = r;
++            return scale;
++        }
++    }
++}
++
++/* WM_DPICHANGED: the window is now mostly on a monitor with another scale
++ * (per-monitor awareness only). Windowed, take the rectangle Windows
++ * suggests, which keeps the window's apparent size; fullscreen, cover the
++ * new monitor. */
++static void fb_dpi_changed(HWND h, const RECT *suggested)
++{
++    if (s_fb_fullscreen) {
++        MONITORINFO mi;
++        mi.cbSize = sizeof mi;
++        if (GetMonitorInfoA(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi))
++            SetWindowPos(h, NULL, mi.rcMonitor.left, mi.rcMonitor.top,
++                         mi.rcMonitor.right - mi.rcMonitor.left,
++                         mi.rcMonitor.bottom - mi.rcMonitor.top,
++                         SWP_NOZORDER | SWP_NOACTIVATE);
++    } else if (suggested) {
++        SetWindowPos(h, NULL, suggested->left, suggested->top,
++                     suggested->right - suggested->left, suggested->bottom - suggested->top,
++                     SWP_NOZORDER | SWP_NOACTIVATE);
++    }
++}
++
+ /* Alt+Enter / F11: borderless fullscreen on the window's monitor, and back.
+  * (DXGI's own Alt+Enter, exclusive mode at the frame's 640x480, is off --
+  * gpu_present.c; both presenters letterbox to any size.) */
+ static void fb_toggle_fullscreen(HWND h)
+ {
+-    static int full;
+     static RECT saved;
+     static LONG_PTR saved_style;
+-    if (!full) {
++    if (!s_fb_fullscreen) {
+         MONITORINFO mi;
+         mi.cbSize = sizeof mi;
+         if (!GetMonitorInfoA(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi))
+@@ -418,12 +535,12 @@ static void fb_toggle_fullscreen(HWND h)
+         SetWindowPos(h, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
+                      mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top,
+                      SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+-        full = 1;
++        s_fb_fullscreen = 1;
+     } else {
+         SetWindowLongPtrA(h, GWL_STYLE, saved_style);
+         SetWindowPos(h, NULL, saved.left, saved.top, saved.right - saved.left,
+                      saved.bottom - saved.top, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_SHOWWINDOW);
+-        full = 0;
++        s_fb_fullscreen = 0;
+     }
+ }
+ 
+@@ -456,6 +573,9 @@ static LRESULT CALLBACK fb_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
+         if (mkb_window_setcursor(h, w, l))
+             return TRUE;
+         break;
++    case WM_DPICHANGED:
++        fb_dpi_changed(h, (const RECT *)l);
++        return 0;
+     case WM_ACTIVATE:
+     case WM_ACTIVATEAPP:
+     case WM_SIZE:
+@@ -803,12 +923,35 @@ static void fb_capture_missing_input(int pinned)
+         fb_capture_fail("cannot record missing presenter input");
+ }
+ 
++/* The framebuffer window at *scale on the work area (fb_window_rect). The
++ * work area is the primary monitor's, whose DPI is normally the system's;
++ * if the new window's own DPI differs, it is sized again for that. *scale
++ * becomes the scale used. */
++static HWND fb_create_window(DWORD style, int *scale, const RECT *work, UINT *dpi,
++                             SIZE *client)
++{
++    RECT r;
++    HWND hwnd;
++
++    *dpi = fb_window_dpi(NULL);
++    *scale = fb_window_rect(s_fb_width, s_fb_height, *scale, *dpi, work, &r, client);
++    hwnd = CreateWindowExA(0, "XboxRecompFramebuffer", "Xbox Recomp - Framebuffer", style,
++                           r.left, r.top, r.right - r.left, r.bottom - r.top,
++                           NULL, NULL, GetModuleHandleA(NULL), NULL);
++    if (hwnd && fb_window_dpi(hwnd) != *dpi) {
++        *dpi = fb_window_dpi(hwnd);
++        *scale = fb_window_rect(s_fb_width, s_fb_height, *scale, *dpi, work, &r, client);
++        SetWindowPos(hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top,
++                     SWP_NOZORDER | SWP_NOACTIVATE);
++    }
++    return hwnd;
++}
++
+ static DWORD WINAPI fb_thread(LPVOID unused)
+ {
+     HWND hwnd;
+     HDC hdc;
+     BITMAPINFO bi;
+-    RECT r;
+     int fb_pinned, missing_noted = 0;
+     const char *capture_path = getenv("RECOMP_PRESENTER_CAPTURE");
+ 
+@@ -826,30 +969,26 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+     }
+     {
+         /* RECOMP_WINDOW_SCALE (1-8, default 2, as in the SDL window): the
+-         * client area is the frame times this, made smaller until the window
+-         * fits the desktop work area, and centred on it. */
++         * client area is the frame times this at the display's scaling,
++         * made smaller until the window fits the desktop work area, and
++         * centred on it (fb_window_rect). */
+         const char *e = getenv("RECOMP_WINDOW_SCALE");
++        const char *awareness = fb_dpi_aware();
+         int scale = e ? atoi(e) : 2;
++        UINT dpi;
+         RECT work;
++        SIZE client;
+         if (scale < 1 || scale > 8)
+             scale = 2;
+         if (!SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0)) {
+             work.left = work.top = 0; work.right = 1920; work.bottom = 1080;
+         }
+-        for (;; scale--) {
+-            r.left = 0; r.top = 0;
+-            r.right = (LONG)s_fb_width * scale; r.bottom = (LONG)s_fb_height * scale;
+-            AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+-            if (scale <= 1 || (r.right - r.left <= work.right - work.left
+-                               && r.bottom - r.top <= work.bottom - work.top))
+-                break;
+-        }
+-        hwnd = CreateWindowExA(0, "XboxRecompFramebuffer", "Xbox Recomp - Framebuffer",
+-                               WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+-                               work.left + ((work.right - work.left) - (r.right - r.left)) / 2,
+-                               work.top + ((work.bottom - work.top) - (r.bottom - r.top)) / 2,
+-                               r.right - r.left, r.bottom - r.top,
+-                               NULL, NULL, GetModuleHandleA(NULL), NULL);
++        hwnd = fb_create_window(WS_OVERLAPPEDWINDOW | WS_VISIBLE, &scale, &work,
++                                &dpi, &client);
++        if (hwnd)
++            fprintf(stderr, "  [FBWIN] DPI awareness %s; window %u dpi, client %ldx%ld"
++                            " (scale %d)\n", awareness, dpi, (long)client.cx,
++                    (long)client.cy, scale);
+     }
+     if (!hwnd) {
+         InterlockedExchange(&s_fb_running, 0);
+diff --git a/tests/fb_present_dpi/CMakeLists.txt b/tests/fb_present_dpi/CMakeLists.txt
+new file mode 100644
+index 0000000..505221a
+--- /dev/null
++++ b/tests/fb_present_dpi/CMakeLists.txt
+@@ -0,0 +1,17 @@
++cmake_minimum_required(VERSION 3.20)
++project(fb_present_dpi_test C)
++set(CMAKE_C_STANDARD 11)
++add_subdirectory(../.. runtime)
++add_executable(fb_present_dpi_test test_main.c)
++target_compile_definitions(fb_present_dpi_test PRIVATE
++    WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
++target_include_directories(fb_present_dpi_test PRIVATE
++    ../../src
++    ../../src/input
++    ../../src/platform
++    ../../src/video
++)
++target_link_libraries(fb_present_dpi_test PRIVATE xboxrecomp)
++enable_testing()
++add_test(NAME fb_present_dpi COMMAND fb_present_dpi_test)
++set_tests_properties(fb_present_dpi PROPERTIES SKIP_RETURN_CODE 77)
+diff --git a/tests/fb_present_dpi/test_main.c b/tests/fb_present_dpi/test_main.c
+new file mode 100644
+index 0000000..9a5f83d
+--- /dev/null
++++ b/tests/fb_present_dpi/test_main.c
+@@ -0,0 +1,203 @@
++/* The Win32 framebuffer window under Windows display scaling: the process's
++ * DPI awareness, the window size for RECOMP_WINDOW_SCALE at a given DPI, a
++ * real hidden window's client area, and WM_DPICHANGED. Windows only; the
++ * window is made but never shown. Awareness can be set once per process,
++ * which is why this is not part of the fb_present fixture.
++ */
++#if defined(_WIN32)
++#include <windows.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define xbox_GetMemoryOffset dpi_test_memory_offset
++#include "../../src/video/fb_present.c"
++#undef xbox_GetMemoryOffset
++
++typedef void (*recomp_func_t)(void);
++typedef HANDLE (WINAPI *ThreadDpiContext)(void);
++typedef BOOL (WINAPI *DpiContextsEqual)(HANDLE, HANDLE);
++typedef int (WINAPI *AwarenessFromContext)(HANDLE);
++
++static int checks, failures;
++
++ptrdiff_t dpi_test_memory_offset(void)
++{
++    return 0;
++}
++
++recomp_func_t recomp_lookup(uint32_t xbox_va)
++{
++    (void)xbox_va;
++    return NULL;
++}
++
++recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
++{
++    (void)xbox_va;
++    return NULL;
++}
++
++static void check(int ok, const char *what)
++{
++    ++checks;
++    if (!ok) {
++        ++failures;
++        fprintf(stderr, "FAIL: %s\n", what);
++    }
++}
++
++static LONG width_of(const RECT *r) { return r->right - r->left; }
++static LONG height_of(const RECT *r) { return r->bottom - r->top; }
++
++static int centred_inside(const RECT *window, const RECT *work)
++{
++    LONG left = window->left - work->left, right = work->right - window->right;
++    LONG top = window->top - work->top, bottom = work->bottom - window->bottom;
++    return left >= 0 && right >= 0 && top >= 0 && bottom >= 0 &&
++           labs(left - right) <= 1 && labs(top - bottom) <= 1;
++}
++
++/* fb_window_rect alone: no window, any DPI. */
++static void test_window_rect(void)
++{
++    RECT big = {0, 0, 3840, 2112};
++    RECT ultrawide = {0, 0, 3440, 1392};     /* 3440x1440 less a taskbar */
++    RECT offset = {1920, 40, 1920 + 3840, 40 + 2112};
++    RECT tiny = {100, 50, 500, 350};
++    RECT window, window96;
++    SIZE client, client96;
++
++    check(fb_window_rect(640, 480, 2, 144, &big, &window, &client) == 2 &&
++          client.cx == 1920 && client.cy == 1440,
++          "150%: scale 2 is a 1920x1440 client area, the apparent size of 1280x960 at 100%");
++    check(width_of(&window) <= width_of(&big) && height_of(&window) <= height_of(&big) &&
++          centred_inside(&window, &big), "the window fits and is centred on the work area");
++    check(fb_window_rect(640, 480, 2, 96, &big, &window96, &client96) == 2 &&
++          client96.cx == 1280 && client96.cy == 960, "100%: scale 2 is 1280x960, as before");
++    if (s_adjust_rect_for_dpi)
++        check(height_of(&window) - client.cy > height_of(&window96) - client96.cy,
++              "the frame is measured at the window's DPI: a taller caption at 150%");
++    check(fb_window_rect(640, 480, 2, 144, &ultrawide, &window, &client) == 1 &&
++          client.cx == 960 && client.cy == 720 && centred_inside(&window, &ultrawide),
++          "150% on 1392 rows: 1440 rows do not fit, so scale 1, 960x720");
++    check(fb_window_rect(640, 480, 2, 96, &ultrawide, &window, &client) == 2 &&
++          client.cx == 1280 && client.cy == 960,
++          "100% on 1392 rows: scale 2 fits");
++    check(fb_window_rect(640, 480, 2, 144, &offset, &window, &client) == 2 &&
++          centred_inside(&window, &offset), "a work area away from the origin is used as is");
++    check(fb_window_rect(640, 480, 8, 96, &tiny, &window, &client) == 1 &&
++          client.cx == 640 && client.cy == 480 && window.left < tiny.left,
++          "scale stops at 1 even when the window cannot fit");
++    check(fb_window_rect(640, 480, 2, 120, &big, &window, &client) == 2 &&
++          client.cx == 1600 && client.cy == 1200, "125%: 1600x1200");
++}
++
++/* A real hidden window, made by fb_create_window, at this display's DPI. */
++static void test_real_window(FbGetDpiForWindow get_dpi)
++{
++    RECT work, client_rect, window_rect, suggested;
++    MONITORINFO mi;
++    SIZE client;
++    UINT dpi;
++    int scale = 2;
++    HWND h;
++
++    if (!SystemParametersInfoA(SPI_GETWORKAREA, 0, &work, 0)) {
++        check(0, "read the work area");
++        return;
++    }
++    h = fb_create_window(WS_OVERLAPPEDWINDOW, &scale, &work, &dpi, &client);
++    check(h != NULL, "create a hidden framebuffer window");
++    if (!h)
++        return;
++    printf("fb_present_dpi: this display is %u dpi; scale %d gives a %ldx%ld client area\n",
++           dpi, scale, (long)client.cx, (long)client.cy);
++    check(dpi == get_dpi(h), "the window is sized for its own DPI");
++    check(client.cx == MulDiv(640 * scale, (int)dpi, 96) &&
++          client.cy == MulDiv(480 * scale, (int)dpi, 96), "the client area is scaled by DPI");
++    check(GetClientRect(h, &client_rect) && client_rect.right == client.cx &&
++          client_rect.bottom == client.cy,
++          "the real client area, in physical pixels, is the one asked for");
++
++    /* Through fb_wndproc, as Windows sends it. */
++    GetWindowRect(h, &window_rect);
++    suggested.left = window_rect.left + 10;
++    suggested.top = window_rect.top + 20;
++    suggested.right = suggested.left + 700;
++    suggested.bottom = suggested.top + 500;
++    s_fb_fullscreen = 0;
++    SendMessageA(h, WM_DPICHANGED, MAKEWPARAM(144, 144), (LPARAM)&suggested);
++    check(GetWindowRect(h, &window_rect) && EqualRect(&window_rect, &suggested),
++          "windowed, WM_DPICHANGED takes the suggested rectangle");
++    s_fb_fullscreen = 1;
++    mi.cbSize = sizeof mi;
++    SendMessageA(h, WM_DPICHANGED, MAKEWPARAM(144, 144), (LPARAM)&suggested);
++    check(GetMonitorInfoA(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi) &&
++          GetWindowRect(h, &window_rect) && EqualRect(&window_rect, &mi.rcMonitor),
++          "fullscreen, WM_DPICHANGED covers the window's monitor instead");
++    s_fb_fullscreen = 0;
++    DestroyWindow(h);
++}
++
++int main(void)
++{
++    ThreadDpiContext thread_context =
++        (ThreadDpiContext)fb_user32_proc("GetThreadDpiAwarenessContext");
++    DpiContextsEqual contexts_equal =
++        (DpiContextsEqual)fb_user32_proc("AreDpiAwarenessContextsEqual");
++    AwarenessFromContext awareness =
++        (AwarenessFromContext)fb_user32_proc("GetAwarenessFromDpiAwarenessContext");
++    const char *result;
++    WNDCLASSA wc;
++
++    if (!thread_context || !contexts_equal || !awareness ||
++        !fb_user32_proc("SetProcessDpiAwarenessContext") ||
++        !fb_user32_proc("GetDpiForWindow")) {
++        printf("fb_present_dpi: no per-monitor DPI API (Windows 10 1703+), skipped\n");
++        return 77;
++    }
++    /* WM_DESTROY must not end the test process. */
++    if (_putenv_s("RECOMP_CLOSE_KEEPS_RUNNING", "1") != 0 ||
++        _putenv_s("RECOMP_DPI_AWARE", "0") != 0) {
++        fprintf(stderr, "Cannot initialize the DPI fixture\n");
++        return 2;
++    }
++    check(awareness(thread_context()) == 0, "the fixture starts DPI-unaware");
++
++    result = fb_dpi_aware();
++    check(strcmp(result, "not set (RECOMP_DPI_AWARE=0)") == 0 &&
++          awareness(thread_context()) == 0 && fb_window_dpi(NULL) == 96,
++          "RECOMP_DPI_AWARE=0 leaves the process unaware, told 96 dpi");
++    check(s_get_dpi_for_window != NULL && s_adjust_rect_for_dpi != NULL,
++          "the per-monitor functions are found even when awareness is not set");
++
++    test_window_rect();
++
++    _putenv_s("RECOMP_DPI_AWARE", "");
++    result = fb_dpi_aware();
++    check(strcmp(result, "per-monitor v2") == 0 &&
++          contexts_equal(thread_context(), FB_DPI_PER_MONITOR_V2),
++          "by default the process becomes per-monitor v2 aware");
++    result = fb_dpi_aware();
++    check(strcmp(result, "already set for the process, kept") == 0 &&
++          contexts_equal(thread_context(), FB_DPI_PER_MONITOR_V2),
++          "a second call keeps the awareness already set");
++
++    memset(&wc, 0, sizeof wc);
++    wc.lpfnWndProc = fb_wndproc;
++    wc.hInstance = GetModuleHandleA(NULL);
++    wc.lpszClassName = "XboxRecompFramebuffer";
++    check(RegisterClassA(&wc) != 0, "register the framebuffer window class");
++    test_real_window(s_get_dpi_for_window);
++
++    printf("fb_present_dpi: %d of %d checks passed\n", checks - failures, checks);
++    return failures ? 1 : 0;
++}
++
++#else
++#include <stdio.h>
++int main(void) { printf("fb_present_dpi: Windows-only, skipped\n"); return 77; }
++#endif

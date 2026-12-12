@@ -10,6 +10,27 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-12 DPI-aware framebuffer window, synthetic
+
+**Synthetic only; no retail run.** Toolkit patch 0060 (tree `2a98872c`)
+makes the process per-monitor (v2) DPI aware before the framebuffer window
+opens ([UPSTREAM](UPSTREAM.md) item 63). On the development machine's
+3440x1440 panel at 150% scaling, the `fb_present_dpi` fixture observed:
+
+- **Awareness.** The fixture process starts DPI-unaware and is told 96 dpi.
+  After the patch's call it is per-monitor v2, and the system reports 144
+  dpi.
+- **Window size.** At `RECOMP_WINDOW_SCALE=2` the work area (1392 rows
+  usable) cannot hold a 1920x1440 client area, so the window steps down to
+  scale 1. Its real client area is 960x720 physical pixels, the size asked
+  for. From the old code's arithmetic (not re-run), the unaware window
+  stepped down the same way in logical pixels (640x480 of a 2293x928 work
+  area, stretched to the same 960x720). So the windowed size on this
+  display should not change; only the stretch goes away.
+- **Expected, not observed.** Fullscreen should give a 3440x1440 client
+  area and a 1920x1440 picture instead of 1280x960. The Release
+  executable builds with the patch, but it has not been run.
+
 ## 2026-12-12 FSR 1 retail timing and matched captures at 720p
 
 **One retail run, NEXTSTEPS milestone 11, step 6 (partial).** Release build of
@@ -28,7 +49,8 @@ vsync on, `RECOMP_FULLSCREEN=1`, an RTX 5070, timing on and a capture every
   therefore a 1.33x upscale (960x720 to 1280x960), not the 2x step 6 asks
   for, and what reached the panel was stretched again by the compositor.
   This applies to every preset on a scaled display, including the 4K
-  default. It is a framework gap ([UPSTREAM](UPSTREAM.md) item 63).
+  default. It is a framework gap ([UPSTREAM](UPSTREAM.md) item 63),
+  since addressed by patch 0060, not yet checked in retail.
 - **GPU time (timestamps).** The presented FSR 1 resolve, 960x720 to
   1280x960, averaged 49.5–53.5 µs over each of 18 ten-second reports
   (9,874 resolves in all, none untimed or disjoint). Single resolves

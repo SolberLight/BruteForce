@@ -71,9 +71,12 @@ This is an experimental Windows release for the North American retail game:
   choice. Smooth stays the default. It has passed synthetic WARP and
   hardware fixtures but has not been reviewed in retail play. It does
   nothing at the 4K default unless the display is larger than 4K. With
-  Windows display scaling above 100%, the game is not DPI-aware: its picture
-  is sized to the scaled-down desktop and Windows stretches it to the
-  screen, so no preset reaches the panel's full resolution
+  Windows display scaling above 100%, the game used not to be DPI-aware: its
+  picture was sized to the scaled-down desktop, and Windows stretched it to
+  the screen. Framework patch 0060 now makes it per-monitor DPI aware by
+  default, so fullscreen uses the panel's pixels and the window keeps its
+  apparent size (`RECOMP_DPI_AWARE=0` restores the old behaviour). This has
+  passed a synthetic fixture but has not been checked in retail play
   ([UPSTREAM](UPSTREAM.md) item 63). MSAA and
   FXAA are not implemented. By user decision (2026-12-11) both
   launchers now turn mipmaps on by default (Graphics tab), with 8x

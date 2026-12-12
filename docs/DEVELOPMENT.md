@@ -311,6 +311,19 @@ thread is seen by the window's thread. While captured, `WM_SETCURSOR` over the
 client area is taken and leaves no cursor, but not over the caption or for
 another window. After release the message is left to the window (29 checks).
 
+`fb_present_dpi` (patch 0060, Windows; makes a window but never shows it)
+covers the framebuffer window under display scaling. It runs in its own
+process because DPI awareness can be set only once per process. The process
+starts unaware. `RECOMP_DPI_AWARE=0` leaves it unaware and told 96 dpi; by
+default it becomes per-monitor v2, and a second call keeps that. The window
+for `RECOMP_WINDOW_SCALE` is checked at 96, 120 and 144 dpi on 4K, 3440x1392
+and offset work areas: client size, centring, the step down to scale 1, and
+a frame measured at the window's DPI. A real hidden window has the client
+area asked for at its own DPI, and `WM_DPICHANGED` is checked windowed and
+fullscreen (21 checks). The fixture prints the display's DPI. It does not
+cover moving between monitors with different scales, or the compositor's
+stretch.
+
 `nv2a_clear_rect` (patch 0053) drives the executor's CPU path with no back
 end. A clear with no rectangle sent still covers the whole clip. Letterbox
 bars cleared to colour 0 and depth 0 change colour and depth only inside each
@@ -370,6 +383,7 @@ $fixtures = @(
   "input_pad_remap",
   "input_mkb",
   "input_mkb_capture",
+  "fb_present_dpi",
   "input_keyboard",
   "input_keyboard_map",
   "input_map",
