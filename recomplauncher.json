@@ -30,7 +30,7 @@
       "id": "main",
       "format": "json",
       "file": [{ "path": "{data}/settings.json" }],
-      "new": { "version": "5", "settings/renderer": "\"d3d11\"" }
+      "new": { "version": "6", "settings/renderer": "\"d3d11\"" }
     }
   ],
   "saves": [

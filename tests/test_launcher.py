@@ -60,7 +60,7 @@ def test_settings_round_trip_and_missing_defaults(tmp_path):
     launcher.save_settings(path, values)
     assert launcher.load_settings(path) == values
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert data == {"version": 5, "settings": values}
+    assert data == {"version": 6, "settings": values}
     path.write_text('{"version": 1, "settings": {"renderer": "cpu"}}', encoding="utf-8")
     assert launcher.load_settings(path) == {**launcher.DEFAULTS, "renderer": "cpu"}
     path.write_text(
@@ -97,10 +97,41 @@ def test_settings_round_trip_and_missing_defaults(tmp_path):
     path.write_text('{"version": 5, "settings": {"language": "es"}}', encoding="utf-8")
     assert launcher.load_settings(path)["language"] == "es"
 
+
+def test_old_480p_setting_moves_to_4k_once(tmp_path):
+    path = tmp_path / "settings.json"
+
+    def upgrade(settings, version=5):
+        path.write_text(json.dumps({"version": version, "settings": settings}), encoding="utf-8")
+        return launcher.load_settings(path)["resolution"]
+
+    # Up to v0.1.5 every key was saved, and 480p was the default.
+    assert upgrade({"resolution": "1"}) == "4.5"
+    assert upgrade({"resolution": "1"}, version=3) == "4.5"
+    assert upgrade({}) == "4.5"
+    # Other choices are kept, and 480p stays where the 480p-only aliases need it.
+    assert upgrade({"resolution": "2.25"}) == "2.25"
+    assert upgrade({"resolution": "1", "depth_texture": "1"}) == "1"
+    assert upgrade({"stencil_alias": "1"}) == "1"
+    # The upgrade is written back once, so a later choice of 480p is kept even
+    # when another launcher edits the settings without changing the version.
+    upgrade({"resolution": "1"})
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert (data["version"], data["settings"]["resolution"]) == (6, "4.5")
+    data["settings"]["resolution"] = "1"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert launcher.load_settings(path)["resolution"] == "1"
+    # A version 5 choice of synchronous reports or no cache is still kept.
+    path.write_text('{"version": 5, "settings": {"visibility": "sync", "shader_cache": "0"}}',
+                    encoding="utf-8")
+    kept = launcher.load_settings(path)
+    assert (kept["visibility"], kept["shader_cache"]) == ("sync", "0")
+
 @pytest.mark.parametrize("data", [
     "not json",
     "[]",
-    '{"version": 6, "settings": {}}',
+    '{"version": 7, "settings": {}}',
+    '{"version": 0, "settings": {}}',
     '{"version": true, "settings": {}}',
     '{"version": 1, "settings": {"unexpected": "1"}}',
     '{"version": 1, "settings": {"vsync": true}}',

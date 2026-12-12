@@ -132,8 +132,9 @@ This is an experimental Windows release for the North American retail game:
   current one is `v0.1.5` (2026-12-12), which adds the language setting,
   key and controller remapping with game-action names, mouse aim, the D3D11
   glow and CPU briefing fixes, and the 4K and mipmap defaults, on
-  xboxrecomp v0.19.0. `v0.1.4` was drafted but never published; its changes
-  are in `v0.1.5`. A player's report shows RecompLauncher starting
+  xboxrecomp v0.19.0. `v0.1.4` was never published, and its draft is deleted;
+  its changes are in `v0.1.5`. The launcher moves a saved 480p to the new
+  4K default once (settings version 6). A player's report shows RecompLauncher starting
   `v0.1.0`'s setup step. That setup stopped at the Python check when Python
   was installed without being on PATH; `v0.1.2` fixes this. A later player's
   log shows a RecompLauncher-installed game started with Play and running into

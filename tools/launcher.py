@@ -15,7 +15,7 @@ from tkinter import messagebox, ttk
 import build
 
 
-SETTINGS_VERSION = 5
+SETTINGS_VERSION = 6
 
 
 @dataclass(frozen=True)
@@ -531,10 +531,11 @@ def load_settings(path):
         data = json.load(stream)
     if (not isinstance(data, dict) or set(data) != {"version", "settings"}
             or type(data["version"]) is not int
-            or data["version"] not in (1, 2, 3, 4, SETTINGS_VERSION)):
+            or data["version"] not in range(1, SETTINGS_VERSION + 1)):
         raise LauncherError("Unsupported settings file format or version")
     settings = data["settings"]
-    if data["version"] < SETTINGS_VERSION and isinstance(settings, dict):
+    upgraded = data["version"] < SETTINGS_VERSION and isinstance(settings, dict)
+    if upgraded:
         settings = dict(settings)
         if data["version"] == 1 and settings.get("program_near_zero", "inherit") == "inherit":
             settings["program_near_zero"] = "hud"
@@ -542,11 +543,27 @@ def load_settings(path):
             settings["audio_dsp"] = "fold"
         # Version 4 files saved every key, so the old defaults cannot be told
         # apart from a deliberate choice: move them to the new defaults.
-        if settings.get("visibility", "sync") == "sync":
-            settings["visibility"] = "async"
-        if settings.get("shader_cache", "0") == "0":
-            settings["shader_cache"] = "1"
-    return validate_settings(settings)
+        if data["version"] < 5:
+            if settings.get("visibility", "sync") == "sync":
+                settings["visibility"] = "async"
+            if settings.get("shader_cache", "0") == "0":
+                settings["shader_cache"] = "1"
+        # Version 5 (up to release v0.1.5) saved 480p, the old default, as a
+        # choice: move it to 4K once. The depth and stencil aliases work only
+        # at 480p, so a file using them keeps it, saved or not.
+        if data["version"] < 6 and settings.get("resolution", "1") == "1":
+            aliases = settings.get("depth_texture") == "1" or settings.get("stencil_alias") == "1"
+            settings["resolution"] = "1" if aliases else "4.5"
+    result = validate_settings(settings)
+    if upgraded:
+        # Write the upgrade back, so it is made once: RecompLauncher edits the
+        # file's settings in place and never changes its version, and a choice
+        # made after the upgrade must be kept.
+        try:
+            save_settings(path, result)
+        except OSError:
+            pass
+    return result
 
 
 def save_settings(path, values):

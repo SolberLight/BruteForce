@@ -234,7 +234,12 @@ retained. Settings files from earlier launchers (settings version 4 or
 older) stored every option, so they cannot tell the old Synchronous and
 cache-Off defaults from a deliberate choice: when they are loaded,
 Synchronous becomes Asynchronous and cache Off becomes On. Choose
-Synchronous or Off again to keep it; it is then retained. Graphical
+Synchronous or Off again to keep it; it is then retained. Settings version 5
+files (up to release v0.1.3) likewise saved 480p, the old default, as a choice,
+so when they are loaded 480p becomes 4K, unless the depth or stencil aliases
+are on, which need 480p. The launcher writes the upgraded file back
+(settings version 6), so this happens once and a later choice of 480p is
+kept, also when RecompLauncher edits the file. Graphical
 `build.py` runs also default to D3D11 unless `RECOMP_GPU` explicitly selects
 another path. The individual GPU paths have the limitations below.
 The planned Vulkan-first default and D3D12 startup fallback are design work

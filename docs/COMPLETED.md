@@ -616,13 +616,24 @@ long-session acceptance remain open.
   carries the xboxrecomp v0.19.0 rebase, the language setting (patches 0050
   and 0051), the Controls tab and RecompLauncher binding lists with game
   actions, mouse aim with direct look (patches 0056 to 0058 and the title's
-  look hook), the D3D11 glow fix, patch 0053's CPU clear rectangle, and the
-  4K and mipmap launcher defaults. The `v0.1.4` tag (`8eac1dd`) was drafted
-  by the release workflow but never published; like `v0.1.1`, its draft is
-  left unpublished. Settings files saved by `v0.1.3` keep their saved
-  resolution; the new options take their defaults. The release updates the
-  `.recomp.json` notes and tags. Both JSON files validate against their
-  published schemas (recomp.fyi v1 and recomplauncher.com).
+  look hook), the D3D11 glow fix, patch 0053's CPU clear rectangle, the
+  4K and mipmap launcher defaults, and settings version 6's one-time move
+  from a saved 480p to 4K. The `v0.1.4` tag (`8eac1dd`) was drafted
+  by the release workflow but never published; its draft was deleted on
+  2026-12-12, and the tag stays. The release was first
+  published without the settings upgrade, then on the same day re-tagged
+  on the commit that adds it, rebuilt by the release workflow and published
+  again. The release updates the `.recomp.json` notes and tags.
+  Both JSON files validate against their published schemas (recomp.fyi v1
+  and recomplauncher.com).
+- Settings version 6 (release `v0.1.5`) moves a saved 480p, the old default,
+  to 4K once, unless the 480p-only depth or stencil aliases are on. The
+  launcher writes the upgraded file back, because RecompLauncher edits the
+  file in place without changing its version; without that the upgrade
+  would undo a later choice of 480p on every start. The version 4 migration
+  of Synchronous and cache Off no longer runs on version 5 files.
+  RecompLauncher's new files start at version 6. Covered by
+  `tests\test_launcher.py`.
 - Xboxrecomp v0.17.0 includes former selected PR #264 commit
   `eb7b1f5833205a24fcc0eda6eb4ed2df4f2bc2e3` for the observed 2,048-sample
   sequencer restart hold, and merged #261 is current-base behavior. Open #266
