@@ -139,6 +139,12 @@ SETTINGS = (
     ),
 )
 BY_KEY = {setting.key: setting for setting in SETTINGS}
+# The title reads only the 60 Hz bit of the Xbox video settings, so offering
+# the console's widescreen setting would change nothing (docs/FINDINGS.md).
+TAB_NOTES = {
+    "Game": "The game is 4:3, with black bars in a wider window. It has no "
+            "widescreen setting of its own, and widescreen isn't available yet.",
+}
 DEFAULTS = {setting.key: setting.default for setting in SETTINGS}
 
 
@@ -303,6 +309,11 @@ class Launcher:
             notebook.add(frame, text=tab)
             frames[tab] = frame
             rows[tab] = 0
+            if tab in TAB_NOTES:
+                ttk.Label(frame, text=TAB_NOTES[tab], wraplength=690).grid(
+                    row=0, column=0, columnspan=2, sticky="w", pady=(0, 8)
+                )
+                rows[tab] = 1
 
         for setting in SETTINGS:
             frame = frames[setting.tab]

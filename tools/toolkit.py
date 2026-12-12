@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLKIT_DIR = ROOT / ".deps" / "xboxrecomp"
 TOOLKIT_URL = "https://github.com/sp00nznet/xboxrecomp.git"
 TOOLKIT_BASE = "e71693bb389e604cefd2f39dc35cc18b1a8ff5c2"
-TOOLKIT_TREE = "85ee9c13ddcf51b14453e795ad62e3e18a988505"
+TOOLKIT_TREE = "84405d8b4ed6ad46c633ba8d1c12283b1d7cf929"
 LOCAL_PATCHES = (
     ROOT / "patches" / "xboxrecomp" / "0002-model-wbinvd.patch",
     ROOT / "patches" / "xboxrecomp" / "0003-synchronize-semaphore-target.patch",
@@ -62,6 +62,7 @@ LOCAL_PATCHES = (
     ROOT / "patches" / "xboxrecomp" / "0051-symlink-query-target.patch",
     ROOT / "patches" / "xboxrecomp" / "0052-adapt-v019-fixtures.patch",
     ROOT / "patches" / "xboxrecomp" / "0053-cpu-clear-rect.patch",
+    ROOT / "patches" / "xboxrecomp" / "0054-eeprom-defaults-comment.patch",
 )
 
 # v0.19.0 includes #371 and #365, which retired local patches 0037 and 0046.

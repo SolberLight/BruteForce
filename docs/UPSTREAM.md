@@ -3038,6 +3038,42 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     *Status:* local framework patch; synthetic and retail validation pass.
     Not filed.
 
+56. **Correct the EEPROM defaults comment.**
+    *Problem:* the comment above `ExQueryNonVolatileSetting` in
+    `kernel_xbox.c` lists the defaults the kernel reports. It still says
+    "Video: NTSC, widescreen+HDTV enabled" and "Audio: Stereo, Dolby
+    Digital". Since item 38 (v0.17.0, #320) the video default is NTSC 4:3,
+    480i at 60 Hz, with `RECOMP_VIDEO_WIDESCREEN` and `RECOMP_VIDEO_480P` as
+    opt-ins. `XC_AUDIO` returns `0`: stereo, with no AC3 or DTS bit. A
+    reader of the comment, here a user asking what aspect ratio the title is
+    given, is misled about both.
+    *Evidence:* the `XC_VIDEO` case's own comment, `video_flags()`, the
+    `XC_AUDIO` case's comment ("advertising AC3 requires an encoded-output
+    path") and the `kernel_eeprom_settings` default case (`0x00400000`)
+    all contradict the summary. Upstream main at
+    `e71693bb389e604cefd2f39dc35cc18b1a8ff5c2` (v0.19.0) still has both lines.
+    *Change:*
+    [0054-eeprom-defaults-comment.patch](../patches/xboxrecomp/0054-eeprom-defaults-comment.patch)
+    rewrites the two lines; comment only, no behaviour change. Tree
+    `84405d8b4ed6ad46c633ba8d1c12283b1d7cf929`.
+    *Tests:* no new fixture, since nothing executes differently. The existing
+    `kernel_eeprom_settings` fixture asserts the video default the comment
+    now states; its 19 CTests pass on the new tree (Release, Windows). A clean
+    replay of all 48 patches on the base gives the expected tree, and
+    `python tools/toolkit.py --verify` passes.
+    *Overlap:* checked 2026-12-12. Searches of open and merged PRs for
+    "EEPROM", "XC_VIDEO", "widescreen" and "NonVolatile" found merged
+    [#320](https://github.com/sp00nznet/xboxrecomp/pull/320) and
+    [#216](https://github.com/sp00nznet/xboxrecomp/pull/216), closed
+    [#137](https://github.com/sp00nznet/xboxrecomp/pull/137) and tracking
+    index #184; none changes this comment. No upstream interaction was
+    performed.
+    *Before filing:* small enough to fold into another EEPROM change, such as
+    item 53's language patch, which already edits the same comment's language
+    line. Request explicit user approval before any issue, pull request or
+    comment.
+    *Status:* local framework patch; fixture passes. Not filed.
+
 ### Open upstream work to select or coordinate with
 
 These existing PRs may help Brute Force directly or own an interface touched

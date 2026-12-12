@@ -10,6 +10,39 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-12 the title reads only the 60 Hz video flag
+
+This is a static review, made to decide whether the launcher should offer the
+console's widescreen setting. No game run was made. North American retail
+generation `20261211-182357-1ba3179b`.
+
+Observations:
+
+- The title reads the console video preference only through its
+  `XGetVideoFlags` equivalent at `0x002F2AF6` (`XC_VIDEO >> 16 & 0x5F`;
+  see the [earlier static evidence](#brute-force-static-evidence)). That
+  function has three direct callers.
+- The caller returning to `0x00068435` tests bit `0x40` (60 Hz) when another
+  argument is 3. The caller returning to `0x0006A7B5` shifts the flags right
+  by 6 and keeps bit 0, the same 60 Hz bit, to choose a refresh of 60 or 0.
+- The caller returning to `0x001EA312` stores the flags at `0x469960`. Of
+  that global's two readers, `0x000F192C` compares only its 60 Hz bit with a
+  stored record's, and the other copies the whole value into a 0x224-byte
+  structure without testing it.
+- No reader tests the widescreen (`0x01`), 480p (`0x08`) or letterbox
+  (`0x10`) bit. The camera restores a 4:3 aspect explicitly
+  (`0x00172CA0`).
+
+Conclusion: `RECOMP_VIDEO_WIDESCREEN=1` and `RECOMP_VIDEO_480P=1` should not
+change this title's picture, so neither launcher offers them. Both now say
+that the game is 4:3 and that widescreen is not available. Not verified at
+runtime; indirect calls through a function pointer were not searched. True
+widescreen remains
+[NEXTSTEPS E](NEXTSTEPS.md#e-true-hor-widescreen-camera-diagnostic-implemented-mode-pending).
+The framework's EEPROM summary comment, which still described the video
+default as widescreen and HDTV and the audio as Dolby Digital, is corrected by
+patch 0054 ([UPSTREAM item 56](UPSTREAM.md)).
+
 ## 2026-12-11 D3D11 dropped a glow pass; mip census
 
 Generation `20261211-182357-1ba3179b`, North American retail, one guest

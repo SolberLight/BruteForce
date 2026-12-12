@@ -176,6 +176,16 @@ Vulkan already did. In a paired re-run all 123 briefing frames match CPU
 within 10% in brightness, against 93 of 119 before
 ([FINDINGS](FINDINGS.md#2026-12-11-d3d11-dropped-a-glow-pass-mip-census)).
 
+On 2026-12-12 a launcher choice for the console's widescreen setting was
+considered and declined. The title reads only the 60 Hz bit of its video
+settings, so the choice would not change the picture
+([FINDINGS](FINDINGS.md#2026-12-12-the-title-reads-only-the-60-hz-video-flag)).
+Instead, both launchers' Game tab says that the game is 4:3 and that
+widescreen is not available. Framework patch 0054 (tree
+`84405d8b4ed6ad46c633ba8d1c12283b1d7cf929`, [UPSTREAM](UPSTREAM.md) item 56)
+corrects the EEPROM summary comment that described the video default as
+widescreen and HDTV.
+
 xboxrecomp v0.18.0 was released on 2026-11-20. The rebase preserves #286's
 RAM-mirror names in the external DSP. Its cached translation fallback remains
 for low image/stack names, which are not aliased, and for all low names when

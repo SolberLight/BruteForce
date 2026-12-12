@@ -189,8 +189,11 @@ Remove-Item Env:\RECOMP_VIDEO_480P
 Unset variables, `0`, and values other than `1` leave the corresponding mode
 off. These flags change the preference returned to guest code; they do not by
 themselves change the host window, internal render resolution, presentation
-aspect, or title camera. Brute Force has not yet been validated as a complete
-widescreen or progressive-scan path, so keep both opt-ins diagnostic.
+aspect, or title camera. Brute Force reads only the 60 Hz flag, so neither
+opt-in is expected to change its picture (static review,
+[FINDINGS](FINDINGS.md#2026-12-12-the-title-reads-only-the-60-hz-video-flag));
+keep both diagnostic. For that reason the launchers offer no widescreen
+setting, and the Game tab says that the game is 4:3.
 
 The console language works the same way outside the launcher.
 `RECOMP_LANGUAGE` takes `en`, `de`, `fr`, `es` or `it` (or the console's

@@ -95,7 +95,9 @@ before pressing Play.
   Italian use the same path but have not been tested.
 - **Aspect ratio:** the game renders a 4:3 picture. In a wider window or
   in fullscreen it is kept at 4:3 and centred with black bars, not
-  stretched. Widescreen (Hor+) rendering is not available yet.
+  stretched. Widescreen (Hor+) rendering is not available yet. The game
+  has no widescreen setting of its own, so there is no aspect-ratio choice
+  in the launcher; the Game tab notes this.
 - **Window and display** (Display tab): windowed or borderless fullscreen,
   window size, sharp (point) or smooth (linear) scaling, and VSync.
   Alt+Enter or F11 toggles fullscreen while playing. These change how the

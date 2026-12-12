@@ -1,0 +1,17 @@
+diff --git a/src/kernel/kernel_xbox.c b/src/kernel/kernel_xbox.c
+index 5ed16e2..de04316 100644
+--- a/src/kernel/kernel_xbox.c
++++ b/src/kernel/kernel_xbox.c
+@@ -169,9 +169,10 @@ NTSTATUS __stdcall xbox_XeUnloadSection(PXBE_SECTION_HEADER Section)
+  * settings. On real hardware these are stored in the 256-byte EEPROM on the
+  * SMBus. For recompilation, we return sensible defaults:
+  *   - Region: North America
+- *   - Video: NTSC, widescreen+HDTV enabled
++ *   - Video: NTSC 4:3, 480i at 60 Hz; RECOMP_VIDEO_WIDESCREEN and
++ *     RECOMP_VIDEO_480P opt in to the widescreen and 480p flags
+  *   - Language: English, or RECOMP_LANGUAGE
+- *   - Audio: Stereo, Dolby Digital
++ *   - Audio: Stereo, without Dolby Digital (AC3) or DTS output
+  *   - DVD Region: Region 1 (North America)
+  *   - Time zone: the host's
+  * ============================================================================ */

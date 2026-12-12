@@ -286,6 +286,9 @@ def test_window_controls_and_game_lifecycle(tmp_path, monkeypatch):
         assert app.variables["renderer"].get() == "Direct3D 11 (default)"
         assert app.variables["resolution"].get() == "2160p (4K, default)"
         assert app.variables["language"].get() == "English (default)"
+        game_tab = app.boxes["language"].master
+        assert [w["text"] for w in game_tab.grid_slaves(row=0)] == [launcher.TAB_NOTES["Game"]]
+        assert app.boxes["language"].grid_info()["row"] == 1
         assert str(app.boxes["shader_cache"]["state"]) == "readonly"
         assert str(app.boxes["resolution"]["state"]) == "readonly"
         assert str(app.boxes["stencil_alias"]["state"]) == "readonly"

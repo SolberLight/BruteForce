@@ -55,7 +55,11 @@ This is an experimental Windows release for the North American retail game:
   entries. Mesh, texture, and animation payloads are not decoded yet, and no
   importer exists.
 - Internal-resolution scaling retains a 4:3 picture; true widescreen is not
-  implemented. By user decision (2026-12-11) both launchers default to 2160p
+  implemented. The game reads only the 60 Hz bit of the console's video
+  settings, so the console widescreen flag would not change it and the
+  launchers do not offer one; their Game tab says the game is 4:3
+  ([FINDINGS](FINDINGS.md#2026-12-12-the-title-reads-only-the-60-hz-video-flag)).
+  By user decision (2026-12-11) both launchers default to 2160p
   (4.5x); the performance gates and VRAM budget for 4K remain open, so
   slower graphics cards may need a lower setting. Earlier saved choices,
   including 480p, are kept. A resolution above the output acts as supersampling; FSR,

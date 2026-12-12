@@ -56,7 +56,7 @@
   "settings": [
     {
       "id": "language", "label": "Language", "group": "Game",
-      "help": "The language of the game's text, menus and speech. English is the default. After a change, the next start takes a moment longer while the game rebuilds its voice cache.",
+      "help": "The language of the game's text, menus and speech. English is the default. After a change, the next start takes a moment longer while the game rebuilds its voice cache. The game itself is 4:3, with black bars in a wider window; it has no widescreen setting of its own, and widescreen isn't available yet.",
       "choices": [
         { "label": "English", "set": { "settings/language": "\"en\"" } },
         { "label": "Español", "set": { "settings/language": "\"es\"" } },
