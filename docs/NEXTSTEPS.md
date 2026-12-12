@@ -54,14 +54,14 @@ Open from that work:
   isolated.
 - The software-interrupt ABI fix is the strongest small upstream candidate,
   followed by the immediate-entry guard, firmware-exit half of patch 0032 and
-  patch 0013. Patch 0037 and the current-main half of patch 0019 are
-  superseded by open sp00nznet/xboxrecomp#371 and #365 (checked 2026-12-02);
-  upstream `main` has not moved past v0.18.0, so no rebase is scheduled until
-  v0.19 (see UPSTREAM). Patch 0007 is held until its accounting
-  covers or deliberately excludes every exported allocator.
-  sp00nznet/xboxrecomp#315 remains unselected; v0.18.0 reverted it before
-  release. Do not file another PR, amend an existing PR or comment upstream
-  without approval.
+  patch 0013. Release v0.19.0 (2026-12-07; checked 2026-12-11) merged
+  sp00nznet/xboxrecomp#371 and #365, which supersede patch 0037 and the
+  current-main half of 0019, and #348's narrow `div`/`idiv` replaces the
+  reverted #315. The deferred v0.19 rebase probe is now due; it changes
+  `tools/`, so regeneration and the retail comparison are required (see
+  UPSTREAM). Patch 0007 is held until its accounting
+  covers or deliberately excludes every exported allocator. Do not file
+  another PR, amend an existing PR or comment upstream without approval.
 - From the Blood Wake v0.3.3 review, actual shader precompilation and native
   fixed-function work still need title evidence and parity fixtures; audio,
   latency and HDR work remain deferred. See

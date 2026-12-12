@@ -39,6 +39,43 @@ PR.
 
 ## Current comparison snapshot
 
+### 2026-12-11 recheck: v0.19.0 is the rebase target
+
+A read-only 2026-12-11 recheck found release v0.19.0 ("Out of Turn",
+2026-12-07) at `e71693bb38`, with upstream `main` still at that commit. It
+merged 49 PRs, including every PR the 2026-12-02 probe found conflicting
+except #346 and #357: #344, #365, #368, #369, #371, #372, #374, #375 and
+#377, plus the lifter and discovery PRs #345, #347, #348, #350, #351 and
+#353. #348 lifts narrow `div`/`idiv`, the work reverted from #315 in v0.18.
+The tree changes `tools/`, so a rebase requires regeneration and the retail
+comparison. This is the probe the 2026-12-02 decision deferred to v0.19; it
+has not been run. On rebase, retire 0037 (#371). Reduce 0019 to its
+0008-dependent half (#365). Compare 0046's boundaries with #365, re-cut 0045
+on #368/#369, re-cut 0008's PGRAPH trap half on #377, and re-baseline CPU
+captures for #372-#376 and #394. No upstream changes or communications were
+made during the review; the two comments below were posted afterwards with
+approval.
+
+None of this project's work is open as a PR. In #306 the maintainer has not
+answered Q1/Q2 or #380 since the 2026-12-02 comment; the only newer comment
+is Endlesscorpse's Black data on #380 (2026-12-03). That data independently
+supports on-demand readback and host-registered presentation above guest
+resolution. #306 therefore stays open, and the header PR stays held for Q1.
+#184 remains an open draft index.
+
+New open PRs that touch local candidates:
+
+| PR | Local work | Assessment |
+| --- | --- | --- |
+| #411 | 0040, item 24 | Passes the stage-0 P8 palette address to back ends and lets `nv2a_backend_decode_texture` decode P8. v0.19 drops `SET_TEXTURE_PALETTE`'s entry-count bits (`param & ~0x3F`), and #411 does not restore them, so a back end cannot bound an index to a 32-, 64- or 128-entry palette. 0040 carries `256 >> ((param >> 2) & 3)`. With approval, [commented](https://github.com/sp00nznet/xboxrecomp/pull/411#issuecomment-7641886240) on 2026-12-11 proposing a `palette_entries` field (0 = 256) and offering the range check and its test as a follow-up; awaiting reply. If adopted, 0040 shrinks to the checked decoder. |
+| #400 | 0036, item 17 | Generic `xbox_Nv2aProgressEpoch`/`Wait`/`Notify` for title wait hooks; notifies on semaphore release and fence-mirror updates only. The PFB flush acknowledgement (`0x100410` bit 16, cleared in `nv2a_ack_busy_bits`) is not a notify site, so 0036's wait could not adopt it unchanged. With approval, [commented](https://github.com/sp00nznet/xboxrecomp/pull/400#issuecomment-7641886559) on 2026-12-11 asking for a notify after that clear, never while a flip hold refuses it; awaiting reply. If adopted, re-cut 0036 onto the primitive. |
+| #398 | Title XPP `cli`/`sti` handler in `src/recomp_manual.c` | Draft, default-off `RECOMP_PRIVILEGED_INSTRUCTIONS=1`, split from #357; the maintainer wants a title where it changes something on main. Brute Force reaches its XPP `CLI` at `0x00384FA5` at IRQL 2 holding the dispatch gate (FINDINGS), unlike Burnout 3's always-masked path. That has not been tested with #398, and no failure on main without a handler is established. Hold any comment until a #398 run replaces the title handler. |
+| #415 | 0049, item 52 | Removes `SDL_Quit` to avoid a window-close audio race on Linux; same exit-while-guest-runs class as item 52 but a different subsystem. Cite it when 0049 is filed; no comment needed. |
+| #399, #401, #412 | 0046, project shader cache, 0030/0031 | Contiguous shader-constant runs, a bundled-D3D8 shader cache (Brute Force omits that layer) and a host I3DL2 reverb model. Rebase-conflict risk only; no comment. |
+
+No PR or issue covers queue items 2-5 or items 52-54 (searched 2026-12-11).
+None of those is prepared: each entry's *Before filing* list is still open.
+
 ### 2026-12-02 recheck: no rebase target
 
 A read-only 2026-12-02 recheck found upstream `main` and the latest release
@@ -345,12 +382,12 @@ upstream action should be taken without approval.
 
 | Priority | Candidate | Current evidence | Next action |
 | --- | --- | --- | --- |
-| 1 | ~~[0037: report serial raster work accurately](../patches/xboxrecomp/0037-report-serial-raster-worker.patch)~~ | Superseded 2026-12-02: open [#371](https://github.com/sp00nznet/xboxrecomp/pull/371), by another contributor, is the identical one-line change. The local Release raster fixture is still a failing-before/passing-after reproducer. | Do not file. With approval, the fixture could be offered on #371 as a test; retire 0037 when #371 is released. |
+| 1 | ~~[0037: report serial raster work accurately](../patches/xboxrecomp/0037-report-serial-raster-worker.patch)~~ | Superseded: [#371](https://github.com/sp00nznet/xboxrecomp/pull/371), by another contributor, is the identical one-line change and merged in v0.19.0. | Do not file. Retire 0037 in the v0.19 rebase. |
 | 2 | Correct `HalRequestSoftwareInterrupt` and `HalClearSoftwareInterrupt` fastcall ABI | v0.17.0 declares both exports `__stdcall`, marshals the IRQL from `STACK_ARG(0)`, and reports four callee-popped bytes. Independent nxdk and Cxbx-Reloaded declarations plus JSRF-PC prior art identify the Xbox ABI as fastcall. Exact PR/issue searches were empty. #308 changes DPC exclusion in the same kernel area but not these declarations, bridges, or pop counts. | Independently implement the declaration, `g_ecx`, and zero-pop corrections. Add a bridge fixture with different ECX/stack sentinels, cover canonical and remapped ordinals, credit JSRF-PC commit `a3938ee`, and run the bridge/thunk suites. |
 | 3 | Reject immediate-derived entries that consume incoming arithmetic flags | Current `_pass_imm_ref_targets` can accept a `jcc` immediately after its producer because it calls the callback-body probe without the entry-frame guard. Merged #42 rejects weak immediates inside decoded instructions but does not cover this instruction-boundary case. JSRF-PC's eight-case fixture passed locally; no exact follow-up PR or issue was found. | Credit and extend #42 rather than presenting an unrelated discovery. Port the focused cases, add more legal/illegal entry shapes, run all disassembler tests, regenerate Brute Force both ways, and report every function-boundary delta before filing. |
 | 4 | Firmware-exit half of [0032](../patches/xboxrecomp/0032-run-hooks-before-firmware-exit.patch) | Current `HalReturnToFirmware` and `HalInitiateShutdown` call `ExitProcess` without running the already-merged primary exit hook. The full local patch passes its registry fixture but also adds an independent multi-hook API. | Extract the two call-site changes from the registry API and add a child-process or mocked-exit test that proves the existing hook runs before process termination. Review the multi-hook registry separately. |
 | 5 | [0013: software texture-sampling fast paths](../patches/xboxrecomp/0013-optimize-texture-sampling.patch) | No matching arithmetic change exists in #231 or merged #253. The Release fixture checks edge and random coordinates plus one million DXT cache-index cases. | Extract it from the local stack, include the fixture and report an isolated software-rasterizer benchmark. |
-| 6 | ~~Upstream-relevant half of [0019](../patches/xboxrecomp/0019-cache-hot-getenv.patch)~~ | Superseded 2026-12-02: open [#365](https://github.com/sp00nznet/xboxrecomp/pull/365) adds an `exec_verbose()` helper replacing both per-draw `getenv` calls. The `RECOMP_PB_TRACE_CALLS` half depends on local patch 0008. | Do not file. Reduce 0019 to its 0008-dependent half when #365 is released. |
+| 6 | ~~Upstream-relevant half of [0019](../patches/xboxrecomp/0019-cache-hot-getenv.patch)~~ | Superseded: [#365](https://github.com/sp00nznet/xboxrecomp/pull/365), merged in v0.19.0, adds an `exec_verbose()` helper replacing both per-draw `getenv` calls. The `RECOMP_PB_TRACE_CALLS` half depends on local patch 0008. | Do not file. Reduce 0019 to its 0008-dependent half in the v0.19 rebase. |
 
 0007 is no longer in the immediate queue. Its local fixture passes retail,
 devkit, extended and retained modes, but it exercises internal heap/contiguous
@@ -2832,7 +2869,9 @@ selected as if they were interchangeable implementations.
 | [#222](https://github.com/sp00nznet/xboxrecomp/pull/222) | Re-sent NV2A state, window clip, clear rect and face culling | Fold demonstrated 0009/0010 corrections and fixtures here instead of competing | Open |
 | [#231](https://github.com/sp00nznet/xboxrecomp/pull/231) | Pipeline the CPU rasterizer behind the executor | CPU reference path; overlaps 0008 and 0013 | Open, stacked on merged #228; not measured |
 | [#266](https://github.com/sp00nznet/xboxrecomp/pull/266) | Treat a short sequencer-off interval as active | Audio alternative adjacent to local 0030-0034 | Open; do not select without title A/B/A |
-| [#344](https://github.com/sp00nznet/xboxrecomp/pull/344) | Make six 512-sample buffers the Windows XAudio2 default | Adjacent to 0033/0034 and issue #259; Brute Force already selects eight | Open; do not cherry-pick |
+| [#344](https://github.com/sp00nznet/xboxrecomp/pull/344) | Make six 512-sample buffers the Windows XAudio2 default | Adjacent to 0033/0034 and issue #259; Brute Force already selects eight | Merged in v0.19.0 (checked 2026-12-11); no title effect |
+| [#400](https://github.com/sp00nznet/xboxrecomp/pull/400) | Title wait hooks sleep until NV2A progress | Generic primitive 0036 could adopt if the PFB flush clear also notifies | Open; commented 2026-12-11, awaiting reply |
+| [#411](https://github.com/sp00nznet/xboxrecomp/pull/411) | Swizzled-surface, zeta-format and P8-palette back-end fields | Owns the field 0040 extends; drops the palette entry count | Open; commented 2026-12-11, awaiting reply |
 | [#308](https://github.com/sp00nznet/xboxrecomp/pull/308) | Kernel crypto, DPC exclusion and shared-read behavior | Adjacent to the software-interrupt ABI candidate but does not fix its calling convention | Closed unmerged; maintainers requested current-main topic PRs |
 
 v0.18.0 includes #286, #314, #319-#343 and the v0.17.0 set #249, #251,
