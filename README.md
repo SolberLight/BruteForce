@@ -81,6 +81,38 @@ Launcher settings, keyboard controls, rebuilding, diagnostics, benchmarking,
 the data folder, and save isolation are documented in the
 [user guide](docs/USER_GUIDE.md).
 
+### Settings you can adjust
+
+The launcher's tabs, and RecompLauncher's settings page, cover the common
+choices. Each one is passed to the game when it starts, so change them
+before pressing Play.
+
+- **Language** (Game tab): English (the default), Español, Français, Deutsch
+  or Italiano, the five languages on the disc. It sets the console language
+  the game reads, which covers text, menus and speech. After a change the
+  game rebuilds its voice cache on the next start, which takes a moment.
+  English and Spanish have been run into the tutorial; French, German and
+  Italian use the same path but have not been tested.
+- **Aspect ratio:** the game renders a 4:3 picture. In a wider window or
+  in fullscreen it is kept at 4:3 and centred with black bars, not
+  stretched. Widescreen (Hor+) rendering is not available yet.
+- **Window and display** (Display tab): windowed or borderless fullscreen,
+  window size, sharp (point) or smooth (linear) scaling, and VSync.
+  Alt+Enter or F11 toggles fullscreen while playing. These change how the
+  picture is shown, not how sharply it is rendered.
+- **Graphics** (Graphics tab): Direct3D 11 (the default) or the CPU
+  reference renderer, and the internal resolution: 480p (the default), 720p,
+  1080p, 1440p, 2160p or **Native (match output)**. Higher settings render a
+  sharper 4:3 picture; they do not widen it.
+
+Outside the launcher, set the matching environment variable before running
+`python tools\build.py run --config Release --experimental-tutorial`. For
+example, `$env:RECOMP_LANGUAGE = "es"` selects Spanish (`en`, `de`, `fr`, `es`
+or `it`). `$env:RECOMP_VIDEO_WIDESCREEN = "1"` only tells the game that the
+console is set to widescreen. It does not change the picture, and it has not
+been validated, so treat it as a diagnostic option. The
+[user guide](docs/USER_GUIDE.md#launcher) lists every option and its limits.
+
 ## Documentation
 
 - [Status](docs/STATUS.md): what works, what is experimental, and what
