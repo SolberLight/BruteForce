@@ -4,9 +4,11 @@ The rendering architecture is in [RENDERING.md](RENDERING.md),
 the performance plan is in [PERFPLAN.md](PERFPLAN.md), measured
 results are in [FINDINGS.md](FINDINGS.md), and framework work is
 tracked in [UPSTREAM.md](UPSTREAM.md). The current framework pin is xboxrecomp
-v0.19.0 at `e71693bb389e604cefd2f39dc35cc18b1a8ff5c2` with 46 local patches
+v0.19.0 at `e71693bb389e604cefd2f39dc35cc18b1a8ff5c2` with 47 local patches
 and no separate selected upstream commits. Its reconstructed tree is
-`9575e4dbf5a410d0553bb2a40f35268203062118`. The 2026-12-11 rebase retired
+`85ee9c13ddcf51b14453e795ad62e3e18a988505`: the rebase's tree
+`9575e4dbf5a410d0553bb2a40f35268203062118` plus patch 0053, which makes the
+CPU path's clears honour the clear rectangle. The 2026-12-11 rebase retired
 0037 (merged #371) and 0046 (replaced by #365's method runs), reduced 0019,
 adopted #368/#369's segment wrap and window handling in 0008, and added 0052
 to adapt the v0.19 fixtures. The experimental tutorial now uses #377's
@@ -15,8 +17,10 @@ Framework tools pass (1,104 passed, 2 skipped), as do 37 native fixture
 groups (108 CTests) and the full project suite against a v0.19 synthetic
 build (879 passed, 152 skipped; four fixtures adapted to #359 and #369).
 Regeneration `20261211-182357-1ba3179b` matches discovery exactly; see
-[FINDINGS](FINDINGS.md#2026-12-11-v019-regeneration). Retail acceptance
-on v0.19 is open. The rebase dispositions are in
+[FINDINGS](FINDINGS.md#2026-12-11-v019-regeneration). Bounded one-core,
+audio-on CPU and D3D11 smokes reached Basic Controls under the new trap
+default, with no trap give-ups, so the v0.19 base-acceptance gate is met
+(same section). The rebase dispositions are in
 [UPSTREAM](UPSTREAM.md#2026-12-11-rebase-onto-v0190). The v0.18 checkout is
 preserved locally as `.deps/xboxrecomp-v0.18.0-preserved`.
 
@@ -58,12 +62,11 @@ Open from that work:
   isolated.
 - The software-interrupt ABI fix is the strongest small upstream candidate,
   followed by the immediate-entry guard, firmware-exit half of patch 0032 and
-  patch 0013. The v0.19.0 rebase is done (see the top of this file); its
-  completion gate is a retail comparison on generation
-  `20261211-182357-1ba3179b`. That comparison covers bounded one-core,
-  audio-on CPU and D3D11 smokes to Basic Controls under the new
-  `RECOMP_PGRAPH_TRAP` default, with any `[GPU] trap not serviced`
-  give-ups reported. If it holds, retire 0008's legacy trap. Patch 0007
+  patch 0013. The v0.19.0 rebase and its bounded retail smokes are done
+  (see the top of this file). The remaining decision is whether to retire
+  0008's legacy `RECOMP_PGRAPH_IRQ` trap now that the framework trap has
+  passed them, or to keep it for comparison until movement and longer
+  sessions have run under `RECOMP_PGRAPH_TRAP`. Patch 0007
   is held until its accounting
   covers or deliberately excludes every exported allocator. Do not file
   another PR, amend an existing PR or comment upstream without approval.
@@ -277,7 +280,18 @@ over-bright vegetation and sky that begin as the scripted opening ends, a much
 darker stationary background with the packed depth/stencil alias,
 black-frame intervals and a missing character in some runs, an unsupported
 `LIN_D24S8` (`0x2E`) texture format, and 149 distinct unhandled GPU methods in
-the CPU-path census.
+the CPU-path census. The CPU reference also renders the opening mission
+briefing mostly black; patch 0053 fixed that (the letterbox clears ignored
+the clear rectangle; [COMPLETED](COMPLETED.md)). The matched comparison that
+followed shows the opening fly-over shots of the briefing 2.5–3 times
+brighter on CPU than on D3D11, while the rest matches in brightness
+([FINDINGS](FINDINGS.md#2026-12-11-cpu-black-mission-briefing-clear-rectangle)).
+The leading hypothesis is the glow's bright pass, which samples the depth
+buffer as a `0x41` texture: CPU now gives it real depth, D3D11 does not by
+default. Which is correct needs an xemu or hardware reference; until then
+neither renderer is a reference for those shots. Upstream: contribute the
+0053 depth half and fixture to #222 ([UPSTREAM](UPSTREAM.md) item 55), with
+approval.
 
 1. **Inventory before fixing.** Instrumentation is implemented and
    synthetic-tested in patch 0025: `RECOMP_GPU_AUDIT=1` observes CPU and GPU

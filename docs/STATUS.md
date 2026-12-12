@@ -97,8 +97,15 @@ This is an experimental Windows release for the North American retail game:
   log. The project is not in RecompLauncher's catalog.
 - The pinned framework is now xboxrecomp v0.19.0 (rebased 2026-12-11). Its
   clean patch replay, framework tests, synthetic fixtures and regeneration
-  pass. Discovery matches the v0.18 generation exactly. Retail smokes on
-  v0.19 have not been run yet. The experimental tutorial now uses the
+  pass. Discovery matches the v0.18 generation exactly. Bounded one-core,
+  audio-on CPU and D3D11 smokes reached Basic Controls on it, with no trap
+  give-ups ([FINDINGS](FINDINGS.md#2026-12-11-v019-regeneration)). On the
+  CPU renderer the opening mission briefing was black apart from its text,
+  because the CPU path's clears ignored the letterbox clear rectangle;
+  framework patch 0053 fixes it. Its opening fly-over shots are now much
+  brighter on CPU than on D3D11, and which is correct is not yet known
+  ([FINDINGS](FINDINGS.md#2026-12-11-cpu-black-mission-briefing-clear-rectangle)).
+  The experimental tutorial now uses the
   framework's own software-method trap (`RECOMP_PGRAPH_TRAP=1`);
   `RECOMP_PGRAPH_IRQ=1` selects the previous local one. The previous
   v0.18.0 pin passed bounded CPU and D3D11 Basic Controls smokes. Brute Force

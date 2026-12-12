@@ -148,8 +148,11 @@ Validation on the final tree:
   reachable from these fixtures, and its log assertion was removed.
 
 The regeneration comparison is in
-[FINDINGS](FINDINGS.md#2026-12-11-v019-regeneration). Retail acceptance,
-including runs under the new default trap, is pending.
+[FINDINGS](FINDINGS.md#2026-12-11-v019-regeneration), with the bounded
+retail smokes. Under #377's trap, both the CPU and the D3D11 run reached Basic
+Controls; neither logged a `trap not serviced` give-up. The 100 ms fail-open
+gap above was therefore not exercised, which shows it did not fire in these
+runs, not that it is safe.
 
 ### 2026-12-11 recheck: v0.19.0 is the rebase target
 
@@ -2963,6 +2966,72 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     `STATUS_OBJECT_NAME_NOT_FOUND` as a real kernel would (kept here for
     compatibility with titles tested against the old answer). Request
     explicit user approval before any issue, pull request or comment.
+    *Status:* local framework patch; synthetic and retail validation pass.
+    Not filed.
+
+55. **Clear only `CLEAR_RECT` on the CPU path, for colour and depth.**
+    *Problem:* the executor's CPU path honours `SET_CLEAR_RECT_HORIZONTAL`
+    and `_VERTICAL` only for swizzled colour surfaces (#212). For a linear
+    colour surface `clear_surface` fills the whole clip region, and
+    `zbuf_clear` fills the whole host depth buffer whatever the rectangle
+    or clip. A title that clears letterbox bars with colour 0 and depth 0
+    therefore blanks the whole frame and makes every later `LEQUAL` fragment
+    fail. Visibility tests then count no pixels, so a culling title also
+    submits less geometry. The D3D11 back end already clears only the
+    rectangle (`surface_clear_rect`).
+    *Evidence:* Brute Force, generation `20261211-182357-1ba3179b`, CPU
+    renderer, 2026-12-11
+    ([FINDINGS](./FINDINGS.md#2026-12-11-cpu-black-mission-briefing-clear-rectangle)).
+    Observed: each briefing frame clears the full screen to depth
+    `0xFFFFFF`, then rows 0–68 and 410–479 to colour 0 and depth 0; every
+    depth-tested batch then wrote 0 pixels, with stored depth 0 under
+    fragments at z ≈ 16,776,300. A temporary edit limiting both clears to the
+    rectangle (scaled by the anti-aliasing factor, as D3D11 does) removed all
+    known-black briefing flips in one run. With patch 0053 (tree
+    `85ee9c13ddcf51b14453e795ad62e3e18a988505`), the CPU briefing had 2
+    known-black flips among 241 (D3D11 also 2) and 231 distinct pictures. Of
+    119 frames paired with D3D11 by vertex-constant hash, 91 are within 10% in
+    brightness. 26 opening fly-over frames are 2.5–3 times brighter on CPU;
+    that is a separate difference, not caused by the clear (below). Not
+    observed: other titles or partial stencil clears.
+    *Change:* [0053-cpu-clear-rect.patch](../patches/xboxrecomp/0053-cpu-clear-rect.patch).
+    A helper, `clear_rect_bounds`, gives the rectangle in real pixels: the
+    logical rectangle with inclusive maxima, scaled by the anti-aliasing
+    factor as the clip is, and clamped to the clip. The linear colour clear
+    and `zbuf_clear` use it. When the title has not sent both halves, both
+    behave as before (the whole clip, the whole depth buffer). The swizzled
+    path (#212) is unchanged. A plain bug fix, generic, with no switch.
+    The CPU depth buffer now keeps the scene's depth outside the bars, so a
+    later pass that samples it as a texture sees real depth there; in Brute
+    Force's briefing that exposes the brightness difference recorded in
+    [FINDINGS](./FINDINGS.md#2026-12-11-cpu-black-mission-briefing-clear-rectangle),
+    whose cause is open.
+    *Tests:* new fixture `tests/nv2a_clear_rect` drives the CPU path with no
+    back end: a clear with no rectangle still covers the whole clip;
+    letterbox bars cleared to colour 0 and depth 0 change only the bars, and
+    a full-surface `LEQUAL` draw lands everywhere else (1×1 and 2×2
+    anti-aliasing); a column rectangle leaves its neighbours untouched; a
+    rectangle wider than an offset clip stops at the clip. Five checks fail
+    against the unpatched executor, including both depth checks, which a
+    colour-only fix would also fail. `nv2a_zclamp`, `nv2a_ffp_backend`,
+    `nv2a_shadow_map`, `nv2a_poly_offset`, `nv2a_raster_batch`,
+    `nv2a_combiner` and `nv2a_near_clip` still pass. Not covered: stencil,
+    and a POSIX run.
+    *Overlap:* checked 2026-12-11. Open
+    [#222](https://github.com/sp00nznet/xboxrecomp/pull/222) (LeandroSSB,
+    currently conflicting) already limits the linear colour clear to the
+    rectangle, clamped to the clip, citing letterboxed frames. It does not
+    change `zbuf_clear` or scale by the AA factor. Merged
+    [#212](https://github.com/sp00nznet/xboxrecomp/pull/212) covers swizzled
+    surfaces only. Open
+    [#410](https://github.com/sp00nznet/xboxrecomp/pull/410) changes the
+    same clear code (16-bit clear values) without the rectangle. No upstream
+    interaction was performed.
+    *Before filing:* prefer contributing the depth half, the AA scaling and
+    the fixture to #222 over a competing PR. 0053 clamps to the clip, as #222
+    does; the D3D11 back end clamps to the surface, and which matches
+    hardware is not established. Run the fixture on POSIX. Request explicit
+    user approval before any issue, pull request or comment.
     *Status:* local framework patch; synthetic and retail validation pass.
     Not filed.
 

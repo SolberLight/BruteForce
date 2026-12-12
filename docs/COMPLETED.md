@@ -141,16 +141,30 @@ fix and its segment-ordering fixture.
 
 The 2026-12-11 v0.19 rebase step is complete: patches replayed, fixtures
 adapted, regeneration compared and the project suite passing
-([UPSTREAM](UPSTREAM.md#2026-12-11-rebase-onto-v0190)). Its retail acceptance
-remains open in [NEXTSTEPS](NEXTSTEPS.md). Two patches closed with it:
+([UPSTREAM](UPSTREAM.md#2026-12-11-rebase-onto-v0190)). Its bounded retail
+acceptance is met too: one-core, audio-on CPU and D3D11 smokes reached Basic
+Controls under the new `RECOMP_PGRAPH_TRAP=1` default
+([FINDINGS](FINDINGS.md#2026-12-11-v019-regeneration)). Two patches closed
+with it:
 
 - **0037** is identical to merged #371.
 - **0046** (`RECOMP_PB_INDEX_RUNS=1`) was replaced by #365's method runs.
   Those runs are always on, with no switch, and the GPU audit declines
   them. The planned scalar/run A/B campaign therefore has no off variant.
   Any speed effect of #365 is part of the v0.19 baseline and cannot be
-  isolated by a runtime switch. Matched CPU/D3D11 rendered frames on v0.19
-  are part of the retail acceptance.
+  isolated by a runtime switch. The v0.19 smokes' matched CPU/D3D11 frames
+  include its effect.
+
+The CPU reference's black opening mission briefing (about 64% of its flips
+with draws known-black, on v0.18 and v0.19) was fixed on 2026-12-11 by
+framework patch 0053 (toolkit tree
+`85ee9c13ddcf51b14453e795ad62e3e18a988505`). The briefing's letterbox clears
+send a clear rectangle, which the CPU path ignored on linear surfaces and in
+its depth buffer, so each bar clear blanked the frame and zeroed its depth. A
+matched CPU/D3D11 run then showed 2 known-black flips among 241 on CPU, as on
+D3D11 ([FINDINGS](FINDINGS.md#2026-12-11-cpu-black-mission-briefing-clear-rectangle),
+[UPSTREAM](UPSTREAM.md) item 55). The brightness difference that comparison
+found in the opening shots stays open in [NEXTSTEPS](NEXTSTEPS.md).
 
 xboxrecomp v0.18.0 was released on 2026-11-20. The rebase preserves #286's
 RAM-mirror names in the external DSP. Its cached translation fallback remains

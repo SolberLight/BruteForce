@@ -1,0 +1,382 @@
+diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
+index a494ab5..42fe8c9 100644
+--- a/src/kernel/nv2a_pb_exec.c
++++ b/src/kernel/nv2a_pb_exec.c
+@@ -1203,6 +1203,32 @@ static void surface_swizzle_update(void)
+                            &s_swz_mx, &s_swz_my);
+ }
+ 
++/* SET_CLEAR_RECT_* in real pixels: the rectangle a clear covers on a linear
++ * surface and in the depth buffer. The title gives it in logical pixels with
++ * inclusive maxima; like the clip, it grows by the anti-aliasing factor, and
++ * it is clamped to the clip. Returns 0 when the title has not sent both
++ * halves (the caller keeps its old extent) and leaves an empty rectangle
++ * (x1 <= x0 or y1 <= y0) when nothing is to be cleared. A title that clears
++ * its letterbox bars to colour 0 and depth 0 needs this: clearing the whole
++ * surface instead blanks the frame and fails every later depth test. */
++static int clear_rect_bounds(uint32_t *x0, uint32_t *y0, uint32_t *x1, uint32_t *y1)
++{
++    uint32_t sx = s_gpu.aa_sx > 1.5f ? 2u : 1u, sy = s_gpu.aa_sy > 1.5f ? 2u : 1u;
++    uint32_t cx1 = s_gpu.clip_x + s_gpu.clip_w, cy1 = s_gpu.clip_y + s_gpu.clip_h;
++
++    if ((s_gpu.clear_rect_set & 3) != 3)
++        return 0;
++    *x0 = (s_gpu.clear_rect_h & 0xFFFFu) * sx;
++    *x1 = ((s_gpu.clear_rect_h >> 16) + 1u) * sx;
++    *y0 = (s_gpu.clear_rect_v & 0xFFFFu) * sy;
++    *y1 = ((s_gpu.clear_rect_v >> 16) + 1u) * sy;
++    if (*x0 < s_gpu.clip_x) *x0 = s_gpu.clip_x;
++    if (*y0 < s_gpu.clip_y) *y0 = s_gpu.clip_y;
++    if (*x1 > cx1) *x1 = cx1;
++    if (*y1 > cy1) *y1 = cy1;
++    return 1;
++}
++
+ static void clear_surface(uint32_t param)
+ {
+     uint8_t *mem = (uint8_t *)xbox_GetMemoryOffset();
+@@ -1265,23 +1291,27 @@ static void clear_surface(uint32_t param)
+                 else if (bpp == 2)
+                     ((uint16_t *)base)[i] = v16;
+             }
+-    } else
+-    for (y = 0; y < s_gpu.clip_h; y++) {
+-        uint8_t *row = mem + s_gpu.color_base
+-                     + (size_t)(s_gpu.clip_y + y) * s_gpu.pitch;
+-        if (bpp == 4) {
+-            uint32_t *p = (uint32_t *)row + s_gpu.clip_x;
+-            for (x = 0; x < s_gpu.clip_w; x++)
+-                p[x] = s_gpu.clear_color;
+-        } else if (bpp == 2) {
+-            /* The clear value is always given as A8R8G8B8; a 16-bit surface
+-             * takes the same colour reduced to 5:6:5. */
+-            uint16_t v = (uint16_t)(((s_gpu.clear_color >> 8) & 0xF800)
+-                                  | ((s_gpu.clear_color >> 5) & 0x07E0)
+-                                  | ((s_gpu.clear_color >> 3) & 0x001F));
+-            uint16_t *p = (uint16_t *)row + s_gpu.clip_x;
+-            for (x = 0; x < s_gpu.clip_w; x++)
+-                p[x] = v;
++    } else {
++        uint32_t x0 = s_gpu.clip_x, x1 = s_gpu.clip_x + s_gpu.clip_w;
++        uint32_t y0 = s_gpu.clip_y, y1 = s_gpu.clip_y + s_gpu.clip_h;
++
++        clear_rect_bounds(&x0, &y0, &x1, &y1);
++        for (y = y0; y < y1; y++) {
++            uint8_t *row = mem + s_gpu.color_base + (size_t)y * s_gpu.pitch;
++            if (bpp == 4) {
++                uint32_t *p = (uint32_t *)row;
++                for (x = x0; x < x1; x++)
++                    p[x] = s_gpu.clear_color;
++            } else if (bpp == 2) {
++                /* The clear value is always given as A8R8G8B8; a 16-bit surface
++                 * takes the same colour reduced to 5:6:5. */
++                uint16_t v = (uint16_t)(((s_gpu.clear_color >> 8) & 0xF800)
++                                      | ((s_gpu.clear_color >> 5) & 0x07E0)
++                                      | ((s_gpu.clear_color >> 3) & 0x001F));
++                uint16_t *p = (uint16_t *)row;
++                for (x = x0; x < x1; x++)
++                    p[x] = v;
++            }
+         }
+     }
+     /* A colour clear makes this the drawn surface: a frame that only clears
+@@ -2974,10 +3004,22 @@ static float *zbuf_current(int create)
+ static void zbuf_clear(void)
+ {
+     float *z = zbuf_current(1), v = zclear_value();
++    uint32_t x0, y0, x1, y1, x, y;
+     size_t k;
+-    if (z)
++
++    if (!z)
++        return;
++    if (!clear_rect_bounds(&x0, &y0, &x1, &y1)) {
+         for (k = 0; k < (size_t)NV_ZBUF_W * NV_ZBUF_H; k++)
+             z[k] = v;
++        return;
++    }
++    /* Only the clear rectangle, as for colour (clear_rect_bounds). */
++    if (x1 > NV_ZBUF_W) x1 = NV_ZBUF_W;
++    if (y1 > NV_ZBUF_H) y1 = NV_ZBUF_H;
++    for (y = y0; y < y1; y++)
++        for (x = x0; x < x1; x++)
++            z[(size_t)y * NV_ZBUF_W + x] = v;
+ }
+ 
+ static int depth_pass(float z, float stored)
+diff --git a/tests/nv2a_clear_rect/CMakeLists.txt b/tests/nv2a_clear_rect/CMakeLists.txt
+new file mode 100644
+index 0000000..257c08b
+--- /dev/null
++++ b/tests/nv2a_clear_rect/CMakeLists.txt
+@@ -0,0 +1,18 @@
++cmake_minimum_required(VERSION 3.20)
++project(nv2a_clear_rect_regression C)
++enable_testing()
++add_executable(nv2a-clear-rect-test clear_rect_test.c
++    ../../src/kernel/nv2a_pb_exec.c
++    ../../src/kernel/nv2a_frame_stats.c
++    ../../src/kernel/nv2a_census.c
++    ../../src/kernel/nv2a_gpu_audit.c
++    ../../src/kernel/nv2a_vsh_interp.c
++    ../../src/kernel/nv2a_combiner.c
++    ../../src/kernel/nv2a_flip_hold.c)
++target_include_directories(nv2a-clear-rect-test PRIVATE ../../src/kernel ../../src)
++if(MSVC)
++    target_compile_definitions(nv2a-clear-rect-test PRIVATE _CRT_SECURE_NO_WARNINGS)
++elseif(NOT WIN32)
++    target_link_libraries(nv2a-clear-rect-test PRIVATE m pthread)
++endif()
++add_test(NAME nv2a-clear-rect COMMAND nv2a-clear-rect-test)
+diff --git a/tests/nv2a_clear_rect/clear_rect_test.c b/tests/nv2a_clear_rect/clear_rect_test.c
+new file mode 100644
+index 0000000..a8c321e
+--- /dev/null
++++ b/tests/nv2a_clear_rect/clear_rect_test.c
+@@ -0,0 +1,246 @@
++/* The CPU path clears only SET_CLEAR_RECT on a linear surface, for colour
++ * and for depth.
++ *
++ * A letterboxed frame clears the whole surface, then its top and bottom
++ * bars to colour 0 and depth 0, then draws the scene with DEPTH_FUNC LEQUAL.
++ * Clearing the whole surface for each bar blanked the frame and left depth 0
++ * everywhere, so every depth-tested pixel failed (Brute Force's mission
++ * briefing on the CPU renderer). Checked here, on the executor's CPU path
++ * with no back end:
++ *
++ *   - with no rectangle sent, a clear still covers the whole clip;
++ *   - letterbox bars: colour and depth change only inside each bar, and a
++ *     full-surface LEQUAL draw lands everywhere except the bars;
++ *   - a column rectangle leaves the columns either side untouched;
++ *   - a rectangle wider than an offset clip stops at the clip's edges;
++ *   - with 2x2 anti-aliasing the logical rectangle covers twice the real
++ *     rows and columns, for colour and depth.
++ */
++#include <stddef.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "nv2a_backend.h"
++
++#define W 64
++#define H 64
++#define COLOR_AT  0x10000u          /* up to 128x128x4 with anti-aliasing */
++#define ZETA_AT   0x20000u
++#define POS_AT    0x40000u
++#define DIFF_AT   0x42000u
++#define MEM_BYTES 0x50000u
++static uint8_t s_mem[MEM_BYTES];
++
++/* ---- what the executor expects the runtime to provide ------------------ */
++ptrdiff_t xbox_GetMemoryOffset(void) { return (ptrdiff_t)s_mem; }
++uint32_t g_xbox_image_lo, g_xbox_image_hi;
++uint32_t g_xbox_stack_base, g_xbox_stack_size;
++uint32_t xbox_ContiguousAllocatedBytes(void) { return 0; }
++/* Memory model 2 is off here. */
++int xbox_mem2_phys_to_guest(uint32_t pa, uint32_t *va) { (void)pa; (void)va; return 0; }
++int xbox_mem2_arena_has(uint32_t va, uint32_t bytes) { (void)va; (void)bytes; return 0; }
++void xbox_FramebufferWindowSet(uint32_t va, uint32_t pitch) { (void)va; (void)pitch; }
++void xbox_FramebufferWindowSetAA(uint32_t sy) { (void)sy; }
++uint32_t xbox_Nv2aFenceWordVa(void) { return 0; }
++int nv2a_pb_dma_walk(void) { return 1; }
++void xbox_FramebufferWindowStart(void) {}
++void xbox_FramebufferWindowFrameStats(uint32_t draws) { (void)draws; }
++void xbox_FramebufferWindowPresent(uint32_t va, uint32_t pitch) { (void)va; (void)pitch; }
++#if defined(_WIN32)
++struct RecompPresentTag;
++void xbox_FramebufferWindowPresentTagged(uint32_t va, uint32_t pitch,
++                                         const struct RecompPresentTag *tag)
++{ (void)va; (void)pitch; (void)tag; }
++#endif
++/* The local software trap (RECOMP_PGRAPH_IRQ): never raised here. */
++int xbox_Nv2aGraphSoftwareTrap(uint32_t subch, uint32_t method, uint32_t data)
++{ (void)subch; (void)method; (void)data; return 0; }
++void xbox_Nv2aFrameCounterFlip(void) {}
++int nv2a_pb_scan_in_call(void) { return 0; }
++uint32_t xbox_VblankCount(void) { return 0; }
++uint64_t xbox_HostNowNs(void) { return 0; }
++uint32_t xbox_Nv2aFrameCountersOwned(void) { return 0; }
++void xbox_RegisterTitleEvent(uint32_t guest_va) { (void)guest_va; }
++void xbox_SetTitleEvent(uint32_t guest_va) { (void)guest_va; }
++int xbox_Nv2aPgraphRaise(uint32_t addr, uint32_t data) { (void)addr; (void)data; return 0; }
++int xbox_Nv2aPgraphWaitAck(uint32_t timeout_ms) { (void)timeout_ms; return 1; }
++volatile uint32_t *xbox_Nv2aRegPtr(uint32_t offset) { (void)offset; return NULL; }
++
++extern void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param);
++static void m(uint32_t method, uint32_t param) { nv2a_pb_exec_method(0, method, param); }
++static uint32_t f2u(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
++static void mf(uint32_t method, float f) { m(method, f2u(f)); }
++
++static int s_fail;
++#define CHECK(cond, ...) do { if (!(cond)) { s_fail++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
++
++#define SENTINEL 0x5A5A5A5Au
++#define SCENE    0xFF2674A1u
++#define WHITE    0xFFFFFFFFu
++#define ZFAR     0xFFFFFF00u        /* D24S8: depth 0xFFFFFF, stencil 0 */
++
++static uint32_t s_sw, s_sh;         /* the surface in real pixels */
++
++/* A linear A8R8G8B8 / Z24S8 surface: logical w x h at clip offset (x, y),
++ * aa 0 (1x1) or 2 (2x2). Real size is the logical size times the factor. */
++static void surface(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t aa)
++{
++    uint32_t f = aa == 2 ? 2u : 1u;
++
++    s_sw = (x + w) * f;
++    s_sh = (y + h) * f;
++    m(0x0208, 0x0028u | (aa << 12));              /* SET_SURFACE_FORMAT */
++    m(0x0200, (w << 16) | x);                     /* SET_SURFACE_CLIP_HORIZONTAL */
++    m(0x0204, (h << 16) | y);                     /* SET_SURFACE_CLIP_VERTICAL */
++    m(0x020C, ((s_sw * 4u) << 16) | (s_sw * 4u)); /* SET_SURFACE_PITCH */
++    m(0x0210, COLOR_AT);                          /* SET_SURFACE_COLOR_OFFSET */
++    m(0x0214, ZETA_AT);                           /* SET_SURFACE_ZETA_OFFSET */
++}
++
++static uint32_t px(uint32_t x, uint32_t y)
++{
++    uint32_t p;
++    memcpy(&p, s_mem + COLOR_AT + 4u * (y * s_sw + x), 4);
++    return p;
++}
++
++static void fill(uint32_t v)
++{
++    uint32_t k;
++    for (k = 0; k < s_sw * s_sh; k++)
++        memcpy(s_mem + COLOR_AT + 4u * k, &v, 4);
++}
++
++/* CLEAR_SURFACE with colour, depth and stencil. rect: x0, x1, y0, y1 in
++ * logical pixels, inclusive; NULL sends no rectangle. */
++static void clear(const uint32_t *rect, uint32_t argb, uint32_t zs)
++{
++    m(0x1D90, argb);                              /* SET_COLOR_CLEAR_VALUE */
++    m(0x1D8C, zs);                                /* SET_ZSTENCIL_CLEAR_VALUE */
++    if (rect) {
++        m(0x1D98, rect[0] | (rect[1] << 16));     /* SET_CLEAR_RECT_HORIZONTAL */
++        m(0x1D9C, rect[2] | (rect[3] << 16));     /* SET_CLEAR_RECT_VERTICAL */
++    }
++    m(0x1D94, 0xF3);                              /* CLEAR_SURFACE */
++}
++
++/* The whole real surface as two white triangles at depth z, LEQUAL, depth
++ * kept. */
++static void draw(float z)
++{
++    const float c[6][2] = { {0, 0}, {4096, 0}, {0, 4096}, {0, 0}, {0, 4096}, {0, 0} };
++    uint32_t i, white = WHITE;
++
++    for (i = 0; i < 6; i++) {
++        float p[3] = { c[i][0], c[i][1], z };
++        memcpy(s_mem + POS_AT + 12u * i, p, 12);
++        memcpy(s_mem + DIFF_AT + 4u * i, &white, 4);
++    }
++    m(0x0358, 0x01010101u);                       /* SET_COLOR_MASK: all */
++    m(0x030C, 1);                                 /* DEPTH_TEST_ENABLE */
++    m(0x0354, 0x203);                             /* DEPTH_FUNC: LEQUAL */
++    m(0x035C, 0);                                 /* DEPTH_MASK: off */
++    m(0x17FC, 5);                                 /* BEGIN_END: triangles */
++    m(0x1810, 2u << 24);                          /* DRAW_ARRAYS: 3 from 0 */
++    m(0x17FC, 0);
++}
++
++/* Count pixels of colour v in real rows [y0, y1) and columns [x0, x1). */
++static uint32_t count(uint32_t v, uint32_t x0, uint32_t x1, uint32_t y0, uint32_t y1)
++{
++    uint32_t x, y, n = 0;
++    for (y = y0; y < y1; y++)
++        for (x = x0; x < x1; x++)
++            n += px(x, y) == v;
++    return n;
++}
++
++static void test_no_rect(void)
++{
++    surface(0, 0, W, H, 0);
++    fill(SENTINEL);
++    clear(NULL, SCENE, ZFAR);
++    CHECK(count(SCENE, 0, W, 0, H) == W * H,
++          "no rectangle: %u of %u pixels cleared", count(SCENE, 0, W, 0, H), W * H);
++}
++
++static void test_letterbox(uint32_t aa)
++{
++    static const uint32_t all[4] = { 0, W - 1, 0, H - 1 };
++    static const uint32_t top[4] = { 0, W - 1, 0, 7 };
++    static const uint32_t bottom[4] = { 0, W - 1, H - 8, H - 1 };
++    uint32_t f = aa == 2 ? 2u : 1u, bar = 8u * f, rw = W * f, rh = H * f;
++    uint32_t n;
++
++    surface(0, 0, W, H, aa);
++    fill(SENTINEL);
++    clear(all, SCENE, ZFAR);
++    clear(top, 0, 0);
++    clear(bottom, 0, 0);
++    n = count(SCENE, 0, rw, bar, rh - bar);
++    CHECK(n == rw * (rh - 2 * bar), "aa %u letterbox: %u of %u scene pixels kept by the bar clears",
++          aa, n, rw * (rh - 2 * bar));
++    n = count(0, 0, rw, 0, bar) + count(0, 0, rw, rh - bar, rh);
++    CHECK(n == rw * 2 * bar, "aa %u letterbox: %u of %u bar pixels cleared", aa, n, rw * 2 * bar);
++
++    draw(8388608.0f);                             /* mid-range depth */
++    n = count(WHITE, 0, rw, bar, rh - bar);
++    CHECK(n == rw * (rh - 2 * bar), "aa %u letterbox: %u of %u scene pixels drawn over depth",
++          aa, n, rw * (rh - 2 * bar));
++    n = count(WHITE, 0, rw, 0, bar) + count(WHITE, 0, rw, rh - bar, rh);
++    CHECK(n == 0, "aa %u letterbox: %u pixels drawn over the bars' depth 0", aa, n);
++}
++
++static void test_columns(void)
++{
++    static const uint32_t cols[4] = { 16, 31, 0, H - 1 };
++    uint32_t n;
++
++    surface(0, 0, W, H, 0);
++    fill(SENTINEL);
++    clear(cols, SCENE, ZFAR);
++    n = count(SCENE, 16, 32, 0, H);
++    CHECK(n == 16 * H, "columns: %u of %u inside cleared", n, 16 * H);
++    n = count(SENTINEL, 0, 16, 0, H) + count(SENTINEL, 32, W, 0, H);
++    CHECK(n == (W - 16) * H, "columns: %u of %u outside untouched", n, (W - 16) * H);
++}
++
++static void test_clip_offset(void)
++{
++    static const uint32_t wide[4] = { 0, 1000, 0, 1000 };
++    uint32_t n;
++
++    surface(8, 4, 40, 48, 0);                     /* real surface 48 x 52 */
++    fill(SENTINEL);
++    clear(wide, SCENE, ZFAR);
++    n = count(SCENE, 8, 48, 4, 52);
++    CHECK(n == 40 * 48, "clip offset: %u of %u inside the clip cleared", n, 40 * 48);
++    n = count(SENTINEL, 0, 8, 0, 52) + count(SENTINEL, 8, 48, 0, 4);
++    CHECK(n == 8 * 52 + 40 * 4, "clip offset: %u of %u outside the clip untouched",
++          n, 8 * 52 + 40 * 4);
++}
++
++int main(void)
++{
++    static const float I[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
++    int x;
++#ifdef _WIN32
++    _putenv("RECOMP_RASTER_THREADS=1");
++#else
++    setenv("RECOMP_RASTER_THREADS", "1", 1);
++#endif
++    for (x = 0; x < 16; x++) mf(0x0680 + 4 * x, I[x]);
++    m(0x1E94, 0);
++    m(0x1720, POS_AT);  m(0x1760, 2 | (3 << 4) | (12 << 8));
++    m(0x172C, DIFF_AT); m(0x176C, 0 | (4 << 4) | (4 << 8));
++    m(0x1E60, 0); m(0x1E70, 0); m(0x0288, 4u); m(0x028C, 0x20u << 8);
++
++    test_no_rect();                               /* before any rectangle is sent */
++    test_letterbox(0);
++    test_columns();
++    test_clip_offset();
++    test_letterbox(2);
++    printf("%s (%d failure%s)\n", s_fail ? "FAILED" : "passed", s_fail, s_fail == 1 ? "" : "s");
++    return s_fail != 0;
++}

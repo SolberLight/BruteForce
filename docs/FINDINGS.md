@@ -61,10 +61,163 @@ a batch is no longer refused for sampling a D24 depth texture in
 `PROJECT3D` mode, which only the base path rejects. Whether the retail
 title sends such batches has not been checked.
 
-Not yet established: retail behaviour on this generation. That includes the
-new `RECOMP_PGRAPH_TRAP=1` tutorial default, #365's always-on method runs,
-the #368/#369 segment wrap handling, #359's routing of inline batches, and
-any matched CPU/D3D11 capture.
+**Retail acceptance smoke** (2026-12-11, generation
+`20261211-182357-1ba3179b`, executable `a608cbbc…`). Each renderer had one
+`bench.py --scene stationary --runs 1 --threads 12 --no-profile --capture`
+run. The runs used audio on, `RECOMP_GUEST_CPUS=one`, the tutorial's default
+`RECOMP_PGRAPH_TRAP=1` (with `RECOMP_PGRAPH_IRQ` unset) and legacy
+readiness. Results are local under `analysis\bench\v019-smoke-d3d11`,
+`v019-smoke-cpu` and `v019-smoke-compare`.
+
+- Both reached the Basic Controls state without a retry: D3D11 at 88.6 s
+  and CPU at 87.29 s (v0.18: 87.97 and 87.59). Reviewed captures show the
+  same Basic Controls panel, player HUD and world on both renderers.
+- The framework trap raised normally (`[GPU] software-method traps on`,
+  then trap reports with `PGRAPH_INTR_EN FFFFFFFF`). Neither log has a
+  `trap not serviced` give-up or a trap-exclusivity error.
+- XAudio2 initialized at 48 kHz stereo with eight 512-sample buffers. Neither
+  log reported an underrun or starvation event, a D3D11 device loss or a
+  fatal renderer error.
+- All 12 D3D11 hold captures are byte-identical, as are all three CPU
+  captures.
+- **CPU against D3D11:** 744 of 307,200 pixels (0.2422%) differ by more
+  than 8/255, with mean absolute error 0.456 per channel and maximum 114.
+  The largest component is 80 pixels near the bottom centre. v0.18's pair
+  had 677 pixels (0.2204%), mean 0.368 and maximum 114.
+- **Against v0.18, same renderer:** D3D11 differs in 201 pixels (0.0654%)
+  over 8/255, and CPU in 531 (0.1729%). Both frames show the same state.
+  These differences have not been localized.
+- D3D11 extended draws in its periodic reports total 535, against 488 in
+  v0.18's run. The windows differ, so this indicates no large change in
+  routing from #359; it is not a measurement.
+- Stationary rates were 29.878 flips/s on D3D11 and 4.26 on CPU (v0.18:
+  25.409 and 3.681). These are flips from single, non-alternating smokes,
+  not distinct world frames or an A/B/A comparison, so they are not a
+  performance result.
+- Both runs ended through console control (`ctrl_break`, not forced), as
+  before. Guest threads are not joined cleanly on that path.
+- **CPU renderer: black mission briefing (predates v0.19).** The operator
+  watching the CPU run saw a black screen during the opening mission
+  briefing (the vignette) while audio played normally. Per-flip records
+  confirm it. Between 58 and 88 s, 1,009 of 1,588 CPU flips with draws
+  (64%) match the known solid-black hash `f22163d4abcd6aa4`, and most of the
+  rest repeat one static picture (`04fafaa2…`). D3D11 renders a different
+  picture on almost every briefing flip (2,800 distinct hashes in 2,809).
+  The v0.18 CPU run has the same pattern (832 of 1,331, 63%), so this is an
+  existing gap in the CPU reference, not a v0.19 regression. The cause was
+  the CPU path's clears ignoring `CLEAR_RECT` on linear surfaces, fixed by
+  patch 0053; see
+  [the next section](#2026-12-11-cpu-black-mission-briefing-clear-rectangle).
+
+This meets the same bounded base-acceptance gate as v0.18. It does not
+establish movement, menus, movies, long sessions, a human listening pass,
+Accurate DSP or a match with original hardware.
+
+## 2026-12-11 CPU black mission briefing: clear rectangle
+
+The opening mission briefing (the vignette that follows `mb01.bik`, about
+58–88 s into a scripted run) renders black on the CPU path; the operator
+saw only the overlay text ("Brute Force", "Welcome to the 23rd!") while
+D3D11 animates the scene. Generation `20261211-182357-1ba3179b`, one-core,
+audio on, 12 raster threads. Runs are local under
+`analysis\bench\cpu-briefing-trace-20261211`, `cpu-briefing-diag-20261211`
+and `cpu-briefing-fix-20261211`.
+
+**Observed with frame traces** (`--trace-frame`, the trace flag created at
+62–84 s, one CPU run and one D3D11 run):
+
+- The CPU path rasterizes the vignette's 3D batches (hundreds of triangles
+  survive clipping), but every batch with the depth test on writes 0
+  pixels. Only depth-test-off batches write pixels: the 320×240 and 160×120
+  glow passes, the full-screen glow composite and the text.
+- Both renderers receive the same frame structure and render states, but
+  D3D11 frames carry 389–807 batches and 74–165k vertices against 84–425
+  batches and 8–14k on CPU. Per-flip statistics agree: ≈12–16k program
+  vertices per CPU flip against ≈150k on D3D11 in the vignette, while
+  gameplay after it matches (≈135k each).
+- A temporary diagnostic build (trace output only, reverted) logged the
+  clears. Each vignette frame clears three times with flags `F3` (colour,
+  depth and stencil): the full screen to colour `FF2674A1` and depth
+  `0xFFFFFF`; then rows 0–68 (`CLEAR_RECT_V 0x00440000`) and rows 410–479
+  (`0x01DF019A`), both to colour 0 and depth 0. These are the letterbox
+  bars. The first failing fragment of each batch had z ≈ 16,776,300 against
+  a stored depth of 0.
+
+**Cause.** In the CPU path, `clear_surface` honours `CLEAR_RECT` only for
+swizzled colour surfaces (#212); for linear surfaces it fills the whole
+clip region. `zbuf_clear` ignores the rectangle and the clip and fills the
+whole host depth buffer. The two bar clears therefore paint the whole frame
+black and set its whole depth to 0, so every later `LEQUAL` fragment fails.
+The D3D11 back end clears only the rectangle (`surface_clear_rect`), which
+is why it is unaffected: the same strips were found in a traced world frame
+and fixed in the back end earlier, but the CPU path was not changed then
+([Rectangular clears and software-depth ownership](#rectangular-clears-and-software-depth-ownership)). The reduced geometry on CPU is a consequence, not a
+second fault: inference from the counts is that the title's visibility tests
+return 0 pixels against that depth buffer and it culls most of the scene.
+The visibility path was not traced directly.
+
+**Experiment** (temporary framework edit, later reverted): limiting both the
+linear colour clear and the depth clear to the rectangle, scaled by the
+anti-aliasing factor as the D3D11 back end does, removed the fault in one
+CPU run. Between 60 and 96 s there were no known-black flips, every flip with
+draws had a distinct picture, and program vertices rose to ≈140k per flip.
+Periodic dumps show terrain and sky between black letterbox bars. The
+earliest vignette dump shows a large area in the first clear's colour,
+possibly before the sky is drawn; it was not matched against a D3D11 frame.
+The run reached the world at 99.5 s rather than about 87 s, since the CPU
+path now renders the whole vignette (5–10 flips/s in 4-second windows,
+against 33–77 before; flips, not distinct world frames).
+
+**Fix.** Framework patch 0053 makes the change permanent
+([UPSTREAM](./UPSTREAM.md) item 55): one helper gives the clear rectangle in
+real pixels, scaled by the anti-aliasing factor and clamped to the clip, and
+both the linear colour clear and `zbuf_clear` use it. Without a rectangle
+they behave as before. Toolkit tree
+`85ee9c13ddcf51b14453e795ad62e3e18a988505`; Release executable
+`c252f3b2…` on the same generation. The synthetic fixture
+`nv2a_clear_rect` fails five checks without the patch and passes with it;
+the `nv2a_zclamp`, `nv2a_ffp_backend`, `nv2a_shadow_map`, `nv2a_poly_offset`,
+`nv2a_raster_batch`, `nv2a_combiner` and `nv2a_near_clip` fixtures still
+pass.
+
+**Matched comparison** (one CPU run and one D3D11 run on that executable,
+`bench.py --scene movement --capture-world`, with every flip dumped between
+57 s and the end of the briefing; local under
+`analysis\bench\briefing-0053-compare-20261211`):
+
+- The CPU path dumped 241 briefing flips with draws: 2 match a known-black
+  hash (D3D11 also had 2) and 231 have distinct pictures. The CPU run reached
+  the world at 104.9 s and D3D11 at 93.7 s; the CPU capture window ended at
+  101 s, so it misses the briefing's last few seconds.
+- Frames were paired by the per-flip vertex-constant hash, taking for each
+  CPU flip the closest D3D11 flip with the same hash: 119 pairs over 68
+  hashes. The hash only hints at matching state; animation it does not
+  capture still differs.
+- 91 pairs are within 10% in mean brightness. The pairs looked at show the
+  same shot and composition; the median pair differs in 23% of pixels over
+  8/255, concentrated on wind-moved grass, effects and the animated
+  character (one character close-up differs in 1.8%). This is consistent
+  with animation timing, but those pixels have not been reviewed one by one.
+- **26 pairs (CPU flips 6087–6192), the opening fly-over shots with the
+  "Welcome to the 23rd!" text, are 2.5–3 times brighter on CPU** (mean
+  luminance about 115–170 against 45–60) and look washed out; up to 70% of
+  pixels differ. Both renderers fade slowly at their own level through these
+  shots, so this is not a fade at different times.
+- Traces from both renderers show the glow's bright pass (320×240, five
+  combiner stages) sampling the colour buffer as stage 0 and the depth
+  buffer at `0x803DC000` as stage-1 format `0x41`. The CPU path reads its
+  host depth buffer for that texture (#373/#374); D3D11 reconstructs depth
+  for it only with its default-off depth-texture options. Before 0053 the
+  CPU depth buffer was all zeros in the briefing, so this pass now gets real
+  depth on CPU for the first time. That makes the depth-sampled bright pass
+  the leading hypothesis for the brightness difference, and it matches the
+  earlier depth/stencil-alias hypothesis for the reported bloom
+  ([sun-facing bloom](#rectangular-clears-and-software-depth-ownership)). Which renderer matches hardware is not
+  known; no xemu or hardware frame has been compared.
+
+Not established: which renderer's brightness is correct in the fly-over
+shots, other titles' or scenes' use of partial clears, the stencil part of a
+partial clear, or anti-aliasing on in retail. One run per renderer; no A/B/A.
 
 ## 2026-12-11 console language selection
 

@@ -249,6 +249,24 @@ and is left untouched; `NtClose` accepts the link handle; and each call pops
 its stdcall arguments. The previous query answered `\Device\CdRom0` for every
 link, so the recorded-target check fails without the patch.
 
+`nv2a_clear_rect` (patch 0053) drives the executor's CPU path with no back
+end. A clear with no rectangle sent still covers the whole clip. Letterbox
+bars cleared to colour 0 and depth 0 change colour and depth only inside each
+bar, and a full-surface `LEQUAL` draw then lands everywhere else. A column
+rectangle leaves the columns either side untouched. A rectangle wider than an
+offset clip stops at the clip's edges. With 2x2 anti-aliasing the logical
+rectangle covers twice the real rows and columns. Against the unpatched
+executor five checks fail: the bar clears wipe the scene (1x1 and 2x2), the
+draw is blocked by depth 0 (1x1 and 2x2), and the column clear overwrites
+its neighbours. A colour-only fix would still fail the depth checks.
+
+```powershell
+cmake -S .deps\xboxrecomp\tests\nv2a_clear_rect -B build\xboxrecomp-nv2a_clear_rect `
+  -G "Visual Studio 17 2022" -A x64
+cmake --build build\xboxrecomp-nv2a_clear_rect --config Release --parallel 4
+ctest --test-dir build\xboxrecomp-nv2a_clear_rect -C Release --output-on-failure
+```
+
 `apu_mmio_detach` (patch 0049, Windows) drives the APU register trap with a
 real `CONTEXT`. It checks that an access with no APU is still declined before
 any detach, that a detach times out and leaves the instance allocated while
@@ -298,6 +316,7 @@ $fixtures = @(
   "nv2a_idle_wait",
   "nv2a_segments",
   "nv2a_raster_batch",
+  "nv2a_clear_rect",
   "nv2a_pb_constants",
   "nv2a_pb_walk"
 )
