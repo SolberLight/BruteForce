@@ -538,7 +538,7 @@ matched or A/B/A campaign, and the 3440x1440 display cannot validate native
     with controlled A/B/A runs at 1080p and 4K; native 4K-display and
     matched retail gameplay remain external gates.
 
-11. **FSR 1 upscaling (steps 1 to 4 done 2026-12-12, synthetic only).** AMD FidelityFX
+11. **FSR 1 upscaling (steps 1 to 5 done 2026-12-12, synthetic only).** AMD FidelityFX
     Super Resolution 1 (EASU edge-adaptive upsampling, then RCAS
     sharpening; MIT) would replace Catmull-Rom wherever the picture is
     upscaled for display. It changes only presented pixels: guest readback,
@@ -575,10 +575,12 @@ matched or A/B/A campaign, and the 3440x1440 display cannot validate native
        filters, and FSR 1 sharpening sets both sharpness variables, in the
        Tk launcher and `recomplauncher.json`. Smooth stays the default
        until the user has reviewed FSR in play.
-    5. *Synthetic gates (D3D11 with step 2, presenter with step 3,
-       launchers with step 4).* Remaining: an injected failure of the
-       producer's FSR pass itself at publish time (the `shared-resolve` hook
-       exists, but no fixture drives it yet).
+    5. *Done: synthetic gates.* D3D11 with step 2, presenter with step 3,
+       launchers with step 4, and failures of the producer's FSR pass at
+       publish time: the `shared-resolve` hook and new constant-write
+       failures before EASU and between EASU and RCAS. Each leaves the
+       presenter on the CPU picture with nothing submitted
+       ([FINDINGS](FINDINGS.md#2026-12-12-fsr-1-publish-failure-synthetic)).
     6. *Retail gates.* With the user's approval, at a reviewed matched state
        on the 1440p display, capture the presented frame (a test-only
        readback of the shared frame) at the 720p preset with Catmull-Rom and

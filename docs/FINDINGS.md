@@ -10,6 +10,30 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-12 FSR 1 publish failure, synthetic
+
+**Synthetic only; no retail run.** These results are for NEXTSTEPS milestone
+11, step 5, in the synthetic build `build\smoke` on an NVIDIA GeForce RTX
+5070.
+
+- **What fails.** A hidden 800x600 presenter takes one 80x80 picture
+  upscaled into the 800x600 shared frame. Then one of three failures is
+  injected into the next publish: the existing `shared-resolve` hook (with
+  Catmull-Rom and with FSR 1), a failed map of the EASU constants, or a
+  failed map of the RCAS constants after EASU has written the intermediate.
+- **Observed.** In every case the producer prints the resolve failure once,
+  submits nothing more, and gives the shared frame back on key 0. The
+  presenter then finds no shared frame and uploads the CPU picture. Guest
+  readback returns the new colour on that frame and the next. Shared
+  presentation stays off for the rest of the run; that was already the
+  design for a failed resolve.
+- **Mutation check.** With the failure path releasing key 1 instead of 0,
+  the fixture failed at its key check.
+- **WARP.** The fixture cannot run on WARP. The presenter always uses the
+  hardware adapter and fails to open a WARP device's shared frame
+  (`0x80070057`), as the existing live-window fixture already shows. So
+  this gate has hardware coverage only.
+
 ## 2026-12-12 FSR 1 presenter filter and launcher choice, synthetic
 
 **Synthetic only; no retail run.** These results are for NEXTSTEPS milestone

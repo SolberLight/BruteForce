@@ -6368,6 +6368,8 @@ int bruteforce_d3d11_test_pipeline(uint32_t color_va, uint32_t depth_va,
     stats->work_peak = s_work_peak;
     stats->work_operations = s_work_operations;
     stats->injected_pending = s_work_test_pending_seen;
+    stats->present_shared = s_st.present_shared;
+    stats->present_failed = s_present_failed;
     if (color) {
         stats->gpu_dirty = color->gpu_dirty;
         stats->guest_exact = color->guest_exact;

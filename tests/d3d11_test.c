@@ -2855,6 +2855,76 @@ static int test_scale_window(void)
     return 1;
 }
 
+/* An upscaled publish that fails mid-resolve must hand the presenter nothing:
+ * the producer keeps key 0, no frame is submitted, and the CPU picture is
+ * presented from then on. The fsr1-* stages fail inside the FSR pass itself:
+ * before EASU, and between EASU and RCAS with the intermediate half written. */
+static int test_scale_publish_failure(const char *mode)
+{
+    const char *stage = strstr(mode, "scale-publish-") + strlen("scale-publish-");
+    int fsr = fsr1_selected();
+    uint32_t color = xbox_ContiguousAlloc(64 * 64 * 4, 4096);
+    uint32_t depth = xbox_ContiguousAlloc(64 * 64 * 4, 4096);
+    BruteforceD3D11TestSnapshot snapshot;
+    BruteforceD3D11PipelineStats start, published, failed, later;
+    GpuPresentTrace trace;
+    HWND window;
+
+    REQUIRE(color && depth && _putenv_s("RECOMP_PRESENT_VSYNC", "0") == 0,
+            "prepare publish failure fixture");
+    REQUIRE(strcmp(stage, "shared-resolve") == 0 ||
+            (fsr && (strcmp(stage, "fsr1-easu-constants") == 0 ||
+                     strcmp(stage, "fsr1-rcas-constants") == 0)),
+            "known publish failure stage; fsr1-* stages need RECOMP_GPU_UPSCALE=fsr1");
+    window = CreateWindowExA(0, "STATIC", "publish failure fixture", WS_POPUP,
+                             0, 0, 800, 600, NULL, NULL, GetModuleHandleA(NULL), NULL);
+    REQUIRE(window != NULL && gpu_present_init(window, 64, 64),
+            "initialize synthetic hidden D3D11 presenter");
+    surface(color, 64, depth);
+    clear(0xF3, 0xFF336699u, 0xFFFFFF00u);
+    REQUIRE(bruteforce_d3d11_test_pipeline(color, depth, &start), "capture publish baseline");
+    REQUIRE(bruteforce_d3d11_test_readback(color) &&
+            bruteforce_d3d11_test_snapshot(color, depth, &snapshot) &&
+            snapshot.scale == 1.25f && snapshot.color_width == 80 &&
+            snapshot.shared_width == 800 && snapshot.shared_height == 600 &&
+            (fsr ? snapshot.shared_fsr != 0 : snapshot.shared_fsr == 0),
+            "the 80x80 picture is upscaled into the 800x600 shared frame");
+    REQUIRE(bruteforce_d3d11_test_pipeline(color, depth, &published) &&
+            published.present_shared == start.present_shared + 1 &&
+            !published.present_failed, "the first upscaled frame is published");
+    REQUIRE(consume_scale_window_frame(color), "consume the published frame");
+
+    clear(0xF3, 0xFFCC8844u, 0xFFFFFF00u);
+    if (strcmp(stage, "shared-resolve") == 0)
+        bruteforce_d3d11_test_fail(stage, 1);
+    else
+        gpu_scale_test_fail_init(stage);
+    REQUIRE(bruteforce_d3d11_test_readback(color) &&
+            ((uint32_t *)guest(color))[0] == 0xFFCC8844u,
+            "guest readback completes after the failed resolve");
+    REQUIRE(bruteforce_d3d11_test_pipeline(color, depth, &failed) &&
+            failed.present_shared == published.present_shared && failed.present_failed,
+            "the failed resolve submits nothing and abandons shared presentation");
+    REQUIRE(bruteforce_d3d11_test_shared_busy(1) && bruteforce_d3d11_test_shared_busy(0),
+            "the failed resolve returned the shared frame to the producer's key");
+    memset(&trace, 0, sizeof trace);
+    gpu_present_frame_capture((const uint32_t *)guest(color), 1,
+                              xbox_FramebufferWindowNextFrameId(), &trace);
+    REQUIRE(trace.route == GPU_PRESENT_CPU_UPLOAD,
+            "the presenter finds no shared frame and uploads the CPU picture");
+
+    clear(0xF3, 0xFF1188EEu, 0xFFFFFF00u);
+    REQUIRE(bruteforce_d3d11_test_readback(color) &&
+            ((uint32_t *)guest(color))[0] == 0xFF1188EEu &&
+            bruteforce_d3d11_test_pipeline(color, depth, &later) &&
+            later.present_shared == published.present_shared && later.present_failed,
+            "later frames stay on the CPU presentation path");
+    gpu_present_shutdown();
+    DestroyWindow(window);
+    puts("scaled publish failure verified");
+    return 1;
+}
+
 static int test_scale_window_fallback(void)
 {
     BruteforceD3D11TestSnapshot before, after;
@@ -4136,7 +4206,8 @@ int main(int argc, char **argv)
             (strstr(argv[2], "scale05") &&
              _putenv_s("RECOMP_GPU_SCALE", "0.5") != 0) ||
             ((strstr(argv[2], "scale-txn-") || strstr(argv[2], "scale-query") ||
-              strstr(argv[2], "scale-small") || strstr(argv[2], "scale-window")) &&
+              strstr(argv[2], "scale-small") || strstr(argv[2], "scale-window") ||
+              strstr(argv[2], "scale-publish-")) &&
              _putenv_s("RECOMP_GPU_SCALE", "native") != 0) ||
             (strstr(argv[2], "scale-output-invalid") &&
              (_putenv_s("RECOMP_GPU_SCALE", "native") != 0 ||
@@ -4165,6 +4236,8 @@ int main(int argc, char **argv)
         return test_scale_transaction(argv[2]) ? 0 : 1;
     if (strstr(argv[2], "scale-small"))
         return test_scale_small_change() ? 0 : 1;
+    if (strstr(argv[2], "scale-publish-"))
+        return test_scale_publish_failure(argv[2]) ? 0 : 1;
     if (strstr(argv[2], "scale-window-fallback"))
         return test_scale_window_fallback() ? 0 : 1;
     if (strstr(argv[2], "scale-window"))

@@ -29,6 +29,8 @@ typedef struct BruteforceD3D11PipelineStats {
     unsigned depth_initialized;
     uint64_t depth_revision, packed_revision;
     unsigned stencil_conversions;
+    unsigned present_shared;   /* shared frames submitted to the presenter */
+    int present_failed;        /* shared presentation abandoned for the CPU path */
 } BruteforceD3D11PipelineStats;
 
 void bruteforce_d3d11_test_fail(const char *stage, unsigned occurrence);

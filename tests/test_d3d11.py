@@ -1710,6 +1710,33 @@ def test_native_resize_tracks_the_live_letterboxed_presenter(tmp_path, upscale):
 @pytest.mark.skipif(
     not HARDWARE, reason="set BRUTEFORCE_TEST_D3D11_HARDWARE=1 for a hardware device"
 )
+@pytest.mark.parametrize(("stage", "upscale", "diagnostic"), [
+    ("shared-resolve", "catmull", None),
+    ("shared-resolve", "fsr1", None),
+    ("fsr1-easu-constants", "fsr1", "mapping resolve constants failed 0x8007000E"),
+    ("fsr1-rcas-constants", "fsr1", "mapping resolve constants failed 0x8007000E"),
+])
+def test_failed_upscaled_publish_falls_back_to_cpu_presentation(
+        tmp_path, stage, upscale, diagnostic):
+    # The fsr1-* stages fail inside the FSR pass: before EASU, and between
+    # EASU and RCAS with the intermediate half written. Hardware only: the
+    # live presenter cannot open a WARP device's shared frame.
+    result = render_compatibility_fixture(
+        f"gpu-hardware-scale-publish-{stage}", tmp_path / "unused.raw",
+        RECOMP_GPU_UPSCALE=upscale,
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert ("final scaled presentation resolve failed; retaining CPU presentation"
+            in result.stderr)
+    assert result.stderr.count("final scaled presentation resolve failed") == 1
+    if diagnostic:
+        assert diagnostic in result.stderr
+    assert "scaled publish failure verified" in result.stdout
+
+
+@pytest.mark.skipif(
+    not HARDWARE, reason="set BRUTEFORCE_TEST_D3D11_HARDWARE=1 for a hardware device"
+)
 def test_native_resize_flip_fallback_prepares_readback_before_commit(tmp_path):
     result = render_compatibility_fixture(
         "gpu-hardware-scale-window-fallback", tmp_path / "unused.raw"

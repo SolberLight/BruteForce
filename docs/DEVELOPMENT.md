@@ -565,7 +565,7 @@ For the FSR 1 upscale (`RECOMP_GPU_UPSCALE=fsr1`), use the same build:
 
 ```powershell
 python -m pytest -q --basetemp build\smoke\pytest-fsr1 tests\test_d3d11.py `
-  -k "upscale or fsr1 or scale_configuration_is_transactional or native_resize"
+  -k "upscale or fsr1 or scale_configuration_is_transactional or native_resize or failed_upscaled_publish"
 ```
 
 They check strict parsing of `RECOMP_GPU_UPSCALE` and
@@ -579,7 +579,12 @@ stays within RCAS's 0 to 1 limit. The fixture prints the checker's range,
 because RCAS sharpens past the source's local range. Injected failures of
 the FSR shaders, constant buffer and intermediate texture or views roll back
 the resolve initialization or native resize, and a retry then succeeds. The
-hidden live-window resize runs with Catmull-Rom and with FSR 1. These
+hidden live-window resize runs with Catmull-Rom and with FSR 1. With
+`BRUTEFORCE_TEST_D3D11_HARDWARE=1`, `failed_upscaled_publish` injects a
+failed resolve into a live upscaled publish: the `shared-resolve` hook, and
+failed EASU or RCAS constant writes inside the FSR pass. It checks that
+nothing is submitted, the producer gets key 0 back, and the presenter and
+guest readback carry on with the CPU picture. These
 fixtures do not judge picture quality, retail content or GPU time.
 `python -m pytest -q tests\test_build.py -k fsr1` checks that
 `tools/embed_fsr1.py` embeds the vendored headers and refuses modified ones.

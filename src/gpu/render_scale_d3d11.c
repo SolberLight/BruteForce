@@ -390,10 +390,13 @@ failed:
     return 0;
 }
 
-static int write_constants(ID3D11Buffer *buffer, const void *data, size_t bytes)
+/* stage names the write for test-only failure injection. */
+static int write_constants(ID3D11Buffer *buffer, const void *data, size_t bytes,
+                           const char *stage)
 {
     D3D11_MAPPED_SUBRESOURCE mapped;
-    HRESULT hr = ID3D11DeviceContext_Map(s_context, (ID3D11Resource *)buffer, 0,
+    HRESULT hr = gpu_scale_test_failure(stage) ? E_OUTOFMEMORY :
+                 ID3D11DeviceContext_Map(s_context, (ID3D11Resource *)buffer, 0,
                                          D3D11_MAP_WRITE_DISCARD, 0, &mapped);
     if (FAILED(hr)) {
         gpu_d3d11_check_device(s_device, hr, "mapping scaled resolve constants");
@@ -457,7 +460,7 @@ int gpu_scale_blit(ID3D11ShaderResourceView *source, UINT source_width, UINT sou
     constants[5] = (float)target_height;
     constants[6] = 1.0f / target_width;
     constants[7] = 1.0f / target_height;
-    if (!write_constants(s_constants, constants, sizeof constants))
+    if (!write_constants(s_constants, constants, sizeof constants, "blit-constants"))
         return 0;
     full_screen_pass(source, target, target_width, target_height, s_ps[mode], s_constants);
     return 1;
@@ -493,7 +496,7 @@ int gpu_scale_fsr1(ID3D11ShaderResourceView *source, UINT source_width, UINT sou
                              sharpness, easu, rcas);
     memset(&constants, 0, sizeof constants);
     memcpy(constants.con, easu, sizeof easu);
-    if (!write_constants(s_fsr_constants, &constants, sizeof constants))
+    if (!write_constants(s_fsr_constants, &constants, sizeof constants, "fsr1-easu-constants"))
         return 0;
     full_screen_pass(source, intermediate_rtv, target_width, target_height,
                      s_fsr_easu, s_fsr_constants);
@@ -501,7 +504,8 @@ int gpu_scale_fsr1(ID3D11ShaderResourceView *source, UINT source_width, UINT sou
     memcpy(constants.con[0], rcas, sizeof rcas);
     constants.lim[0] = (int32_t)target_width - 1;
     constants.lim[1] = (int32_t)target_height - 1;
-    if (!write_constants(s_fsr_constants, &constants, sizeof constants))
+    /* A failure here leaves EASU's half of the frame in the intermediate. */
+    if (!write_constants(s_fsr_constants, &constants, sizeof constants, "fsr1-rcas-constants"))
         return 0;
     full_screen_pass(intermediate_srv, target, target_width, target_height,
                      s_fsr_rcas, s_fsr_constants);

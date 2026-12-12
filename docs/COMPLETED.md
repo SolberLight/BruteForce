@@ -666,6 +666,14 @@ Completed steps from workstream B; numbering matches NEXTSTEPS.
       `test_build.py` (60 passed) and the Vulkan fixture also pass. Results
       are in
       [FINDINGS](FINDINGS.md#2026-12-12-fsr-1-presenter-filter-and-launcher-choice-synthetic).
+13. **FSR 1 upscaling, step 5 (2026-12-12; synthetic only).**
+    `render_scale_d3d11.c` names each constant write for test-only failure
+    injection (`blit-constants`, `fsr1-easu-constants`,
+    `fsr1-rcas-constants`), and the pipeline test stats report published
+    shared frames and the CPU fallback. `test_failed_upscaled_publish_falls_back_to_cpu_presentation`
+    (4 cases, hardware only) passes. The full `test_d3d11.py` suite passes
+    413 tests with hardware enabled. Results are in
+    [FINDINGS](FINDINGS.md#2026-12-12-fsr-1-publish-failure-synthetic).
 
 ## C. Game audio
 

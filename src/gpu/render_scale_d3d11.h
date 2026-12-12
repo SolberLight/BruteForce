@@ -32,6 +32,8 @@ void gpu_scale_fsr1_constants(UINT source_width, UINT source_height,
                               uint32_t easu[16], uint32_t rcas[4]);
 
 #ifdef BRUTEFORCE_D3D11_TESTING
+/* Arms one injected failure: an initialization stage, or a pass's constant
+ * write (blit-constants, fsr1-easu-constants, fsr1-rcas-constants). */
 void gpu_scale_test_fail_init(const char *stage);
 #endif
 
