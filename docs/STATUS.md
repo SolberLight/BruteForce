@@ -75,9 +75,11 @@ This is an experimental Windows release for the North American retail game:
   picture was sized to the scaled-down desktop, and Windows stretched it to
   the screen. Framework patch 0060 now makes it per-monitor DPI aware by
   default, so fullscreen uses the panel's pixels and the window keeps its
-  apparent size (`RECOMP_DPI_AWARE=0` restores the old behaviour). This has
-  passed a synthetic fixture but has not been checked in retail play
-  ([UPSTREAM](UPSTREAM.md) item 63). MSAA and
+  apparent size (`RECOMP_DPI_AWARE=0` restores the old behaviour). A retail
+  check on a 1440p display at 150% confirmed it: fullscreen at 3440x1440,
+  the 720p preset upscaled 2x to 1920x1440, and the mouse held inside the
+  window's picture area ([UPSTREAM](UPSTREAM.md) item 63). 100% scaling and
+  mixed-scale monitors have not been checked. MSAA and
   FXAA are not implemented. By user decision (2026-12-11) both
   launchers now turn mipmaps on by default (Graphics tab), with 8x
   anisotropy as an option. Most world textures carry mip chains that the

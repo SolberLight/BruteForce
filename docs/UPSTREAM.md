@@ -3423,12 +3423,20 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     mentions DPI (title search of the latest 500 PRs, and PR and issue
     searches for "DPI"). #215 added the scalable window and fullscreen
     without DPI handling.
-    *Before filing:* retail check on the 150% display: the fullscreen
-    picture at 1920x1440, the windowed size, and mouse capture and aim.
-    Then check the windowed size and mouse capture at 100%. Request
+    *Retail (2026-12-12, 150% display, two runs):* the game logged
+    per-monitor v2 at 144 dpi. Fullscreen covered the whole 3440x1440
+    panel, and the D3D11 resolve output 1920x1440 instead of 1280x960.
+    Windowed, the client area was 960x720 physical pixels, the old
+    apparent size, centred on the work area. While captured, the mouse
+    layer's cursor clip equalled that client area exactly, excluding the
+    title bar
+    ([FINDINGS](FINDINGS.md#2026-12-12-dpi-aware-window-and-true-2x-fsr-1-at-720p-retail)).
+    Aim with real mouse movement was not exercised.
+    *Before filing:* check the windowed size and mouse capture at 100%, and
+    if possible across two monitors with different scales. Request
     explicit user approval before any issue, pull request or comment.
-    *Status:* local framework patch; synthetic validation passes; not yet
-    run in retail. Not filed.
+    *Status:* local framework patch; synthetic validation passes; retail
+    check at 150% passes. Not filed.
 
 ### Open upstream work to select or coordinate with
 

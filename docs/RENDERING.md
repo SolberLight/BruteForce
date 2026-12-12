@@ -935,8 +935,9 @@ patch 0060 makes the process per-monitor (v2) DPI aware before the
 framebuffer window opens. The client area, the swap chain and the
 resolve's output should then be in panel pixels (a 1920x1440 picture
 there), with no second stretch. A synthetic fixture confirms the physical
-client area. A retail run has not yet confirmed the picture size
-([UPSTREAM](UPSTREAM.md) item 63).
+client area. A retail run on that panel confirmed the 3440x1440 fullscreen
+client area and a 960x720 to 1920x1440 resolve
+([FINDINGS](FINDINGS.md#2026-12-12-dpi-aware-window-and-true-2x-fsr-1-at-720p-retail)).
 
 ### Proposed true-widescreen boundary
 

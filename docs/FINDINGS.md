@@ -10,6 +10,51 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-12 DPI-aware window and true 2x FSR 1 at 720p, retail
+
+**Two retail runs, UPSTREAM item 63 and NEXTSTEPS milestone 11, step 6.**
+Release build with toolkit patch 0060 (tree `2a98872c`; executable
+`259b993a…`), generation `20261212-021054-cec1ff96`, 12 raster threads,
+an RTX 5070, and the 3440x1440 panel at 150% scaling. Both used D3D11
+with `RECOMP_GPU_SCALE=1.5` (the 720p preset), `RECOMP_GPU_UPSCALE=fsr1`
+at 0.2 stops, timing on, mipmaps, audio and vsync on, and the launcher's
+mouse aim (`RECOMP_MKB=1`, `RECOMP_MKB_KEYS=0`, `RECOMP_MKB_LOOK=direct`).
+A separate per-monitor-aware poller sampled the window, its client area in
+screen pixels, the cursor clip and the foreground window once a second. Results are local under
+`analysis\bench\20261212-044209` (fullscreen, movement scene),
+`analysis\bench\20261212-044507` (windowed, stationary scene),
+`analysis\dpi-check-20261212` and `analysis\upscale-capture-20261212-2x`.
+
+- **Awareness (observed).** Both runs logged `DPI awareness per-monitor
+  v2; window 144 dpi, client 960x720 (scale 1)`.
+- **Fullscreen (observed).** All 157 samples: 144 dpi, the game in front,
+  client area 3440x1440, the whole panel (it was 2293x960 logical before
+  0060). The presented resolve went from 960x720 to **1920x1440**, a true
+  2x, in all 15 reports (8,705 resolves), where the previous run gave
+  1280x960. FSR 1 averaged 110.6–118.1 µs per report, none untimed or
+  disjoint; single resolves reached 761 µs. Against about 50 µs at
+  1280x960 that tracks the 2.25 times as many output pixels. These are
+  GPU durations, not a frame-rate comparison.
+- **Matched 2x captures.** 18 source/Catmull-Rom/FSR 1 sets, frames 1041
+  to 15147, with Catmull-Rom at 47.9–50.9 µs and FSR 1 at 98.5–105.2 µs on
+  the same frames. Not yet reviewed by the user.
+- **Windowed (observed).** The window was 982x776 at (1229, 296), centred
+  on the work area, with a 960x720 physical client area, the same apparent
+  size the unaware window had. The resolve was an exact copy, 960x720 to
+  960x720 (about 5–6 µs). In 90 of 97 samples, from the eighth second until
+  the window closed, the cursor clip equalled the client area exactly,
+  excluding the 45-pixel title bar. The first seven samples predate the
+  mouse layer's capture and were unclipped. In fullscreen the clip equalled
+  the whole panel, which on one monitor cannot be told from no clip.
+- **Not covered.** No real mouse movement was made, so aim was not
+  exercised. Raw-input counts do not depend on DPI. Not checked: 100%
+  scaling, two monitors with different scales, and `RECOMP_DPI_AWARE=0`
+  in retail.
+- **Not a benchmark.** The fullscreen run captured. Its summary's rates
+  (stationary 36.955 flips/s, movement 80.04 whole-frame changes/s) and
+  the windowed run's 38.881 stationary flips/s are flips and whole-frame
+  changes, not distinct world frames.
+
 ## 2026-12-12 DPI-aware framebuffer window, synthetic
 
 **Synthetic only; no retail run.** Toolkit patch 0060 (tree `2a98872c`)
@@ -27,9 +72,8 @@ opens ([UPSTREAM](UPSTREAM.md) item 63). On the development machine's
   stepped down the same way in logical pixels (640x480 of a 2293x928 work
   area, stretched to the same 960x720). So the windowed size on this
   display should not change; only the stretch goes away.
-- **Expected, not observed.** Fullscreen should give a 3440x1440 client
-  area and a 1920x1440 picture instead of 1280x960. The Release
-  executable builds with the patch, but it has not been run.
+- **Retail.** The expected fullscreen size, a 3440x1440 client area and
+  a 1920x1440 picture, was then observed in retail (the entry above).
 
 ## 2026-12-12 FSR 1 retail timing and matched captures at 720p
 
@@ -50,7 +94,8 @@ vsync on, `RECOMP_FULLSCREEN=1`, an RTX 5070, timing on and a capture every
   for, and what reached the panel was stretched again by the compositor.
   This applies to every preset on a scaled display, including the 4K
   default. It is a framework gap ([UPSTREAM](UPSTREAM.md) item 63),
-  since addressed by patch 0060, not yet checked in retail.
+  since addressed by patch 0060
+  ([retail check](#2026-12-12-dpi-aware-window-and-true-2x-fsr-1-at-720p-retail)).
 - **GPU time (timestamps).** The presented FSR 1 resolve, 960x720 to
   1280x960, averaged 49.5–53.5 µs over each of 18 ten-second reports
   (9,874 resolves in all, none untimed or disjoint). Single resolves

@@ -217,8 +217,8 @@ display's real pixels instead of a scaled-down desktop that Windows then
 stretches. The initial window size is multiplied by the scaling, so the
 window looks as large as before, now drawn at full resolution. The log's
 `[FBWIN] DPI awareness` line gives the window's DPI and size.
-`RECOMP_DPI_AWARE=0` restores the old, stretched behaviour. This has not yet
-been checked in retail play. The variables are described under
+`RECOMP_DPI_AWARE=0` restores the old, stretched behaviour. This was checked
+in retail play on one 1440p display at 150%. The variables are described under
 [D3D11, Vulkan, and benchmark diagnostics](#d3d11-vulkan-and-benchmark-diagnostics).
 If the D3D11 presenter falls back to GDI, its filtering and VSync settings
 do not apply.

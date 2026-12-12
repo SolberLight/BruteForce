@@ -588,13 +588,12 @@ matched or A/B/A campaign, and the 3440x1440 display cannot validate native
        ([FINDINGS](FINDINGS.md#2026-12-12-fsr-1-retail-timing-and-matched-captures-at-720p)).
        It was a 1.33x upscale, not 2x: the 1440p display is at 150%
        scaling and the game was not DPI-aware ([UPSTREAM](UPSTREAM.md) item
-       63). Patch 0060 now makes the process per-monitor DPI aware by
-       default (synthetic only). Remaining: with approval, a retail check
-       of 0060 on that display (a 1920x1440 fullscreen picture, the windowed
-       size, mouse capture), then capture the 720p preset at a true 2x (or
-       the 1080p preset on that display, about 1.33x), and
-       have the user review the HUD text, movies and the aliased edges the
-       title does not anti-alias. Any frame-rate claim (for example FSR
+       63). With patch 0060, a second retail run on that display gave a
+       true 2x, 960x720 to 1920x1440, at about 115 µs per frame for FSR 1.
+       It captured 18 matched 2x pairs in `analysis\upscale-capture-20261212-2x`
+       ([FINDINGS](FINDINGS.md#2026-12-12-dpi-aware-window-and-true-2x-fsr-1-at-720p-retail)).
+       Remaining: have the user review those pairs for the HUD text, movies
+       and the aliased edges the title does not anti-alias. Any frame-rate claim (for example FSR
        from 1080p against the 4K preset) needs the same-generation A/B/A
        protocol, reporting distinct world frames.
     7. *Later.* The Vulkan WSI blit can compile the same HLSL with DXC once
