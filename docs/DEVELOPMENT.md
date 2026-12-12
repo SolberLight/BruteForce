@@ -263,22 +263,43 @@ The launchers' side is in `tests\test_launcher.py`: the controls environment
 for launcher and RecompLauncher key and button names, name round trips, the
 Controls tab's key moves and saving, and the manifest's Keyboard & Mouse and
 Controller bindings against the launcher's defaults. They also cover mouse
-aim: the `RECOMP_MKB_*` variables for the defaults and tuned choices, that
-the launcher replaces inherited copies and leaves the layer's other
-variables alone, that every choice is in the range the layer accepts, and
-that the tuning boxes follow the Mouse aim switch.
+aim: the `RECOMP_MKB_*` variables for the defaults and tuned choices
+(direct look, and the sensitivity each speed gives, a third to four times
+the default in order), that the launcher replaces inherited copies and leaves
+the layer's other variables alone, that a `mouse_smoothing` saved by an older
+launcher is dropped, and that the tuning boxes follow the Mouse aim switch.
 
-`input_mkb` (selected PR #406, Windows) feeds the mouse layer's poll events
-as its raw-input thread would: a mouse button held across polls stays
-pressed, a click shorter than a poll is seen once, look-hold drops movement
-made without its key, `RECOMP_MKB_KEYS=0` leaves keys and buttons alone, and
-smoothing holds the stick for its window and then lets go (21 checks).
-`input_mkb_capture` (patch 0056, Windows; makes windows but never shows them)
-checks where the hidden pointer is held while the mouse aims: on a framed
-window, the client area in screen coordinates, excluding the title bar and
-following a move; on a borderless popup, its window rectangle; nothing for a
-null window, an empty client area or a null output (14 checks). Returning the
-whole window rectangle, as before the patch, fails 7 checks.
+`input_mkb` (selected PR #406 and patch 0058, Windows) feeds the mouse
+layer's poll events as its raw-input thread would: a mouse button held across
+polls stays pressed, a click shorter than a poll is seen once, look-hold drops
+movement made without its key, `RECOMP_MKB_KEYS=0` leaves keys and buttons
+alone, and smoothing holds the stick for its window and then lets go. With
+`RECOMP_MKB_LOOK=direct` the stick stays at rest and the title takes exactly
+the polled counts, scaled by `_SENS` and flipped by `_INVERT_Y`. Movement not
+yet polled waits, and a take after a 1 s gap drops what accumulated (32
+checks).
+
+`bruteforce_mouse_look_test` covers the title's mouse-look hook
+(`sub_0011E570_enter` in `src/recomp_manual.c`) on a synthetic guest frame,
+with the mouse layer stubbed. Rightward counts lower the game's yaw, and upward
+counts raise its pitch. The resulting turn, at the class turn rate over the
+frame time, is `BRUTEFORCE_MOUSE_DEGREES` per count, and the game's own stick
+values are kept. Another caller, direct look off, no movement, and a zero or
+NaN frame time or turn rate leave the frame alone (10 checks). It needs no
+game data: build it in the fixture-generation `build\smoke` project
+(the commands below) and run
+`build\smoke\Release\bruteforce_mouse_look_test.exe`.
+`input_mkb_capture` (patches 0056 and 0057, Windows; makes windows but never
+shows them) checks where the hidden pointer is held while the mouse aims: on a
+framed window, the client area in screen coordinates, excluding the title bar
+and following a move; on a borderless popup, its window rectangle; nothing for
+a null window, an empty client area or a null output. Returning the whole
+window rectangle, as before 0056, fails 7 checks. It also checks who hides the
+pointer. `ShowCursor` on another thread leaves this thread's count alone,
+which is why the poll thread's call hid nothing. A capture made on another
+thread is seen by the window's thread. While captured, `WM_SETCURSOR` over the
+client area is taken and leaves no cursor, but not over the caption or for
+another window. After release the message is left to the window (29 checks).
 
 `nv2a_clear_rect` (patch 0053) drives the executor's CPU path with no back
 end. A clear with no rectangle sent still covers the whole clip. Letterbox
@@ -414,7 +435,7 @@ cmake -S . -B build\smoke -G "Visual Studio 17 2022" -A x64 `
   "-DBRUTEFORCE_GEN_DIR=$PWD\tests\fixtures\generated"
 cmake --build build\smoke --config Release --parallel 4 --target `
   bruteforce bruteforce_fence_test bruteforce_camera_trace_test `
-  bruteforce_read_trace_test `
+  bruteforce_mouse_look_test bruteforce_read_trace_test `
   bruteforce_present_test bruteforce_usb_test bruteforce_interrupt_test `
   bruteforce_crash_test bruteforce_memory_stats_test bruteforce_pfb_flush_test `
   bruteforce_pushbuffer_test bruteforce_pgraph_test bruteforce_window_clip_test `

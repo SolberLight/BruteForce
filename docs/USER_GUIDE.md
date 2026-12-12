@@ -148,24 +148,33 @@ and skipped. A retail run confirmed the keyboard bindings reach the game;
 controller remapping has been checked only by the synthetic fixture, not with
 a controller attached.
 
-Under the table, **Mouse aim** (off by default) turns the camera with the
-mouse. It moves the game's right stick, so the camera turns at the game's own
-stick speeds rather than one-to-one with the mouse; a fast movement turns at
-the game's top speed. **Mouse aim speed** (1–8, default 4) sets how far the
-mouse moves for a full push, **Mouse smoothing** (light, medium or heavy;
-default medium, 50 ms) averages the movement so the camera turns steadily,
-and **Invert mouse Y** swaps up and down. While the game window is in front
-the pointer is hidden and held inside the window's picture area; F9 releases
-it and captures it again, and it is released whenever another window is in
-front. Mouse buttons are not part of mouse aim: bind them with **Change...**,
-for example a left click to the right trigger. The launcher passes
-`RECOMP_MKB=1` with `RECOMP_MKB_KEYS=0` (the bindings keep the keys and
-buttons), `RECOMP_MKB_FULL`, `RECOMP_MKB_SMOOTH` and `RECOMP_MKB_INVERT_Y`, or
-`RECOMP_MKB=0` when it is off, and replaces these if already set; the mouse
-layer's other variables, such as `RECOMP_MKB_DZ` and `RECOMP_MKB_TRACE`, are
-left as they are. A retail run with injected mouse movement turned the camera
-steadily and in the right direction; the defaults have not yet been tuned
-with a real mouse.
+Under the table, **Mouse aim** (off by default) turns the camera and aims
+with the mouse, by as much as the mouse moves: there is no top speed, and a
+slow movement is not lost. At the default speed one mouse count turns
+0.05°, so 1,800 counts (about 2¼ inches at 800 DPI) turn 90°. **Mouse aim
+speed** (1–8, default 4) scales that from a third (1) to four times (8), and
+**Invert mouse Y** swaps up and down. A controller's right stick still turns
+at the game's own speeds alongside the mouse. While the game window is in
+front the pointer is hidden and held inside the window's picture area; F9
+releases it and captures it again, and it is released whenever another
+window is in front. Movement made while released is ignored. Mouse buttons
+are not part of mouse aim: bind them with **Change...**, for example a left
+click to the right trigger. A zoomed weapon slows the stick but, as far as
+the code shows, not the mouse.
+
+The launcher passes `RECOMP_MKB=1` with `RECOMP_MKB_KEYS=0` (the bindings
+keep the keys and buttons), `RECOMP_MKB_LOOK=direct` (the movement goes to
+the game's look code instead of the right stick), `RECOMP_MKB_SENS` (the
+speed: 32 divided by the stored value, from 0.333 to 4) and
+`RECOMP_MKB_INVERT_Y`, or `RECOMP_MKB=0` when it is off, and replaces these if
+already set. `BRUTEFORCE_MOUSE_DEGREES` (default 0.05, up to 10) sets the
+turn per count before that scaling. The mouse layer's other variables, such
+as `RECOMP_MKB_TRACE`, are left as they are; `RECOMP_MKB_FULL`,
+`RECOMP_MKB_DZ`, `RECOMP_MKB_ACC` and `RECOMP_MKB_SMOOTH` only shape the
+older stick-based aim. A `mouse_smoothing` value saved by an older launcher
+is ignored. A retail run with injected mouse movement turned exactly 0.05°
+per count at every speed tried; the default has not yet been tuned with a
+real mouse.
 
 The Display tab selects windowed or borderless fullscreen, initial window
 size, point or linear presentation filtering, and presentation VSync.
@@ -368,8 +377,8 @@ caches and logs with the game. It shows the launcher settings on the game's
 page by editing that folder's `settings.json`, without the build
 configuration; its Controls group has a Keyboard & Mouse list and a
 Controller list, where you press a chip and then the new key or controller
-button, and the mouse aim settings (speed, smoothing and invert Y appear once
-Mouse aim is on), and backs up `saves\UDATA\4d53001e` and `saves\TDATA\4d53001e`.
+button, and the mouse aim settings (speed and invert Y appear once Mouse aim
+is on), and backs up `saves\UDATA\4d53001e` and `saves\TDATA\4d53001e`.
 Its ReShade looks are turned off because the game starts through a script.
 
 Pushing a `v*` tag runs `.github/workflows/release.yml`, which drafts a
@@ -406,13 +415,15 @@ move with `RECOMP_PAD_MAP_<CONTROL>` and a positional name, for example
 with `RECOMP_PAD_MAP_LEFT_STICK` and `RECOMP_PAD_MAP_RIGHT_STICK` (`left`,
 `right` or `none`). `RECOMP_KEY_TRACE=1` prints the keyboard bindings in
 effect. Mouse aim outside the launcher is `RECOMP_MKB=1` with
-`RECOMP_MKB_KEYS=0`, so the mouse only aims and the bindings above keep the
-keys; without `RECOMP_MKB_KEYS=0` the mouse layer adds its own fixed key and
-button layout. Tune it with `RECOMP_MKB_FULL` (mouse counts for a full stick
-push; lower is faster), `RECOMP_MKB_SMOOTH` (milliseconds; use it, as the pad
-report is rebuilt every 4 ms and the game reads it far less often) and
+`RECOMP_MKB_KEYS=0` and `RECOMP_MKB_LOOK=direct`, so the mouse only aims,
+turning the player by its movement, and the bindings above keep the keys;
+without `RECOMP_MKB_KEYS=0` the mouse layer adds its own fixed key and button
+layout. Tune it with `RECOMP_MKB_SENS` (a multiplier),
+`BRUTEFORCE_MOUSE_DEGREES` (degrees per count, default 0.05) and
 `RECOMP_MKB_INVERT_Y=1`; `RECOMP_MKB_TRACE=1` prints the first 200 polls that
-saw movement. Keyboard tests injected window messages
+saw movement. Without `RECOMP_MKB_LOOK=direct` the mouse pushes the right
+stick instead, tuned by `RECOMP_MKB_FULL` and `RECOMP_MKB_SMOOTH`, and turns
+no faster than the game's 90°/s. Keyboard tests injected window messages
 rather than using a physical keyboard; physical controllers and other campaign
 scenes have not been verified. In one probe, the tutorial reported approximately
 3.7 flips per second, not a measurement of distinct world-frame FPS.

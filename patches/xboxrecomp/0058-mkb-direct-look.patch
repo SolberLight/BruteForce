@@ -1,0 +1,281 @@
+diff --git a/docs/runtime/environment-variables.md b/docs/runtime/environment-variables.md
+index 20e89fb..114bedf 100644
+--- a/docs/runtime/environment-variables.md
++++ b/docs/runtime/environment-variables.md
+@@ -177,7 +177,7 @@ See [xbox_input](../../src/input/README.md).
+ | Variable | Default | What it does | Where |
+ |---|---|---|---|
+ | `RECOMP_KEYBOARD` | off | Keyboard acts as a controller. | `keyboard.c`, `usb_gamepad.c` |
+-| `RECOMP_MKB` | off | Keyboard-and-mouse layer; tuned by `RECOMP_MKB_SENS`, `_DZ`, `_ACC`, `_FULL`, `_INVERT_Y`, `_SWAP_STICKS` or an `RECOMP_MKB_INI` file. `RECOMP_MKB_KEYS=0` leaves keys and mouse buttons to `RECOMP_KEYBOARD`'s bindings and only aims; `RECOMP_MKB_LOOK_HOLD=<key>` (e.g. `mouse3`) aims only while that key or button is held, dropping movement made without it, and hides and holds the pointer only then. `RECOMP_MKB_SMOOTH=<ms>` averages the aim over that window, so a slow mouse gives a steady push rather than one that flickers to rest between reports. `RECOMP_MKB_TRACE=1` logs what the first 200 active polls drained. | `mkb_input.c` |
++| `RECOMP_MKB` | off | Keyboard-and-mouse layer; tuned by `RECOMP_MKB_SENS`, `_DZ`, `_ACC`, `_FULL`, `_INVERT_Y`, `_SWAP_STICKS` or an `RECOMP_MKB_INI` file. `RECOMP_MKB_KEYS=0` leaves keys and mouse buttons to `RECOMP_KEYBOARD`'s bindings and only aims; `RECOMP_MKB_LOOK_HOLD=<key>` (e.g. `mouse3`) aims only while that key or button is held, dropping movement made without it, and hides and holds the pointer only then. `RECOMP_MKB_SMOOTH=<ms>` averages the aim over that window, so a slow mouse gives a steady push rather than one that flickers to rest between reports. `RECOMP_MKB_LOOK=direct` stops turning aim movement into a stick push and keeps it for the title to read with `mkb_take_look` (counts × `_SENS`, right and up positive), for a title whose look code is hooked to turn by the movement itself instead of through a stick's top speed. `RECOMP_MKB_TRACE=1` logs what the first 200 active polls drained. | `mkb_input.c` |
+ | `RECOMP_KEY_TRACE` | off | Prints the first 40 key-downs. | `keyboard_sdl.c`, `fb_present.c` |
+ | `RECOMP_KEY_<CONTROL>` | the map | Rebinds one control of the keyboard pad: `RECOMP_KEY_A=space, mouse1`. Controls: `DPAD_UP` ... `RIGHT_THUMB`, `A` `B` `X` `Y` `BLACK` `WHITE`, `LEFT_TRIGGER`, `RIGHT_TRIGGER`, `LEFT_STICK_UP` ... `RIGHT_STICK_RIGHT`; `none` unbinds. A key named here leaves the control the map gave it. Also `RECOMP_KEY_WALK` (keys that hold the left stick at `RECOMP_KEY_WALK_SCALE`, default 0.5, of full throw) and `RECOMP_KEY_DIAGONAL` (`full` or `round`). | `keyboard.c` |
+ | `RECOMP_PAD_MAP_<CONTROL>` | the pad's own | Remaps a host controller's buttons: `RECOMP_PAD_MAP_A=east`. Controls: `DPAD_UP` ... `RIGHT_THUMB`, `A` `B` `X` `Y` `BLACK` `WHITE`, `LEFT_TRIGGER`, `RIGHT_TRIGGER`; sources are `input_map`'s positional names (`south`, `east`, `left_shoulder`, `left_trigger`, `left_stick_up` ...) or `none`. `RECOMP_PAD_MAP_LEFT_STICK` and `_RIGHT_STICK` take `left`, `right` or `none`. Every port; sticks pass through unchanged. | `pad_remap.c` |
+diff --git a/src/input/mkb_input.c b/src/input/mkb_input.c
+index e92d02a..f288794 100644
+--- a/src/input/mkb_input.c
++++ b/src/input/mkb_input.c
+@@ -50,9 +50,11 @@ typedef struct {
+     int    keys;        /* 0: mouse movement only, no keys/buttons   */
+     int    look_vk;     /* aim only while this VK is held; 0: always */
+     int    smooth_ms;   /* average the aim over this window; 0: off  */
++    int    look_direct; /* aim movement is kept for mkb_take_look,   */
++                        /* not turned into a stick push              */
+ } MkbConfig;
+ 
+-static MkbConfig s_cfg = { 1.0, 0.18, 1.0, 8, 0, 0, 1, 0, 0 };
++static MkbConfig s_cfg = { 1.0, 0.18, 1.0, 8, 0, 0, 1, 0, 0, 0 };
+ 
+ /* One "key=value" line; returns 1 when the key was recognised. */
+ static int mkb_apply_kv(const char *key, const char *val)
+@@ -76,6 +78,13 @@ static int mkb_apply_kv(const char *key, const char *val)
+         s_cfg.keys = atoi(val) != 0;
+     } else if (!strcmp(key, "smooth")) {
+         l = strtol(val, NULL, 0); if (l >= 0 && l <= 500) s_cfg.smooth_ms = (int)l;
++    } else if (!strcmp(key, "look")) {
++        if (!strcmp(val, "direct"))
++            s_cfg.look_direct = 1;
++        else if (!strcmp(val, "stick"))
++            s_cfg.look_direct = 0;
++        else
++            fprintf(stderr, "  [MKB] look: %s is neither stick nor direct\n", val);
+     } else if (!strcmp(key, "look_hold")) {
+         /* A key or mouse button by name ("mouse3", "v"); empty or "none"
+          * aims all the time, as before. */
+@@ -104,6 +113,7 @@ static void mkb_load_config(void)
+         "RECOMP_MKB_KEYS", "keys",
+         "RECOMP_MKB_LOOK_HOLD", "look_hold",
+         "RECOMP_MKB_SMOOTH", "smooth",
++        "RECOMP_MKB_LOOK", "look",
+         NULL
+     };
+     char path[MAX_PATH];
+@@ -156,6 +166,9 @@ static void mkb_load_config(void)
+  * with InterlockedAdd, the poll takes everything with Exchange(0). */
+ static volatile LONG s_dx, s_dy;
+ static volatile LONG s_wheel;        /* wheel steps since last poll   */
++/* look=direct: aim movement the polls passed on, for mkb_take_look. The
++ * poll adds, the title takes everything; both with Interlocked calls. */
++static volatile LONG s_look_dx, s_look_dy;
+ /* Mouse buttons, 1 L, 2 R, 4 M, 8 X1, 16 X2: held now, and pressed since
+  * the last poll. The poll reads both, so a button held across polls stays
+  * down and a click shorter than a poll is still seen once. */
+@@ -486,7 +499,13 @@ int mkb_merge(DWORD dwPort, XBOX_INPUT_STATE *pState)
+         return 0;
+ 
+     if (!s_active) {
++        /* Released with F9: movement made in the meantime is the desktop's,
++         * not aim to deliver all at once on the next capture. */
+         mkb_manage_cursor(0);
++        InterlockedExchange(&s_dx, 0);
++        InterlockedExchange(&s_dy, 0);
++        InterlockedExchange(&s_look_dx, 0);
++        InterlockedExchange(&s_look_dy, 0);
+         return 0;
+     }
+ 
+@@ -496,6 +515,8 @@ int mkb_merge(DWORD dwPort, XBOX_INPUT_STATE *pState)
+         mkb_manage_cursor(0);
+         InterlockedExchange(&s_dx, 0);
+         InterlockedExchange(&s_dy, 0);
++        InterlockedExchange(&s_look_dx, 0);
++        InterlockedExchange(&s_look_dy, 0);
+         return 0;
+     }
+     /* With look_hold the pointer is the player's until they hold the key:
+@@ -589,7 +610,12 @@ int mkb_poll_at(XBOX_INPUT_STATE *pState, double now_ms)
+     memset(analog, 0, sizeof analog);
+ 
+     /* ---- mouse: aim ---- */
+-    {
++    if (s_cfg.look_direct) {
++        /* The title turns by the movement itself (mkb_take_look); the
++         * stick stays the controller's. */
++        if (dx) InterlockedAdd(&s_look_dx, dx);
++        if (dy) InterlockedAdd(&s_look_dy, dy);
++    } else {
+         double cx, cy;
+         if (mkb_aim_counts(dx, dy, now_ms, &cx, &cy)) {
+             double ax =  cx / (double)s_cfg.full;
+@@ -678,3 +704,46 @@ merge:
+         pState->dwPacketNumber = ++packet;
+     return any;
+ }
++
++/* ---- direct look ------------------------------------------------------- */
++
++/* Movement older than this, counted from the title's last take, is dropped:
++ * the title was not looking. Longer than any frame, shorter than a menu. */
++#define MKB_LOOK_STALE_MS 250.0
++
++int mkb_look_direct(void)
++{
++    return mkb_enabled() && s_cfg.look_direct;
++}
++
++int mkb_take_look_at(double *dx, double *dy, double now_ms)
++{
++    static double last = -1.0;
++    LONG x, y;
++    int stale;
++
++    if (dx) *dx = 0.0;
++    if (dy) *dy = 0.0;
++    if (!s_cfg.look_direct)
++        return 0;
++    x = InterlockedExchange(&s_look_dx, 0);
++    y = InterlockedExchange(&s_look_dy, 0);
++    stale = last < 0.0 || now_ms < last || now_ms - last > MKB_LOOK_STALE_MS;
++    last = now_ms;
++    if (stale)
++        return 1;
++    /* Right and up are positive; raw input counts down as positive. */
++    if (dx) *dx = (double)x * s_cfg.sens;
++    if (dy) *dy = (double)-y * s_cfg.sens * (s_cfg.invert_y ? -1.0 : 1.0);
++    return 1;
++}
++
++int mkb_take_look(double *dx, double *dy)
++{
++    if (!mkb_look_direct()) {
++        if (dx) *dx = 0.0;
++        if (dy) *dy = 0.0;
++        return 0;
++    }
++    return mkb_take_look_at(dx, dy, mkb_now_ms());
++}
+diff --git a/src/input/mkb_input.h b/src/input/mkb_input.h
+index 653aa52..3ec5584 100644
+--- a/src/input/mkb_input.h
++++ b/src/input/mkb_input.h
+@@ -33,6 +33,12 @@
+  *                         between a push and rest; averaged, it shows the
+  *                         mouse's speed. RECOMP_MKB_FULL is then counts
+  *                         per 60 Hz frame rather than per poll.
++ *   RECOMP_MKB_LOOK=direct aim movement is not turned into a stick push
++ *                         but kept for the title to read with
++ *                         mkb_take_look (default "stick"). For a title
++ *                         with a hook in its look code: a stick has a top
++ *                         speed and often a ramp, a mouse should have
++ *                         neither. Only _SENS and _INVERT_Y apply.
+  *   RECOMP_MKB_INI=path   config file (same keys, one per line)
+  *
+  * F9 toggles mouse/keyboard capture at runtime. Capture is only
+@@ -81,6 +87,20 @@ int  mkb_poll_at(XBOX_INPUT_STATE *pState, double now_ms);   /* with a given clo
+  * no client area. */
+ int  mkb_capture_rect(HWND hwnd, RECT *out);
+ 
++/* look=direct: the aim movement the polls passed on since the last take,
++ * in mouse counts times RECOMP_MKB_SENS, right and up positive (up is
++ * down with RECOMP_MKB_INVERT_Y). Movement is passed on only while the
++ * layer captures (F9, foreground and look_hold as for the stick). A take
++ * more than 250 ms after the previous one returns nothing and drops what
++ * was saved up, so a title that stops asking during a menu does not get
++ * it all at once afterwards.
++ * Returns 1 when direct look is on (even with no movement), 0 otherwise,
++ * with *dx and *dy then 0. Safe from any thread; one taker. The _at form
++ * takes the clock, for tests. */
++int  mkb_look_direct(void);
++int  mkb_take_look(double *dx, double *dy);
++int  mkb_take_look_at(double *dx, double *dy, double now_ms);
++
+ /* Hiding the pointer while the layer aims. ShowCursor counts per thread,
+  * and the layer runs on the title's pad-poll thread, so the window that
+  * shows the game hides it on its own thread:
+diff --git a/tests/input_mkb/test_main.c b/tests/input_mkb/test_main.c
+index 8312a5c..d28f86f 100644
+--- a/tests/input_mkb/test_main.c
++++ b/tests/input_mkb/test_main.c
+@@ -4,8 +4,9 @@
+  * Checks the poll's rules with events handed in as the raw-input thread
+  * would: a mouse button held across polls stays pressed (it used to read
+  * as released from the second poll on), a click shorter than a poll is
+- * seen once, look_hold drops movement made without its key, and keys=0
+- * leaves keys and buttons alone.
++ * seen once, look_hold drops movement made without its key, keys=0
++ * leaves keys and buttons alone, and look=direct hands movement to the
++ * title instead of the stick.
+  */
+ #include <windows.h>
+ #include "mkb_input.h"
+@@ -167,12 +168,80 @@ static void test_smooth(void)
+     poll_at(3000.0);
+ }
+ 
++/* look=direct: polls pass movement on instead of pushing the stick, the
++ * title takes it in counts (right and up positive) times sens, and a take
++ * long after the previous one drops what was saved up. */
++static void test_direct_look(void)
++{
++    XBOX_GAMEPAD g;
++    double dx, dy;
++    int on;
++
++    mkb_set_option("look_hold", "none");
++    mkb_set_option("smooth", "0");
++    mkb_set_option("sens", "1");
++    mkb_set_option("invert_y", "0");
++
++    CHECK(mkb_take_look_at(&dx, &dy, 100.0) == 0 && dx == 0.0 && dy == 0.0,
++          "stick mode: take gave %d (%g, %g)", 0, dx, dy);
++    mkb_set_option("look", "direct");
++    on = mkb_take_look_at(&dx, &dy, 1000.0);        /* first take: nothing saved */
++    CHECK(on == 1, "direct: take returned %d", on);
++
++    mkb_note_mouse(12, -5, 0, 0);
++    g = poll_at(1001.0);
++    CHECK(g.sThumbRX == 0 && g.sThumbRY == 0, "direct: stick pushed (%d, %d)",
++          g.sThumbRX, g.sThumbRY);
++    mkb_note_mouse(3, 0, 0, 0);
++    poll_at(1005.0);
++    mkb_take_look_at(&dx, &dy, 1016.0);
++    CHECK(dx == 15.0 && dy == 5.0, "direct: took (%g, %g), want (15, 5)", dx, dy);
++    mkb_take_look_at(&dx, &dy, 1032.0);
++    CHECK(dx == 0.0 && dy == 0.0, "direct: second take (%g, %g)", dx, dy);
++
++    /* Movement not yet polled is not handed over. */
++    mkb_note_mouse(7, 0, 0, 0);
++    mkb_take_look_at(&dx, &dy, 1048.0);
++    CHECK(dx == 0.0, "direct: unpolled movement taken: %g", dx);
++    poll_at(1050.0);
++
++    /* sens and invert_y apply. */
++    mkb_set_option("sens", "0.5");
++    mkb_set_option("invert_y", "1");
++    mkb_note_mouse(-4, 6, 0, 0);
++    poll_at(1060.0);
++    mkb_take_look_at(&dx, &dy, 1064.0);
++    CHECK(dx == (7.0 - 4.0) * 0.5 && dy == 6.0 * 0.5,
++          "direct: sens 0.5, invert: (%g, %g), want (1.5, 3)", dx, dy);
++    mkb_set_option("sens", "1");
++    mkb_set_option("invert_y", "0");
++
++    /* A menu: no take for a second. What was moved meanwhile is dropped,
++     * and taking resumes normally on the next frame. */
++    mkb_note_mouse(400, 0, 0, 0);
++    poll_at(1100.0);
++    mkb_take_look_at(&dx, &dy, 2100.0);
++    CHECK(dx == 0.0, "direct: stale movement delivered: %g", dx);
++    mkb_note_mouse(2, 0, 0, 0);
++    poll_at(2110.0);
++    mkb_take_look_at(&dx, &dy, 2116.0);
++    CHECK(dx == 2.0, "direct: after the menu took %g, want 2", dx);
++
++    /* Back to the stick. */
++    mkb_set_option("look", "stick");
++    CHECK(mkb_take_look_at(&dx, &dy, 2132.0) == 0, "stick again: take still on");
++    mkb_note_mouse(4, 0, 0, 0);
++    g = poll_at(2140.0);
++    CHECK(g.sThumbRX > 0, "stick again: RX %d", g.sThumbRX);
++}
++
+ int main(void)
+ {
+     test_held_buttons();
+     test_look_hold();
+     test_keys_off();
+     test_smooth();
++    test_direct_look();
+     printf("input_mkb: %d checks, %d failed\n", g_checks, g_fail);
+     return g_fail ? 1 : 0;
+ }

@@ -157,6 +157,18 @@ target_compile_definitions(bruteforce_usb_test PRIVATE WIN32_LEAN_AND_MEAN NOMIN
 target_include_directories(bruteforce_usb_test PRIVATE "${XBOXRECOMP_DIR}/src")
 target_link_libraries(bruteforce_usb_test PRIVATE xboxrecomp)
 
+add_executable(bruteforce_mouse_look_test EXCLUDE_FROM_ALL
+    tests/mouse_look_test.c src/recomp_manual.c src/perf_counters.c)
+target_compile_definitions(bruteforce_mouse_look_test PRIVATE
+    WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_include_directories(bruteforce_mouse_look_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${XBOXRECOMP_DIR}/templates/runtime"
+    "${XBOXRECOMP_DIR}/src"
+    "${XBOXRECOMP_DIR}/src/kernel"
+)
+target_link_libraries(bruteforce_mouse_look_test PRIVATE host_time)
+
 add_executable(bruteforce_interrupt_test EXCLUDE_FROM_ALL
     tests/interrupt_test.c src/recomp_manual.c src/perf_counters.c)
 target_compile_definitions(bruteforce_interrupt_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
@@ -325,6 +337,7 @@ if(MSVC)
         /bigobj /experimental:c11atomics "/MP${BRUTEFORCE_COMPILE_JOBS}")
     target_compile_options(bruteforce_camera_trace_test PRIVATE /experimental:c11atomics)
     target_compile_options(bruteforce_interrupt_test PRIVATE /experimental:c11atomics)
+    target_compile_options(bruteforce_mouse_look_test PRIVATE /experimental:c11atomics)
     target_link_options(bruteforce PRIVATE /LARGEADDRESSAWARE)
     if(BRUTEFORCE_ENABLE_LTCG)
         include(CheckIPOSupported)

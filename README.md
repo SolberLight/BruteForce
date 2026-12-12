@@ -101,11 +101,12 @@ before pressing Play.
 - **Controls** (Controls tab): the keys, up to four per control, and the
   controller button for each Xbox control, and which of your controller's
   sticks moves each of the game's. The keyboard, mouse and a controller play
-  together as player 1. **Mouse aim** (off by default) turns the camera with
-  the mouse, with speed, smoothing and invert-Y choices; F9 releases and
-  recaptures the mouse while playing. RecompLauncher shows the same choices
-  as Keyboard & Mouse and Controller lists and the mouse settings. Mouse aim
-  works as a push on the right stick, so it is not one-to-one. Controller
+  together as player 1. **Mouse aim** (off by default) turns the camera and
+  aims by as much as the mouse moves, with speed and invert-Y choices; F9
+  releases and recaptures the mouse while playing. RecompLauncher shows the
+  same choices as Keyboard & Mouse and Controller lists and the mouse
+  settings. Mouse aim has been checked with injected movement, not yet with a
+  real mouse. Controller
   remapping has not yet been tried with a controller attached.
 - **Window and display** (Display tab): windowed or borderless fullscreen,
   window size, sharp (point) or smooth (linear) scaling, and VSync.

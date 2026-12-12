@@ -12,6 +12,7 @@
 #include "xbox_memory_layout.h"
 #include "platform/host_time.h"
 #include "perf_counters.h"
+#include "input/mkb_input.h"
 
 #define BRUTEFORCE_DEVICE_GLOBAL 0x0037DD88u
 #define BRUTEFORCE_DEVICE_SEMAPHORE_OFFSET 0x30u
@@ -829,6 +830,106 @@ void sub_00377F80(void)
     sub_00377F80_gen();
     if (trapped)
         xbox_Nv2aGraphCompleteTrap();
+}
+
+/* Mouse look. sub_001332A0, the player controller's per-frame routine, turns
+ * the look actions into a yaw and a pitch (FINDINGS: the player's look code
+ * and its turn ramp): saturated at 0.85 of the stick, multiplied by a ramp
+ * that needs the stick held at full speed, then handed to sub_0011E5E0 (turn
+ * rate = class turn rate x yaw) and sub_0011E840 (pitch angle += pitch x
+ * class turn rate x frame time / 2). A mouse pushing the stick never holds
+ * it, so it never gets past the base 90 degrees/s. With the mouse layer's
+ * direct look, this hook adds the mouse's movement to the finished yaw and
+ * pitch instead, as a turn of BRUTEFORCE_MOUSE_DEGREES per count (times
+ * RECOMP_MKB_SENS) over this frame: no top speed, no ramp, and a controller's
+ * stick still works as before. The routine calls sub_0011E570 (store the
+ * move vector) at 0x00134046 just before the two turn calls, with the
+ * character in ECX and its own frame one word above the return address. */
+#define LOOK_CALL_RETURN 0x0013404Bu
+#define LOOK_FRAME_YAW 0x1Cu
+#define LOOK_FRAME_PITCH 0x18u
+#define LOOK_FRAME_TIME 0x74u
+#define LOOK_CHARACTER_CLASS 0x0Cu
+#define LOOK_CLASS_TURN_RATE 0x2D0u
+#define LOOK_DEFAULT_DEGREES 0.05
+
+static float guest_float_at(volatile uint32_t *word)
+{
+    uint32_t bits = *word;
+    float value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static void guest_float_store(volatile uint32_t *word, float value)
+{
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    *word = bits;
+}
+
+static BOOL CALLBACK initialize_mouse_degrees(PINIT_ONCE once, PVOID parameter, PVOID *context)
+{
+    double *degrees = (double *)parameter;
+    const char *text = getenv("BRUTEFORCE_MOUSE_DEGREES");
+    char *end;
+    double value;
+
+    (void)once;
+    (void)context;
+    *degrees = LOOK_DEFAULT_DEGREES;
+    if (text && *text) {
+        value = strtod(text, &end);
+        if (end != text && *end == '\0' && value > 0.0 && value <= 10.0)
+            *degrees = value;
+        else
+            fprintf(stderr, "[MOUSE] BRUTEFORCE_MOUSE_DEGREES=%s is not in (0, 10]; "
+                            "using %.3f\n", text, LOOK_DEFAULT_DEGREES);
+    }
+    return TRUE;
+}
+
+void sub_0011E570_enter(void)
+{
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    static double degrees;
+    volatile uint32_t *ret, *yaw, *pitch, *frame_time, *class_va, *rate;
+    double dx, dy, seconds, turn_rate, radians;
+    uint32_t frame;
+
+    if (!mkb_look_direct())
+        return;
+    ret = guest_word(g_esp, 0);
+    if (ret == NULL || *ret != LOOK_CALL_RETURN || g_esp > UINT32_MAX - 0x100u)
+        return;
+    if (!mkb_take_look(&dx, &dy) || (dx == 0.0 && dy == 0.0))
+        return;
+    if (!InitOnceExecuteOnce(&once, initialize_mouse_degrees, &degrees, NULL))
+        abort();
+
+    frame = g_esp + 4u;
+    yaw = guest_word(frame + LOOK_FRAME_YAW, 1);
+    pitch = guest_word(frame + LOOK_FRAME_PITCH, 1);
+    frame_time = guest_word(frame + LOOK_FRAME_TIME, 0);
+    class_va = g_ecx <= UINT32_MAX - LOOK_CHARACTER_CLASS ?
+        guest_word(g_ecx + LOOK_CHARACTER_CLASS, 0) : NULL;
+    if (yaw == NULL || pitch == NULL || frame_time == NULL || class_va == NULL ||
+        *class_va > UINT32_MAX - LOOK_CLASS_TURN_RATE)
+        return;
+    rate = guest_word(*class_va + LOOK_CLASS_TURN_RATE, 0);
+    if (rate == NULL)
+        return;
+    seconds = guest_float_at(frame_time);
+    turn_rate = guest_float_at(rate);
+    /* NaN fails both tests. */
+    if (!(seconds > 0.0 && seconds <= 0.5) || !(turn_rate > 0.01 && turn_rate < 100.0))
+        return;
+
+    /* The game's yaw is negative to the right; its pitch, positive up. */
+    radians = degrees * 3.14159265358979323846 / 180.0;
+    guest_float_store(yaw, (float)(guest_float_at(yaw) - dx * radians / (turn_rate * seconds)));
+    guest_float_store(pitch, (float)(guest_float_at(pitch) +
+                                     dy * radians / (turn_rate * seconds * 0.5)));
 }
 
 recomp_func_t recomp_lookup_manual(uint32_t xbox_va)

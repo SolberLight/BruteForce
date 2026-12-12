@@ -10,6 +10,282 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-12 the pointer is hidden and real-mouse aim is slow
+
+**User report, real mouse, launcher defaults with Mouse aim on, toolkit tree
+`fb4284a2`:** the pointer stayed visible over the game window, and even at
+Mouse aim speed 8 (`RECOMP_MKB_FULL=8`) the mouse barely moved the
+character's aim.
+
+**Pointer, cause (observed):** the mouse layer hid the pointer with
+`ShowCursor(FALSE)` from `mkb_merge`, which runs on the title's pad-poll
+thread. That thread owns no window, and `ShowCursor`'s display count belongs
+to the calling thread. The presenter window's thread kept its count and its
+class arrow cursor. The `input_mkb_capture` fixture shows this directly:
+after a worker thread calls `ShowCursor(FALSE)`, the main thread's count is
+unchanged. The hide was never checked before; the
+[previous finding](#2026-12-12-mouse-aim-turns-the-camera) listed it as not
+verified.
+
+**Pointer, fix and retail check:** framework patch 0057 has the layer set a
+flag only, and the presenter window (`fb_present.c`) answers `WM_SETCURSOR`
+over its client area with no cursor while the flag is set. When the flag
+changes, the presenter's loop re-sends `WM_SETCURSOR`, so the change shows
+without waiting for the pointer to move. One retail run, generation
+`20261211-182357-1ba3179b`, Release, tree
+`71d1a7196629abe092afebb0fb779f6bcc06481e`, launched through
+`launcher.start_game` with Mouse aim on and other settings at their defaults,
+isolated data folder, no controller. A DPI-aware helper focused the window
+after 20 s and put the pointer at the client centre. It then injected 20
+two-count moves; the `RECOMP_MKB_TRACE` lines showed the layer draining
+them. `GetCursorInfo` then gave no cursor and not showing, twice, 1 s
+apart. After F9, with no movement, it gave the arrow, showing. After F9
+again it gave no cursor. Not checked: the FMV window (`video_pump.c`), which
+does not take part, and the GL/SDL presenters.
+
+**Aim speed (hypothesis, not measured):** the layer reports the mouse as a
+right-stick deflection, and `RECOMP_MKB_FULL` is the count of mouse units
+per 60 Hz frame that gives full deflection. At speed 8 that is 8 counts per
+frame, about 480 counts/s, so ordinary hand movement on any common mouse
+already pushes the stick fully. The camera then turns at the game's own
+full-stick rate, which no layer setting can exceed. The speed setting only
+changes how little movement reaches that cap. The injected run in the
+previous finding, at full push, moved the horizon 52–80 px per three
+flips on a 640-wide frame. This has not been converted to degrees per
+second. Whether the title also ramps its turn rate up while the stick is
+held is not established. If it does, short mouse movements would turn the
+camera less than their stick value suggests. Faster or one-to-one aim needs
+a title-side change in `src/`: scaling the title's turn rate while the mouse
+aims, or writing the camera's yaw and pitch directly. The
+[next finding](#2026-12-12-right-stick-turn-speed-and-the-camera-path)
+measured the rate and found the ramp and a larger dead zone.
+
+## 2026-12-12 right-stick turn speed and the camera path
+
+Three retail launches, generation `20261211-182357-1ba3179b`, Release,
+D3D11 at the launcher's defaults, audio off, isolated empty saves, no
+controller. Runs 1 and 2 used tree `71d1a7196629abe092afebb0fb779f6bcc06481e`.
+Run 3 used the same tree plus a local, uncommitted change that made
+`RECOMP_WATCH` also print the host instruction pointer. That change was
+reverted and the game rebuilt. Bench's Quick Campaign pad script reached the
+tutorial, and bench's tutorial inputs followed. Stick input then came from
+`RECOMP_PAD_LIVE` at full throw. A helper read guest memory from outside the
+process. Run 1 ran at 32–76 flips/s in the measured window, every flip a
+changed frame.
+
+**Turn speed (observed, run 1).** Yaw and pitch were sampled at about 250 Hz
+from the D3D view matrix at `0x0037E058` (3x4: right, up and forward rows
+with the position, `0x0037E058`–`0x0037E084`). Yaw is
+`atan2(m[0][2], m[0][0])`; pitch is `asin` of the forward row's height. The
+rotation does not change at rest.
+
+| Right-stick hold | Turn | Starts after | Rate per 0.25 s window (deg/s) |
+| --- | --- | --- | --- |
+| right 100 ms | 10.6° | 84 ms | 42 |
+| right 250 ms | 22.9° | 80 ms | 91 |
+| right 500 ms | 47.9° | 83 ms | 101, 90 |
+| right 1000 ms | 119.4° | 79 ms | 96, 102, 116, 164 |
+| right 2000 ms | 350.3° | 103 ms | 107, 92, 132, 174, 242, 211, 217, 226 |
+| right 4000 ms | 801.5° | 97 ms | ~100 for 0.5 s, then 200–258 |
+| left 4000 ms | −792.4° | 113 ms | the same, mirrored |
+| down 3000 ms | −120.0° (to the limit) | 76 ms | 44, 52, 57, 86, 110, 111, then stop |
+| up / down 300 ms | +14.3° / −14.0° | 62 ms | 47 |
+
+At full deflection the camera turns at about 100°/s for the first 0.5 s.
+It then ramps to about 220–230°/s by about 1 s, and stops within about
+80 ms of release. Pitch works the same way at about half the rate, ramping
+from about 45 to 110°/s, over about 120° of travel. A mouse, which pushes the
+stick in short bursts, therefore gets at most about 100°/s, and ordinary
+movements get less.
+
+**Right-stick dead zone (static, observed in code).** The pad poll
+`sub_001F3250` calls the title's `XInputGetState` (`sub_0037FDB6`). It
+converts each axis as `(raw + 0.5) × 1/32767.5` (constants `0x003A4F74`,
+`0x003A51F8`) and negates Y. Then `sub_001F3400` applies a radial dead zone
+of `0.24` (`0x004071B8`, read only by this code). Below it, the stick is
+zero. Above it, the length is rescaled linearly as `(r − 0.24)/(1 − 0.24)`.
+The mouse layer's minimum push, `RECOMP_MKB_DZ`, defaults to 0.18, which is
+below this dead zone. Its smallest outputs therefore turn nothing, and moderate
+ones turn slowly. This is inferred from the code; no run measured partial
+deflection.
+
+**Input path (static, partly confirmed).** The pad state (`0x24` bytes,
+right stick floats at `+0x1C`/`+0x20`) goes from `sub_001F0BB0` either to
+`sub_001F2CF0`, which adds it to a command object at `[this+0xB4]` (right
+stick at `+0xC`/`+0x10`, clamped to ±1), or to `sub_001EDD00`, which copies
+it into a per-player buffer at `[0x0046995C] + 0xB4 + player × 0x2C`. Live
+reads during a held push found the expected ±1.0 in neither place. The next
+section settles this: the command object is double-buffered and cleared
+every frame, and the stick does go through it.
+
+**Camera objects (observed, runs 1–3).** The render camera object is at
+`0x01C03800`, at the same address in all three runs. It has vtable
+`0x003A27A0`, a 640×480 viewport, near and far planes of 0.1 and 250,
+half-FOVs of 35° and 27.7°, and aspect 4/3 at `+0x2C`. That matches the
+camera state recorded under
+[E1](#e1-camera-trace-implementation). Its world matrix is at `+0x60`
+(right, up, forward, position). With the host instruction pointer added
+to `RECOMP_WATCH` (run 3), all 937 changes to `0x01C03860` came from
+`sub_0003D730+0x1AF`, a generic matrix copy with over 60 callers. The first
+return addresses were the same each time: `sub_0006B810` (the camera's
+matrix setter, vtable `+0x14`), called by `sub_000702A0`. That is a 5.7 KB
+third-person camera controller, reached from `sub_0021A850` ←
+`sub_0014F1D0` ← `sub_000D9840`. `sub_000702A0` reads no pad state. It
+follows another object through virtual calls, so the stick is probably
+turned into rotation upstream, in the player or aim controller. That code
+is not yet found.
+
+**Negative and tooling results.** No guest float holds the yaw as a
+persistent angle. A search for floats whose change matched the camera's
+turn in radians or degrees, through five pushes, found only scratch values
+in the game thread's stack (`0x00F7F868` and `0x00F7F894`, π/2 apart). The
+orientation is probably kept as a matrix. Attaching an external debugger
+with hardware write breakpoints (run 1, after the measurements) left the
+thread holding the interrupt gate stuck. The log then repeated
+`gate holder ... has reached no safe point` and the game stopped making
+frames. `RECOMP_WATCH`'s return-address list includes stale values that
+only look like code. On the forward vector at `0x004038C0` (run 2) it named
+an interface lookup and a render-state routine; the host pointer in run 3 was
+what made the writer certain ([UPSTREAM](UPSTREAM.md) item 60).
+
+## 2026-12-12 the player's look code and its turn ramp
+
+One retail launch (run 4 of the series above). The setup was the same:
+generation `20261211-182357-1ba3179b`, Release, tree
+`71d1a7196629abe092afebb0fb779f6bcc06481e`, no local changes, audio off,
+isolated empty saves. Bench's menu and tutorial inputs were used, then
+full-throw right-stick holds from `RECOMP_PAD_LIVE`. A helper sampled guest
+memory at about 100 Hz during the holds, and saved the words that changed
+across seven RAM snapshots taken around a 3 s right hold and a 3 s left
+hold.
+
+**Input objects (static, confirmed live).** The pad device object (vtable
+`0x00396840`, built by `sub_001F2B00`; at `0x01A1AE00` in this run) holds two
+`0x54`-byte command buffers, at `+0x0C` and `+0x60`. `[+0xB4]` points at the
+buffer being filled and `[+0xB8]` at the previous one. Each poll,
+`sub_001E80E0` swaps the two pointers and clears the new current buffer.
+`sub_001F2CF0` then adds the pad state into it. The right stick's X lands at
+buffer `+0x0C`, which reads 0.9997 at full right and −0.9999 at full left.
+Bindings (`sub_001E7B30`, `sub_001E7C00` and siblings, via `sub_001F2910`)
+copy buffer values into a per-player action map. That is an object with
+vtable `0x00396864` holding 64 action floats at `+0x30`, cleared each frame
+by `sub_001F28C0`. The maps are listed in a 25-slot table at
+`[0x00469948] + 0x250`. The player's map was slot 1 (`0x01C58600`). Turn is
+action 3 (`+0x3C`) and look up/down is action 4 (`+0x40`); a held right
+stick put 0.9997 there and nothing else in any map changed.
+
+**The look code (static).** `sub_00133070` reads one action for an entity:
+the entity's slot is at `+0x20` and the action index is in `ecx`. The
+8 KB player-control routine `sub_001332A0` reads actions 1–4 at
+`0x001335C7`–`0x00133600` and does this with the look values:
+
+1. yaw = −action 3; pitch = −action 4 × `map+0x08` (1.0 here; −1 would
+   invert the look).
+2. Each is multiplied by 1/0.85 (`0x003A54D8` = 1.17647) and clamped to
+   ±1. Any stick value of 0.85 or more, after the game's own dead zone,
+   becomes full speed.
+3. `sub_00133120` reshapes the pair. With `map+0x06` clear (as here) it
+   scales both by length / max(|x|, |y|), so a diagonal reaches the
+   square's corner. Then `sub_00133220` curves pitch only, as
+   (2 − |p|)·p².
+4. **The ramp.** While |yaw| is at least 1.0, a timer at entity `+0x80`
+   adds the frame time (`[esp+0x74]`), up to 1.0. Below 1.0 the timer is
+   reset to zero. Yaw is multiplied by `1 + c × (2.5 − 1)`, with c taken
+   from {0, 0.05, 0.1, 0.25, 0.58, 1} at index `int(timer × 5)`. That gives
+   ×1, ×1.075, ×1.15, ×1.375, ×1.87 and ×2.5 in 0.2 s steps.
+   Pitch has its own timer at `+0x7C`. The constants are at `0x003C0540`
+   (2.5), `0x003A4FD4` (5) and `0x003A4F94`, `0x003A4FF0`, `0x003A5028`,
+   `0x003A535C`.
+5. Both are multiplied by `0x003C054C` (1.0) and by `map+0x0C`. That was
+   1.0 for the player and 1.5 in the other maps. It is a per-player look
+   scale; which menu option or profile sets it is not established. Both
+   are multiplied by 0.75 (`0x003C0550`) while the character's `+0x7DC` is
+   positive, and by an entity factor at `+0x8C` that `0x00133A73` derives.
+   Neither condition was identified.
+6. Yaw goes to `sub_0011E5E0` (at `0x001340A5`), which stores the character's
+   turn rate as `[class+0x2D0] × yaw` at `+0x5F8`, with class at
+   `[character+0x0C]`. Pitch goes to `sub_0011E840` as
+   `pitch × [class+0x2D0] × frame time × 0.5`.
+
+**Live confirmation.** The ramp timer was found by its pattern in the
+snapshots: entity `0x01BFF300` (slot 1) `+0x80` read 0 at rest, 0.285 and
+0.334 at 0.35 s into the right and left holds, 1.0 at 1.8 s, and 0 again
+after release. The camera's rate, timed from when it started moving, fits
+a base of 90°/s in the ramp's steps:
+
+| Into the hold | Measured right / left (deg/s) | 90°/s × ramp step |
+| --- | --- | --- |
+| 0.0–0.2 s | 90, 90 / 93, 95 | 90 |
+| 0.2–0.4 s | 101, 99 / 101, 95 | 97 |
+| 0.4–0.6 s | 104, 103 / 105, 109 | 104 |
+| 0.6–0.8 s | 117, 138 / 122, 129 | 124 |
+| 0.8–1.0 s | 157, 177 / 164, 176 | 168 |
+| 1.0–1.5 s | 175–261, about 220 / 217–239 | 225 |
+
+`[class+0x2D0]` itself was not read. A base of π/2 rad/s (90°/s) is
+inferred from the fit; pitch at half of it matches the 45→110°/s measured
+earlier. The camera started moving within one sample of the action
+appearing in the map. The 80–100 ms delay measured earlier is therefore in
+delivering the press, not in the game.
+
+**Why the mouse is slow (inferred from the code).** Below 0.85 the turn
+rate is linear in the stick value, at 90°/s × value / 0.85. From 0.85 up it
+is 90°/s. The extra speed comes only from the ramp, and the ramp needs the
+stick held at 0.85 or more without a break: 0.2 s for ×1.075 and 1 s for
+×2.5. One frame below 0.85 resets it. A mouse that sends short pushes
+therefore stays at or under 90°/s, about 2 s for a half turn, whatever
+the mouse settings. A higher mouse aim speed in the launchers only reaches
+that limit sooner. A mouse needs either a rotation written directly from its
+movement or a larger `map+0x0C` scale. Holding the ramp timer at 1.0 is not
+enough: the rate would jump from 90 to 225°/s at the 0.85
+threshold.
+
+## 2026-12-12 direct mouse look turns one-to-one
+
+One retail launch, generation `20261212-021054-cec1ff96`, Release,
+toolkit tree `00856c864ca37686c4aac27e1dc1ac625404c7cd` (patch 0058). The
+title's mouse-look hook `sub_0011E570_enter` was compiled in. The setup was
+otherwise as above: audio off, isolated empty saves, bench's menu and tutorial
+inputs. The environment came from `launcher.game_environment` with mouse aim
+on: `RECOMP_MKB=1`, `_KEYS=0`, `_LOOK=direct`, `_SENS=1` (speed 4),
+`_INVERT_Y=0`, `BRUTEFORCE_MOUSE_DEGREES` unset (0.05° per count), and
+`RECOMP_MKB_TRACE=1`. A helper put the game window in front and injected
+relative mouse movement with `SendInput`, which raw input receives as a
+mouse's. It read the camera from the view matrix as above, 1.5 s after each
+gesture.
+
+| Gesture | Counts | Over | Expected | Turned |
+| --- | --- | --- | --- | --- |
+| right, slow | 60 × 30 | 1.0 s | +90° | +90.00° |
+| right, fast | 15 × 120 | 0.25 s | +90° | +90.00° |
+| right, flick (900°/s) | 12 × 300 | 0.2 s | +180° | 180.00° |
+| left, slow | 60 × −30 | 1.0 s | −90° | −90.00° |
+| right, single counts | 40 × 1 | 2.0 s | +2° | +2.00° |
+| up, twice | 2 × (20 × 20) | 0.33 s each | +20° | +20.00°, +20.00° |
+| down, twice | 2 × (20 × 20) | 0.33 s each | −20° | −20.00°, −20.00° |
+| right while F9 released | 20 × 50 | 0.33 s | none | 0.00° |
+| after recapture, no movement | 0 | — | none | 0.00° |
+
+Every turn matched the count × 0.05° to the hundredth of a degree, at any
+speed. The earlier stick-based aim topped out at 90°/s; the flick here turned
+at 900°/s. Single counts were not lost. Pitch went from −8.6° to +11.4°
+and to −28.6° and back, with no yaw change; yaw moves left pitch alone.
+The F9 release dropped the movement made while released, and recapture
+delivered none of it. Halfway through a gesture, the camera trailed the
+injected movement by about 30–50 ms (the fast 90°: half turned 0.154 s
+after the first count, against 0.125 s for the injection). A 400 ms stick
+push before the gestures still turned the camera (38°), so the controller's
+right stick works alongside. The run made 23,377 flips. Its log had only
+the file lookups every run makes. The game was stopped after the gestures.
+
+Limits, inferred from the code and not exercised in this run: the hook adds to the yaw and pitch after the game's own
+zoom scaling (`0x00133F47`) and aim factors, so a zoomed weapon does not
+slow the mouse. The game's own invert setting (`map+0x08`) does not apply to
+the mouse; the launcher's Invert mouse Y does. Split-screen was not tried:
+the mouse would go to the first human controller the game updates each
+frame. No real mouse has been tried; the 0.05° default and the launcher's
+speed steps (×1/3 to ×4) are untested for feel.
+
 ## 2026-12-12 mouse aim turns the camera
 
 Three bounded retail runs checked the launchers' new mouse aim. North

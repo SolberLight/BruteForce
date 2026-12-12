@@ -1,0 +1,277 @@
+diff --git a/src/input/mkb_input.c b/src/input/mkb_input.c
+index 0ba5d5a..e92d02a 100644
+--- a/src/input/mkb_input.c
++++ b/src/input/mkb_input.c
+@@ -389,7 +389,20 @@ int mkb_capture_rect(HWND hwnd, RECT *out)
+     return 1;
+ }
+ 
+-static void mkb_manage_cursor(int capture)
++/* Whether the pointer is to be hidden over the game's windows. Hiding is
++ * the window thread's job, not this one's: ShowCursor's display count
++ * belongs to the calling thread's input state, and mkb_merge runs on the
++ * title's pad-poll thread, which owns no window, so ShowCursor(FALSE) here
++ * left the pointer showing over the game. The window's own procedure asks
++ * mkb_window_setcursor instead. */
++static volatile LONG s_cursor_hidden;
++
++int mkb_cursor_hidden(void)
++{
++    return InterlockedCompareExchange(&s_cursor_hidden, 0, 0) != 0;
++}
++
++void mkb_capture_cursor_for(HWND target, int capture)
+ {
+     static int captured;        /* hidden and clipped by us           */
+     static unsigned long last;
+@@ -401,21 +414,47 @@ static void mkb_manage_cursor(int capture)
+          * the window can move or resize under it. */
+         if (!captured || now - last >= 500) {
+             RECT r;
+-            if (mkb_capture_rect(GetForegroundWindow(), &r))
++            if (mkb_capture_rect(target, &r))
+                 ClipCursor(&r);
+             last = now;
+         }
+         if (!captured) {
+-            ShowCursor(FALSE);
++            InterlockedExchange(&s_cursor_hidden, 1);
+             captured = 1;
+         }
+     } else if (captured) {
+-        ShowCursor(TRUE);
++        InterlockedExchange(&s_cursor_hidden, 0);
+         ClipCursor(NULL);
+         captured = 0;
+     }
+ }
+ 
++static void mkb_manage_cursor(int capture)
++{
++    mkb_capture_cursor_for(GetForegroundWindow(), capture);
++}
++
++int mkb_window_setcursor(HWND hwnd, WPARAM wparam, LPARAM lparam)
++{
++    if ((HWND)wparam != hwnd || LOWORD(lparam) != HTCLIENT
++            || !mkb_cursor_hidden())
++        return 0;
++    SetCursor(NULL);
++    return 1;
++}
++
++void mkb_window_cursor_refresh(HWND hwnd)
++{
++    POINT p;
++    LRESULT hit;
++
++    if (!hwnd || !GetCursorPos(&p) || WindowFromPoint(p) != hwnd)
++        return;
++    hit = SendMessageA(hwnd, WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y));
++    SendMessageA(hwnd, WM_SETCURSOR, (WPARAM)hwnd,
++                 MAKELPARAM((WORD)hit, WM_MOUSEMOVE));
++}
++
+ /* Radial deadzone compensation: an input radius in [0..1] comes out as
+  * [dz..1], so the smallest mouse correction still clears the title's
+  * own deadzone, and the response stays linear above it. */
+diff --git a/src/input/mkb_input.h b/src/input/mkb_input.h
+index 34cfa6b..653aa52 100644
+--- a/src/input/mkb_input.h
++++ b/src/input/mkb_input.h
+@@ -81,6 +81,25 @@ int  mkb_poll_at(XBOX_INPUT_STATE *pState, double now_ms);   /* with a given clo
+  * no client area. */
+ int  mkb_capture_rect(HWND hwnd, RECT *out);
+ 
++/* Hiding the pointer while the layer aims. ShowCursor counts per thread,
++ * and the layer runs on the title's pad-poll thread, so the window that
++ * shows the game hides it on its own thread:
++ *
++ *   case WM_SETCURSOR:
++ *       if (mkb_window_setcursor(hwnd, wParam, lParam)) return TRUE;
++ *
++ * and, from its message loop, mkb_window_cursor_refresh(hwnd) when
++ * mkb_cursor_hidden() changes, so the change shows before the pointer next
++ * moves. mkb_window_setcursor returns 1 when it hid the pointer (over the
++ * client area while captured); 0 leaves the message to the window.
++ * mkb_capture_cursor_for is mkb_merge's capture step with the window to
++ * hold the pointer in given (mkb_merge gives the foreground one); NULL
++ * hides without holding, for tests. */
++int  mkb_cursor_hidden(void);
++void mkb_capture_cursor_for(HWND target, int capture);
++int  mkb_window_setcursor(HWND hwnd, WPARAM wparam, LPARAM lparam);
++void mkb_window_cursor_refresh(HWND hwnd);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/video/fb_present.c b/src/video/fb_present.c
+index 836322d..63e991d 100644
+--- a/src/video/fb_present.c
++++ b/src/video/fb_present.c
+@@ -39,6 +39,7 @@
+  * is the thing that receives the keys, so that is what has to remember
+  * them. */
+ #include "keyboard.h"   /* src/input */
++#include "mkb_input.h"  /* src/input: the pointer hidden while the mouse aims */
+ #include "gpu_present.h"
+ #include "display_awake.h"
+ #include "present_capture.h"
+@@ -449,6 +450,12 @@ static LRESULT CALLBACK fb_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
+             return 0;
+     }
+     switch (m) {
++    case WM_SETCURSOR:
++        /* RECOMP_MKB aiming: no pointer over the picture. The layer cannot
++         * hide it from its own thread (mkb_input.h). */
++        if (mkb_window_setcursor(h, w, l))
++            return TRUE;
++        break;
+     case WM_ACTIVATE:
+     case WM_ACTIVATEAPP:
+     case WM_SIZE:
+@@ -902,6 +909,16 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+         }
+         if (!InterlockedCompareExchange(&s_fb_running, 1, 1))
+             break;
++        /* The mouse layer captured or released the pointer: show the
++         * change now, not at the pointer's next movement. */
++        {
++            static int cursor_hidden;
++            int hidden = mkb_cursor_hidden();
++            if (hidden != cursor_hidden) {
++                cursor_hidden = hidden;
++                mkb_window_cursor_refresh(hwnd);
++            }
++        }
+         recomp_display_awake_update(&s_display_awake, hwnd);
+         if (s_capture.active) {
+             AcquireSRWLockShared(&s_fb_config_lock);
+diff --git a/tests/input_mkb_capture/CMakeLists.txt b/tests/input_mkb_capture/CMakeLists.txt
+index 485fbef..90e79f6 100644
+--- a/tests/input_mkb_capture/CMakeLists.txt
++++ b/tests/input_mkb_capture/CMakeLists.txt
+@@ -2,8 +2,10 @@ cmake_minimum_required(VERSION 3.20)
+ project(input_mkb_capture_regression C)
+ # Where the mouse+keyboard layer holds the hidden pointer while it aims
+ # (src/input/mkb_input.c, mkb_capture_rect): the client area, not the whole
+-# window with its title bar. Windows only, as the layer is; makes windows
+-# but never shows them.
++# window with its title bar; and who hides it: the window's own thread,
++# asked through mkb_window_setcursor, since ShowCursor from the pad-poll
++# thread hid nothing. Windows only, as the layer is; makes windows but never
++# shows them.
+ set(CMAKE_C_STANDARD 11)
+ enable_testing()
+ add_executable(input_mkb_capture_test test_main.c
+diff --git a/tests/input_mkb_capture/test_main.c b/tests/input_mkb_capture/test_main.c
+index a941d13..9bcc275 100644
+--- a/tests/input_mkb_capture/test_main.c
++++ b/tests/input_mkb_capture/test_main.c
+@@ -6,6 +6,11 @@
+  * to be the whole window: in a framed window the top edge is the title bar,
+  * where a click is the window's and never a mouse-button binding's. The
+  * rectangle has to be the client area, in screen coordinates.
++ *
++ * Hiding the pointer: the layer runs on the title's pad-poll thread, and
++ * ShowCursor's count is that thread's own, so the pointer stayed in view over
++ * the game. Capture now only sets a flag, and the window's thread hides the
++ * pointer when it answers WM_SETCURSOR.
+  */
+ #include <windows.h>
+ #include "mkb_input.h"
+@@ -108,11 +113,94 @@ static void test_no_window(void)
+     CHECK(!mkb_capture_rect(GetDesktopWindow(), NULL), "a null output was written");
+ }
+ 
++static DWORD WINAPI capture_worker(LPVOID arg)
++{
++    /* NULL: set the hidden state without clipping the real pointer. */
++    mkb_capture_cursor_for(NULL, (int)(INT_PTR)arg);
++    return 0;
++}
++
++static DWORD WINAPI show_cursor_worker(LPVOID arg)
++{
++    (void)arg;
++    ShowCursor(FALSE);
++    ShowCursor(TRUE);
++    ShowCursor(FALSE);          /* left hidden, as the old capture did */
++    return 0;
++}
++
++static void run_worker(LPTHREAD_START_ROUTINE fn, int arg)
++{
++    HANDLE t = CreateThread(NULL, 0, fn, (LPVOID)(INT_PTR)arg, 0, NULL);
++    CHECK(t != NULL, "thread creation failed");
++    if (t) {
++        WaitForSingleObject(t, INFINITE);
++        CloseHandle(t);
++    }
++}
++
++/* Why the old capture showed the pointer: a ShowCursor(FALSE) on another
++ * thread does not change this thread's count. */
++static void test_show_cursor_is_per_thread(void)
++{
++    int before, after;
++
++    before = ShowCursor(FALSE) + 1;
++    ShowCursor(TRUE);
++    run_worker(show_cursor_worker, 0);
++    after = ShowCursor(FALSE) + 1;
++    ShowCursor(TRUE);
++    CHECK(before == after, "another thread's ShowCursor(FALSE) moved this "
++          "thread's count from %d to %d", before, after);
++}
++
++static void test_hidden_by_the_window_thread(void)
++{
++    HWND h = make_window(WS_OVERLAPPEDWINDOW, 100, 120, 640, 480);
++    HWND other = make_window(WS_POPUP, 0, 0, 100, 100);
++    HCURSOR arrow = LoadCursorA(NULL, IDC_ARROW);
++    LPARAM client = MAKELPARAM(HTCLIENT, WM_MOUSEMOVE);
++    LPARAM caption = MAKELPARAM(HTCAPTION, WM_MOUSEMOVE);
++
++    CHECK(h && other, "window creation failed (%lu)", (unsigned long)GetLastError());
++    if (!h || !other)
++        return;
++    CHECK(!mkb_cursor_hidden(), "hidden before any capture");
++    CHECK(!mkb_window_setcursor(h, (WPARAM)h, client),
++          "took WM_SETCURSOR with nothing captured");
++
++    /* Captured on another thread, as the pad poll does. */
++    run_worker(capture_worker, 1);
++    CHECK(mkb_cursor_hidden(), "a capture on another thread is not seen");
++    SetCursor(arrow);
++    CHECK(mkb_window_setcursor(h, (WPARAM)h, client),
++          "did not take WM_SETCURSOR over the client area while captured");
++    CHECK(GetCursor() == NULL, "the window's thread still has a pointer");
++    SetCursor(arrow);
++    CHECK(!mkb_window_setcursor(h, (WPARAM)h, caption),
++          "hid the pointer over the title bar");
++    CHECK(!mkb_window_setcursor(h, (WPARAM)other, client),
++          "hid the pointer for another window's message");
++    CHECK(GetCursor() == arrow, "the pointer changed outside the client area");
++
++    /* Released (F9, or the game left the foreground). */
++    run_worker(capture_worker, 0);
++    CHECK(!mkb_cursor_hidden(), "still hidden after release");
++    CHECK(!mkb_window_setcursor(h, (WPARAM)h, client),
++          "took WM_SETCURSOR after release");
++    /* A window not under the pointer is left alone. */
++    mkb_window_cursor_refresh(NULL);
++    DestroyWindow(other);
++    DestroyWindow(h);
++}
++
+ int main(void)
+ {
+     test_framed_window();
+     test_borderless_window();
+     test_no_window();
++    test_show_cursor_is_per_thread();
++    test_hidden_by_the_window_thread();
+     printf("input_mkb_capture: %d checks, %d failed\n", g_checks, g_fail);
+     return g_fail ? 1 : 0;
+ }

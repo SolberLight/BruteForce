@@ -4,17 +4,19 @@ The rendering architecture is in [RENDERING.md](RENDERING.md),
 the performance plan is in [PERFPLAN.md](PERFPLAN.md), measured
 results are in [FINDINGS.md](FINDINGS.md), and framework work is
 tracked in [UPSTREAM.md](UPSTREAM.md). The current framework pin is xboxrecomp
-v0.19.0 at `e71693bb389e604cefd2f39dc35cc18b1a8ff5c2` with 50 local patches
+v0.19.0 at `e71693bb389e604cefd2f39dc35cc18b1a8ff5c2` with 52 local patches
 and two selected upstream pull requests: open PR #405 (keyboard rebinding)
 and open PR #406 (mouse-layer fixes, aim-only mode and smoothing, three
 commits). Its reconstructed tree is
-`fb4284a2d29c150d93429259406f8f7af85ab729`: the rebase's tree
+`00856c864ca37686c4aac27e1dc1ac625404c7cd`: the rebase's tree
 `9575e4dbf5a410d0553bb2a40f35268203062118` plus patch 0053, which makes the
 CPU path's clears honour the clear rectangle; patch 0054, which corrects the
 EEPROM defaults comment; for the launchers' Controls tab (2026-12-12), #405
 and patch 0055's controller remapping; and for mouse aim (2026-12-12), #406
-and patch 0056, which keeps the hidden pointer in the client area. The tree
-before mouse aim was `92daff11db35662e302646441bbc91e1dc541edc`, before the
+and patch 0056, which keeps the hidden pointer in the client area; patch
+0057, which hides that pointer from the window's own thread; and patch 0058,
+which hands mouse movement to the title's look hook. The tree before 0058 was
+`71d1a7196629abe092afebb0fb779f6bcc06481e`, before 0057 `fb4284a2d29c150d93429259406f8f7af85ab729`, before mouse aim `92daff11db35662e302646441bbc91e1dc541edc`, before the
 controls work `84405d8b4ed6ad46c633ba8d1c12283b1d7cf929`, and with 0053 alone
 `85ee9c13ddcf51b14453e795ad62e3e18a988505`. The 2026-12-11 rebase retired
 0037 (merged #371) and 0046 (replaced by #365's method runs), reduced 0019,
@@ -25,7 +27,9 @@ Framework tools pass (1,104 passed, 2 skipped), as do 37 native fixture
 groups (108 CTests) and the full project suite against a v0.19 synthetic
 build (879 passed, 152 skipped; four fixtures adapted to #359 and #369).
 Regeneration `20261211-182357-1ba3179b` matches discovery exactly; see
-[FINDINGS](FINDINGS.md#2026-12-11-v019-regeneration). Bounded one-core,
+[FINDINGS](FINDINGS.md#2026-12-11-v019-regeneration). The current
+generation, `20261212-021054-cec1ff96`, adds the mouse-look entry hook
+`sub_0011E570`. Bounded one-core,
 audio-on CPU and D3D11 smokes reached Basic Controls under the new trap
 default, with no trap give-ups, so the v0.19 base-acceptance gate is met
 (same section). The rebase dispositions are in
@@ -646,20 +650,19 @@ These are synthetic results, not a title comparison.
   start through a native executable so the launcher's ReShade looks can be
   enabled. The executable started directly still uses the framework's save
   defaults rather than the [data folder](USER_GUIDE.md#data-folder).
-- Mouse aim (2026-12-12, off by default) is retail-checked with injected
-  movement only ([FINDINGS](FINDINGS.md#2026-12-12-mouse-aim-turns-the-camera)).
-  Remaining, in order: play with a real mouse to tune the default speed (4,
-  `RECOMP_MKB_FULL=32`) and smoothing (50 ms) and check slow movement and
-  vertical aim; check the pointer is actually hidden in the game window
-  (`ShowCursor` runs on the poll thread, which owns no window); then decide
-  whether mouse aim should default on and whether to suggest mouse-button
-  trigger bindings with it (which trigger fires is not yet established). Watch
-  for the reported HUD and glow loss with mouse movement in the live window.
-  If stick emulation still feels soft after tuning, one-to-one aim would mean
-  writing the camera's yaw and pitch from `src/`, a title-specific
-  investigation that has not started. Before filing patch 0056
-  ([UPSTREAM](UPSTREAM.md) item 58), decide with the user whether it goes as a
-  follow-up to #406.
+- Mouse aim (2026-12-12, off by default) now turns by the mouse's movement
+  through patch 0058's direct look and the title hook `sub_0011E570_enter`
+  ([COMPLETED](COMPLETED.md); retail check with injected movement:
+  [FINDINGS](FINDINGS.md#2026-12-12-direct-mouse-look-turns-one-to-one)).
+  Next: try it with a real mouse and tune `BRUTEFORCE_MOUSE_DEGREES` (0.05)
+  and the speed steps for feel. Decide whether a zoomed weapon should slow
+  the mouse as it slows the stick (the hook adds after the game's zoom
+  scaling at `0x00133F47`). Then decide whether mouse aim should default on,
+  and whether to suggest mouse-button trigger bindings with it (which
+  trigger fires is not yet established). Watch for the reported HUD and glow
+  loss with mouse movement in the live window. Before filing patches 0056,
+  0057 and 0058 ([UPSTREAM](UPSTREAM.md) items 58, 59 and 61), decide with
+  the user whether they go as a follow-up to #406.
 - The current-generation guest surface-read diagnostic is complete; see
   [COMPLETED](COMPLETED.md#d-pipeline-and-compatibility). Treat it as a requirement to retain readback, not proof
   of a live title surface read, and do not repeat it unless its live

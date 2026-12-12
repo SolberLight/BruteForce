@@ -597,7 +597,7 @@ project has not commented on or amended it.
 | PR | Purpose | Pinned commit | Status checked 2026-12-12 |
 | --- | --- | --- | --- |
 | [#405](https://github.com/sp00nznet/xboxrecomp/pull/405) (moff3tt) | Keyboard rebinding: `RECOMP_KEY_<CONTROL>`, port layouts, a walk key, round diagonals; the Win32 window ignores `SC_KEYMENU` while the keyboard is a pad. | `1b44320ed6456d0e8229522f8663c38a14a89663` | Open, mergeable, one commit on v0.19.0. Selected 2026-12-12 for the launchers' Controls tab. Its `input_keyboard` checks and the frozen `input_keyboard_map` resolver pass on the combined tree. Patch 0039's `fb_present.c` hunk had its context refreshed to apply after it (same added lines). A retail smoke with `RECOMP_KEY_TRACE=1` printed the launcher's bindings, including a key moved off its default control. |
-| [#406](https://github.com/sp00nznet/xboxrecomp/pull/406) (moff3tt) | Mouse-and-keyboard layer (`mkb_input.c`): a held mouse button stays pressed; `RECOMP_MKB_KEYS=0` (aim only, keys left to #405); `RECOMP_MKB_LOOK_HOLD`; `RECOMP_MKB_SMOOTH=<ms>`; `RECOMP_MKB_TRACE`; the `tests/input_mkb` fixture. | `35bf8ba77ab7112f2dfea51ddf48c6100b08c598`, `6e1d8898ce2c79f2e4d9b8ec884b35cf3cccf5ce`, `a0ae84c1c2802587ac1eeaceda4defe18891d7f6` | Open, mergeable, three commits on v0.19.0. Selected 2026-12-12 for the launchers' mouse aim, which sets `RECOMP_MKB=1`, `_KEYS=0`, `_FULL` and `_SMOOTH`. Its `input_mkb` fixture (21 checks) passes on the combined tree. Patch 0055's environment-variable table hunk had its context refreshed to #406's `RECOMP_MKB` row (same added line). Why smoothing matters here: the USB pad report, and so the layer's drain, runs on every 4 ms OHCI tick, while the title reads its pad once per world frame, so without a window it sees only the last tick's movement; the retail trace showed about 12 counts drained per poll from 30 counts per 10 ms. A retail run with the launcher's defaults turned the camera steadily right for rightward movement and held it still after ([FINDINGS](FINDINGS.md#2026-12-12-mouse-aim-turns-the-camera)). Patch 0056 (item 58) fixes where it holds the pointer. |
+| [#406](https://github.com/sp00nznet/xboxrecomp/pull/406) (moff3tt) | Mouse-and-keyboard layer (`mkb_input.c`): a held mouse button stays pressed; `RECOMP_MKB_KEYS=0` (aim only, keys left to #405); `RECOMP_MKB_LOOK_HOLD`; `RECOMP_MKB_SMOOTH=<ms>`; `RECOMP_MKB_TRACE`; the `tests/input_mkb` fixture. | `35bf8ba77ab7112f2dfea51ddf48c6100b08c598`, `6e1d8898ce2c79f2e4d9b8ec884b35cf3cccf5ce`, `a0ae84c1c2802587ac1eeaceda4defe18891d7f6` | Open, mergeable, three commits on v0.19.0. Selected 2026-12-12 for the launchers' mouse aim, which first set `RECOMP_MKB=1`, `_KEYS=0`, `_FULL` and `_SMOOTH`, and now sets `RECOMP_MKB=1`, `_KEYS=0`, `_LOOK=direct` (patch 0058), `_SENS` and `_INVERT_Y`. Its `input_mkb` fixture (21 checks; 32 with 0058) passes on the combined tree. Patch 0055's environment-variable table hunk had its context refreshed to #406's `RECOMP_MKB` row (same added line). Why smoothing matters here: the USB pad report, and so the layer's drain, runs on every 4 ms OHCI tick, while the title reads its pad once per world frame, so without a window it sees only the last tick's movement; the retail trace showed about 12 counts drained per poll from 30 counts per 10 ms. A retail run with the launcher's defaults turned the camera steadily right for rightward movement and held it still after ([FINDINGS](FINDINGS.md#2026-12-12-mouse-aim-turns-the-camera)). Patch 0056 (item 58) fixes where it holds the pointer, patch 0057 (item 59) makes the pointer actually hidden, and patch 0058 (item 61) hands the movement to the title's look hook instead of the stick. |
 
 ## Previously selected, now in the v0.18 base
 
@@ -3170,6 +3170,132 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     offer it to #406's author, rather than against v0.19.0. Request explicit
     user approval before any issue, pull request or comment.
     *Status:* local framework patch; synthetic and retail validation pass.
+    Not filed.
+
+59. **Hide the pointer from the window's own thread while the mouse aims.**
+    *Problem:* while capturing, the mouse-and-keyboard layer hides the
+    pointer with `ShowCursor(FALSE)` in `mkb_manage_cursor`, called from
+    `mkb_merge` on the title's pad-poll thread. `ShowCursor`'s display count
+    belongs to the calling thread's input state. The poll thread owns no
+    window, so the call does nothing visible, and the presenter window
+    shows its class arrow over the game throughout mouse aim.
+    *Evidence:* user report with a real mouse (2026-12-12): the pointer
+    stayed visible over the game window. v0.19.0 (from merged #205) and
+    selected #406 both call `ShowCursor` there. The new fixture check:
+    a worker thread's `ShowCursor(FALSE)` leaves the main thread's count
+    unchanged. A retail run with the patch read no cursor through
+    `GetCursorInfo` while captured, the arrow after F9 released, and no
+    cursor after F9 captured again, each without moving the pointer
+    ([FINDINGS](FINDINGS.md#2026-12-12-the-pointer-is-hidden-and-real-mouse-aim-is-slow)).
+    *Change:* [0057-mkb-hide-cursor.patch](../patches/xboxrecomp/0057-mkb-hide-cursor.patch).
+    The capture step sets a flag (`mkb_cursor_hidden()`) instead of calling
+    `ShowCursor`. A window that shows the game calls
+    `mkb_window_setcursor(hwnd, wParam, lParam)` on `WM_SETCURSOR`, which
+    sets no cursor over its client area while the flag is set. Its loop
+    calls `mkb_window_cursor_refresh(hwnd)` when the flag changes, so the
+    change shows before the pointer moves. `fb_present.c`'s window does
+    both. `mkb_capture_cursor_for(target, capture)` exposes the capture step
+    with its window given, for tests. Applied after 0056. A plain bug fix
+    with no switch; no new variable; no title knowledge.
+    *Tests:* `tests/input_mkb_capture` grows from 14 to 29 checks (Windows
+    MSVC). They show that `ShowCursor` counts per thread. They also show
+    that a capture made on another thread is seen by the window's thread.
+    While captured, `WM_SETCURSOR` over the client area is taken and leaves
+    the thread with no cursor. Over the caption, or for another window's
+    message, the cursor is left alone. After release the message goes to
+    the window. `input_mkb` still passes. Not covered: the refresh with the
+    pointer actually over the window (checked in the retail run only); the
+    FMV window in `video_pump.c` and the SDL/GL presenters, which do not
+    call the new functions.
+    *Overlap:* checked 2026-12-12. Open and merged PRs mentioning cursor,
+    `ShowCursor`, `WM_SETCURSOR` or MKB: #406 (selected; keeps
+    `ShowCursor` on the poll thread) and merged #205 (the layer's origin).
+    None hides the pointer from the window thread. No upstream interaction
+    was performed.
+    *Before filing:* it applies on #406 and 0056; file it with 0056 as a
+    follow-up to #406, or offer both to #406's author. Consider the FMV
+    window and the SDL presenter. Request explicit user approval before any
+    issue, pull request or comment.
+    *Status:* local framework patch; synthetic and retail validation pass.
+    Not filed.
+
+60. **Name the writer in a `RECOMP_WATCH` report on Windows.**
+    *Problem:* on Windows, a `RECOMP_WATCH` report gives the old and new
+    value and guest `esp`. It then lists stack slots whose values fall in the
+    code range. It does not say which function made the write. The list
+    includes stale values that only look like code, so the innermost entries
+    can name functions that are not on the call path at all.
+    *Evidence:* Brute Force camera investigation, 2026-12-12
+    ([FINDINGS](FINDINGS.md#2026-12-12-right-stick-turn-speed-and-the-camera-path)).
+    Watching the forward vector at `0x004038C0` gave chains whose first
+    entries were an interface-name lookup and a render-state routine, and
+    neither writes the vector. A local, uncommitted change printed
+    `ContextRecord->Rip` from the single-step and the module base. Resolved
+    against the PDB, all 937 writes to `0x01C03860` came from one function,
+    and the return addresses that followed it were then readable as a real
+    chain. An external debugger with hardware write breakpoints, the obvious
+    alternative, left the interrupt-gate holder stuck at "no safe point" and
+    hung the game.
+    *Change:* none kept. A patch would print the host instruction pointer and
+    module base in the Windows `watch_report`, from the single-step
+    exception, and could also be made to accept read watches
+    (`ExceptionInformation[0] == 0`) behind a switch. It needs no new
+    behaviour switch for the pointer itself, as it only adds output.
+    *Tests:* none yet. A fixture would arm a watch on a page in a test
+    process, write it from a known function, and check that the reported
+    pointer falls inside that function.
+    *Overlap:* not yet checked upstream.
+    *Before filing:* write the patch and fixture, check open PRs touching
+    `xbox_memory_layout.c`'s watch code, and request explicit user approval
+    before any issue, pull request or comment.
+    *Status:* framework gap recorded; no local patch.
+
+61. **Hand mouse movement to the title's look code (`RECOMP_MKB_LOOK=direct`).**
+    *Problem:* the mouse-and-keyboard layer can only aim by pushing an
+    emulated stick. A title's stick code has a top turn speed, and often a
+    ramp or a curve meant for a thumb. A mouse that pushes it inherits both,
+    so no setting gives a turn proportional to mouse travel above the
+    stick's top speed. The layer has no way to hand the movement itself to a
+    title-side hook.
+    *Evidence:* Brute Force with a real mouse turned too slowly at the
+    fastest speed setting (user report, 2026-12-12). The game's look code
+    saturates the stick at 0.85 and speeds up only while the stick stays at
+    full speed: ×1 to ×2.5 over 1 s, reset by one slower frame. A mouse
+    therefore tops out at the base 90°/s
+    ([FINDINGS](FINDINGS.md#2026-12-12-the-players-look-code-and-its-turn-ramp)).
+    *Change:* [0058-mkb-direct-look.patch](../patches/xboxrecomp/0058-mkb-direct-look.patch).
+    `RECOMP_MKB_LOOK=direct` (ini `look=direct`; default `stick`, unchanged).
+    In that mode the poll leaves the stick alone and adds the aim movement it
+    drains to a second accumulator. `mkb_take_look(&dx, &dy)` takes it, in
+    counts × `RECOMP_MKB_SENS`, right and up positive, with
+    `RECOMP_MKB_INVERT_Y`. `mkb_look_direct()` says whether the mode is on.
+    Capture rules are the stick's: F9, the foreground check and look-hold
+    gate the movement. A take more than 250 ms after the previous one drops
+    what accumulated, so movement made in a menu does not arrive afterwards.
+    One plain bug fix rides along: while F9 has released capture, the poll
+    now discards the movement it is not using. Before, it kept it and
+    delivered it all on the next capture. `_FULL`, `_DZ`, `_ACC` and
+    `_SMOOTH` do not apply in direct mode. No title knowledge.
+    *Tests:* `tests/input_mkb` grows from 21 to 32 checks (Windows MSVC):
+    stick mode takes nothing; direct mode pushes no stick and hands over the
+    polled counts exactly; unpolled movement waits; sens and invert apply; a
+    take after a 1 s gap drops what accumulated and the next frame works;
+    switching back to stick pushes the stick again. `input_mkb_capture`
+    still passes (29). Brute Force's title hook has its own test
+    (`bruteforce_mouse_look_test`). Not covered: the F9 discard (it is in
+    `mkb_merge`, which needs the window and the raw-input thread).
+    *Overlap:* checked 2026-12-12. Of 397 open and merged PRs, only #406
+    (selected) and merged #205 touch the layer; neither has a direct mode or
+    a way to read the movement. No upstream interaction was performed.
+    *Before filing:* it applies on #406, 0056 and 0057. File it with them as
+    a follow-up to #406, or offer it to #406's author. Consider whether the
+    F9 discard should go separately as a fix. Request explicit user approval
+    before any issue, pull request or comment.
+    *Status:* local framework patch; synthetic validation passes. A retail
+    Brute Force run with injected movement turned exactly the expected angle
+    per count at every speed, in both axes, and ignored movement while F9
+    had released the mouse
+    ([FINDINGS](FINDINGS.md#2026-12-12-direct-mouse-look-turns-one-to-one)).
     Not filed.
 
 ### Open upstream work to select or coordinate with

@@ -47,6 +47,9 @@ void sub_00372050_store32(uint32_t address, uint32_t value);
 void sub_00377F80(void);
 void recomp_icall_fail_log(uint32_t va);
 
+/* recomp_manual.c's mouse-look hook; mouse_look_test covers it. */
+int mkb_look_direct(void) { return 0; }
+int mkb_take_look(double *dx, double *dy) { *dx = *dy = 0.0; return 0; }
 ptrdiff_t xbox_GetMemoryOffset(void)
 {
     return (ptrdiff_t)guest;

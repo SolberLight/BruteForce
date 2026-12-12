@@ -100,14 +100,21 @@ This is an experimental Windows release for the North American retail game:
   run confirmed the game applies them. Controller buttons and stick routing
   go through framework patch 0055 (`RECOMP_PAD_MAP_*`), which is covered by a
   synthetic fixture but has not been run with a controller attached.
-  **Mouse aim** (off by default) turns the camera with the mouse through the
-  framework's mouse layer and selected PR #406, as a push on the right stick,
-  with speed, smoothing and invert-Y settings; framework patch 0056 keeps the
-  hidden pointer in the window's client area so bound mouse buttons still
-  reach the game. A retail run with injected movement turned the camera
-  steadily in the right direction and held it still afterwards; the feel with
-  a real mouse, slow movement and vertical aim are not yet checked
-  ([FINDINGS](FINDINGS.md#2026-12-12-mouse-aim-turns-the-camera)).
+  **Mouse aim** (off by default) turns the camera and aims by as much as the
+  mouse moves, with speed and invert-Y settings. It goes through the
+  framework's mouse layer (selected PR #406). Patch 0056 keeps the hidden
+  pointer in the window's client area, so bound mouse buttons still reach the
+  game, and patch 0057 actually hides it. Pushing the right stick, as mouse
+  aim first did, topped out at the game's 90°/s: its look code speeds up only
+  while the stick is held at full speed
+  ([FINDINGS](FINDINGS.md#2026-12-12-the-players-look-code-and-its-turn-ramp)).
+  Now patch 0058 hands the movement to a hook in that look code, which turns
+  the player 0.05° per count at speed 4. A retail run with injected movement
+  matched that exactly at every speed tried, up to 900°/s, in both axes, and
+  ignored movement while F9 had released the mouse
+  ([FINDINGS](FINDINGS.md#2026-12-12-direct-mouse-look-turns-one-to-one)).
+  It has not yet been tried with a real mouse, so the default speed is
+  untested for feel.
 - Closing the game window no longer risks an access violation in the
   DirectSound thread while audio shuts down; framework patch 0049 detaches
   the APU first. The old exit crashed in four of six local closes; the fix had

@@ -212,6 +212,31 @@ it still afterwards
 ([FINDINGS](FINDINGS.md#2026-12-12-mouse-aim-turns-the-camera)); the defaults
 are not yet tuned with a real mouse.
 
+The pointer was not actually hidden: the layer called `ShowCursor` from the
+pad-poll thread, which owns no window. Framework patch 0057 has the presenter
+window hide it on `WM_SETCURSOR` instead (tree
+`71d1a7196629abe092afebb0fb779f6bcc06481e`, [UPSTREAM](UPSTREAM.md) item
+59). A retail run read no cursor over the game while captured, and the arrow
+after F9
+([FINDINGS](FINDINGS.md#2026-12-12-the-pointer-is-hidden-and-real-mouse-aim-is-slow)).
+
+Mouse aim still turned too slowly with a real mouse. The game's look code
+(`sub_001332A0`) caps a stick at 90°/s and speeds up only while the stick is
+held at full speed, which a mouse never does
+([FINDINGS](FINDINGS.md#2026-12-12-the-players-look-code-and-its-turn-ramp)).
+Framework patch 0058 adds the mouse layer's direct look
+(`RECOMP_MKB_LOOK=direct`, `mkb_take_look`; tree
+`00856c864ca37686c4aac27e1dc1ac625404c7cd`, [UPSTREAM](UPSTREAM.md) item
+61). The title's entry hook `sub_0011E570_enter` adds the movement to the
+look code's finished yaw and pitch, as `BRUTEFORCE_MOUSE_DEGREES` (0.05) per
+count. Both launchers now pass direct look, with the speed setting as
+`RECOMP_MKB_SENS` (a third to four times); smoothing is gone from both, and
+the brief `RECOMP_MKB_DZ=0.24` default it replaced is removed. Generation
+`20261212-021054-cec1ff96` carries the hook. A retail run turned exactly
+0.05° per injected count at every speed tried, up to a 900°/s flick, in
+both axes, and not while F9 had released the mouse
+([FINDINGS](FINDINGS.md#2026-12-12-direct-mouse-look-turns-one-to-one)).
+
 xboxrecomp v0.18.0 was released on 2026-11-20. The rebase preserves #286's
 RAM-mirror names in the external DSP. Its cached translation fallback remains
 for low image/stack names, which are not aliased, and for all low names when

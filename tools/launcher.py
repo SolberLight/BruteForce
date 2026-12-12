@@ -49,28 +49,26 @@ SETTINGS = (
         (("right", "Right stick (default)"), ("left", "Left stick"), ("none", "Not used")),
         "right",
     ),
-    # Mouse aim (xboxrecomp's mouse layer, RECOMP_MKB with #406): mouse movement
-    # pushes the game's right stick, so the camera turns at the game's own
-    # stick speed. Keys and mouse buttons stay with the bindings above.
+    # Mouse aim (xboxrecomp's mouse layer, RECOMP_MKB with #406, in its direct
+    # look mode, patch 0058): the title's hook in the game's look code turns the
+    # player by the mouse's movement, with no top speed or ramp (FINDINGS: the
+    # player's look code and its turn ramp). Keys and mouse buttons stay with
+    # the bindings above.
     Setting(
         "mouse_aim", "Controls", "Mouse aim",
-        "Moving the mouse turns the camera, as the right stick does. While the game "
-        "window is in front the pointer is hidden and kept inside it; F9 releases it "
-        "and captures it again.",
+        "Moving the mouse turns the camera and aims, by as much as the mouse moves. "
+        "While the game window is in front the pointer is hidden and kept inside it; "
+        "F9 releases it and captures it again.",
         (("0", "Off (default)"), ("1", "On")), "0",
     ),
+    # The values are what the stick-based mouse aim stored (mouse counts for a
+    # full push), kept so saved settings carry over; mouse_environment turns
+    # them into a sensitivity, 32 / value.
     Setting(
         "mouse_speed", "Controls", "Mouse aim speed",
-        "How far the mouse moves for the camera to turn at full speed.",
+        "How far the camera turns for a given mouse movement.",
         (("96", "1 (slowest)"), ("64", "2"), ("48", "3"), ("32", "4 (default)"),
          ("24", "5"), ("16", "6"), ("12", "7"), ("8", "8 (fastest)")), "32",
-    ),
-    Setting(
-        "mouse_smoothing", "Controls", "Mouse smoothing",
-        "Averages mouse movement over a short time, so the camera turns steadily "
-        "instead of in jerks. More smoothing is steadier but responds later.",
-        (("33", "Light (33 ms)"), ("50", "Medium (50 ms, default)"), ("100", "Heavy (100 ms)")),
-        "50",
     ),
     Setting(
         "mouse_invert_y", "Controls", "Invert mouse Y",
@@ -389,25 +387,38 @@ def controls_environment(settings):
 
 
 PAD_STICK_SETTINGS = ("pad_left_stick", "pad_right_stick")
-MOUSE_SETTINGS = ("mouse_aim", "mouse_speed", "mouse_smoothing", "mouse_invert_y")
+MOUSE_SETTINGS = ("mouse_aim", "mouse_speed", "mouse_invert_y")
+# Settings older launchers saved and this one no longer uses: dropped when a
+# settings file is read. mouse_smoothing averaged the stick-based mouse aim;
+# direct look turns by the movement itself.
+LEGACY_SETTINGS = frozenset({"mouse_smoothing"})
 # The mouse layer's variables the launcher sets. Its other tuning variables
-# (RECOMP_MKB_DZ, _ACC, _SENS, _LOOK_HOLD, _TRACE ...) are left to the user.
+# (_FULL, _DZ, _ACC, _SMOOTH, _LOOK_HOLD, _TRACE ...) are left to the user;
+# _FULL, _DZ, _ACC and _SMOOTH only shape the stick-based aim.
 _MOUSE_VARIABLES = frozenset({
-    "RECOMP_MKB", "RECOMP_MKB_KEYS", "RECOMP_MKB_FULL", "RECOMP_MKB_SMOOTH",
+    "RECOMP_MKB", "RECOMP_MKB_KEYS", "RECOMP_MKB_LOOK", "RECOMP_MKB_SENS",
     "RECOMP_MKB_INVERT_Y",
 })
 
 
+def mouse_sensitivity(speed):
+    """RECOMP_MKB_SENS for a mouse_speed value: 1 at the default, 32."""
+    return f"{32 / int(speed):.4g}"
+
+
 def mouse_environment(settings):
     """The RECOMP_MKB_* variables for the mouse settings. With mouse aim on, the
-    layer only aims (RECOMP_MKB_KEYS=0): keys and mouse buttons are the bindings'."""
+    layer only aims (RECOMP_MKB_KEYS=0): keys and mouse buttons are the bindings'.
+    It hands the movement to the title's look hook (RECOMP_MKB_LOOK=direct)
+    instead of pushing the right stick, whose top speed and ramp a mouse cannot
+    use."""
     if settings["mouse_aim"] != "1":
         return {"RECOMP_MKB": "0"}
     return {
         "RECOMP_MKB": "1",
         "RECOMP_MKB_KEYS": "0",
-        "RECOMP_MKB_FULL": settings["mouse_speed"],
-        "RECOMP_MKB_SMOOTH": settings["mouse_smoothing"],
+        "RECOMP_MKB_LOOK": "direct",
+        "RECOMP_MKB_SENS": mouse_sensitivity(settings["mouse_speed"]),
         "RECOMP_MKB_INVERT_Y": settings["mouse_invert_y"],
     }
 
@@ -452,11 +463,13 @@ def settings_path(env=None):
 def validate_settings(values):
     if not isinstance(values, dict):
         raise LauncherError("Settings must be a JSON object")
-    unknown = set(values) - set(BY_KEY) - set(BINDING_DEFAULTS)
+    unknown = set(values) - set(BY_KEY) - set(BINDING_DEFAULTS) - LEGACY_SETTINGS
     if unknown:
         raise LauncherError(f"Unknown settings: {', '.join(sorted(unknown))}")
     result = DEFAULTS.copy()
     for key, value in values.items():
+        if key in LEGACY_SETTINGS:
+            continue
         if key in BINDING_DEFAULTS:
             # Free text, as RecompLauncher writes it; a name the game cannot
             # read is reported in the log when the game starts.

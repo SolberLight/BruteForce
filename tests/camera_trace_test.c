@@ -59,6 +59,9 @@ static RECOMP_TLS unsigned incoming_host_mxcsr;
 void sub_0006EE30(void);
 void sub_00372180_gen(void) {}
 void sub_00377F80_gen(void) {}
+/* recomp_manual.c's mouse-look hook; mouse_look_test covers it. */
+int mkb_look_direct(void) { return 0; }
+int mkb_take_look(double *dx, double *dy) { *dx = *dy = 0.0; return 0; }
 ptrdiff_t xbox_GetMemoryOffset(void) { return (ptrdiff_t)guest; }
 void nv2a_pb_set_semaphore_target(uint32_t value) { (void)value; }
 int xbox_IrqSafePointsStrict(void) { return 0; }

@@ -631,33 +631,40 @@ def test_default_controls_pass_no_input_variables():
 def test_mouse_aim_environment():
     assert launcher.mouse_environment(launcher.validate_settings({})) == {"RECOMP_MKB": "0"}
     on = launcher.mouse_environment(launcher.validate_settings({"mouse_aim": "1"}))
-    # Only aiming: keys and mouse buttons stay with the bindings (#405).
+    # Only aiming: keys and mouse buttons stay with the bindings (#405), and
+    # the movement goes to the game's look hook rather than the stick (0058).
     assert on == {
-        "RECOMP_MKB": "1", "RECOMP_MKB_KEYS": "0", "RECOMP_MKB_FULL": "32",
-        "RECOMP_MKB_SMOOTH": "50", "RECOMP_MKB_INVERT_Y": "0",
+        "RECOMP_MKB": "1", "RECOMP_MKB_KEYS": "0", "RECOMP_MKB_LOOK": "direct",
+        "RECOMP_MKB_SENS": "1", "RECOMP_MKB_INVERT_Y": "0",
     }
     tuned = launcher.mouse_environment(launcher.validate_settings({
-        "mouse_aim": "1", "mouse_speed": "8", "mouse_smoothing": "100", "mouse_invert_y": "1",
+        "mouse_aim": "1", "mouse_speed": "8", "mouse_invert_y": "1",
     }))
-    assert (tuned["RECOMP_MKB_FULL"], tuned["RECOMP_MKB_SMOOTH"], tuned["RECOMP_MKB_INVERT_Y"]) == (
-        "8", "100", "1")
+    assert (tuned["RECOMP_MKB_SENS"], tuned["RECOMP_MKB_INVERT_Y"]) == ("4", "1")
+    # Speeds run from a third to four times the default, slowest first.
+    sens = [float(launcher.mouse_sensitivity(v)) for v, _ in launcher.BY_KEY["mouse_speed"].choices]
+    assert sens == sorted(sens) and sens[0] == pytest.approx(1 / 3, abs=1e-3) and sens[-1] == 4
     # The launcher's mouse variables replace inherited ones, whatever their
     # case; the layer's other tuning variables are left alone.
     inherited = {
-        "RECOMP_MKB": "1", "recomp_mkb_keys": "1", "RECOMP_MKB_FULL": "3",
-        "RECOMP_MKB_SMOOTH": "0", "RECOMP_MKB_INVERT_Y": "1",
-        "RECOMP_MKB_DZ": "0.25", "RECOMP_MKB_TRACE": "1",
+        "RECOMP_MKB": "1", "recomp_mkb_keys": "1", "RECOMP_MKB_LOOK": "stick",
+        "recomp_mkb_sens": "9", "RECOMP_MKB_INVERT_Y": "1",
+        "RECOMP_MKB_FULL": "3", "RECOMP_MKB_DZ": "0.25", "RECOMP_MKB_TRACE": "1",
     }
     off = launcher.game_environment({}, inherited)
     assert {k: v for k, v in off.items() if k.upper().startswith("RECOMP_MKB")} == {
-        "RECOMP_MKB": "0", "RECOMP_MKB_DZ": "0.25", "RECOMP_MKB_TRACE": "1"}
+        "RECOMP_MKB": "0", "RECOMP_MKB_FULL": "3", "RECOMP_MKB_DZ": "0.25",
+        "RECOMP_MKB_TRACE": "1"}
     aimed = launcher.game_environment({"mouse_aim": "1", "mouse_speed": "16"}, inherited)
     assert {k: v for k, v in aimed.items() if k.upper().startswith("RECOMP_MKB")} == {
-        **on, "RECOMP_MKB_FULL": "16", "RECOMP_MKB_DZ": "0.25", "RECOMP_MKB_TRACE": "1"}
-    # Every speed is a count the layer accepts (1..999), every smoothing a
-    # window it accepts (0..500 ms).
-    assert all(0 < int(v) < 1000 for v, _ in launcher.BY_KEY["mouse_speed"].choices)
-    assert all(0 <= int(v) <= 500 for v, _ in launcher.BY_KEY["mouse_smoothing"].choices)
+        **on, "RECOMP_MKB_SENS": "2", "RECOMP_MKB_FULL": "3", "RECOMP_MKB_DZ": "0.25",
+        "RECOMP_MKB_TRACE": "1"}
+
+
+def test_old_mouse_smoothing_setting_is_dropped():
+    # Saved by launchers with stick-based mouse aim; it no longer applies.
+    settings = launcher.validate_settings({"mouse_aim": "1", "mouse_smoothing": "100"})
+    assert "mouse_smoothing" not in settings and settings["mouse_aim"] == "1"
 
 
 def test_controls_environment_reads_launcher_and_recomplauncher_names():
@@ -711,7 +718,7 @@ def test_key_names_round_trip():
 @pytest.mark.parametrize("values", [
     {"key_a": 5}, {"pad_a": None}, {"key_a": "x" * 201}, {"key_unknown": "Z"},
     {"pad_left_stick": "up"}, {"mouse_aim": "2"}, {"mouse_speed": "7"},
-    {"mouse_smoothing": "0"}, {"mouse_invert_y": True},
+    {"mouse_invert_y": True},
 ])
 def test_invalid_control_settings_are_rejected(values):
     with pytest.raises(launcher.LauncherError):
@@ -793,7 +800,7 @@ def test_controls_tab_moves_keys_and_saves_them(tmp_path, monkeypatch):
         assert app.current_settings() == {**saved, **launcher.BINDING_DEFAULTS,
                                           "pad_left_stick": "left", "pad_right_stick": "right",
                                           "mouse_aim": "0", "mouse_speed": "32",
-                                          "mouse_smoothing": "50", "mouse_invert_y": "0"}
+                                          "mouse_invert_y": "0"}
         assert str(app.boxes["mouse_speed"]["state"]) == "disabled"
     finally:
         app.process = None

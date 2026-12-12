@@ -439,7 +439,7 @@ def test_title_entry_hooks_are_discovered_by_the_recompiler(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT / ".deps" / "xboxrecomp"))
     from tools.recomp.manual_scan import entry_hooks
 
-    assert entry_hooks(str(ROOT / "src" / "recomp_manual.c")) == {0x00371AB0, 0x0037834E}
+    assert entry_hooks(str(ROOT / "src" / "recomp_manual.c")) == {0x0011E570, 0x00371AB0, 0x0037834E}
 
 
 @pytest.mark.skipif(
