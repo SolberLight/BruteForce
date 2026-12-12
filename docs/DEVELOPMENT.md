@@ -261,13 +261,21 @@ grid. `input_keyboard` includes selected PR #405's rebinding checks
 compares the default key map with a frozen copy of the original resolver.
 The launchers' side is in `tests\test_launcher.py`: the controls environment
 for launcher and RecompLauncher key and button names, name round trips, the
-Controls tab's key moves and saving, and the manifest's Keyboard & Mouse and
-Controller bindings against the launcher's defaults. They also cover mouse
+Controls tab's key moves and saving, its Game action column, its pinned
+headings and the line counting rows scrolled out of view, and the
+manifest's Keyboard & Mouse and Controller bindings against the launcher's
+defaults and game actions. They also cover mouse
 aim: the `RECOMP_MKB_*` variables for the defaults and tuned choices
-(direct look, and the sensitivity each speed gives, a third to four times
-the default in order), that the launcher replaces inherited copies and leaves
-the layer's other variables alone, that a `mouse_smoothing` saved by an older
-launcher is dropped, and that the tuning boxes follow the Mouse aim switch.
+(direct look, and the sensitivity each speed gives, a third to eight times
+in order, with speed 8 the default), that the launcher replaces inherited
+copies and leaves the layer's other variables alone, that a
+`mouse_smoothing` saved by an older launcher is dropped, and that the tuning
+boxes follow the Mouse aim switch. With mouse aim on, the left mouse button
+goes to fire (right trigger) and the right one to zoom (right stick click)
+while those are on their default keys, and not to a control with its own
+keys or a button bound elsewhere; the Controls table
+shows them and follows the switch, and choosing the shown keys keeps the
+default.
 
 `input_mkb` (selected PR #406 and patch 0058, Windows) feeds the mouse
 layer's poll events as its raw-input thread would: a mouse button held across

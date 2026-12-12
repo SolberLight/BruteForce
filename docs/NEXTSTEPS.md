@@ -654,12 +654,15 @@ These are synthetic results, not a title comparison.
   through patch 0058's direct look and the title hook `sub_0011E570_enter`
   ([COMPLETED](COMPLETED.md); retail check with injected movement:
   [FINDINGS](FINDINGS.md#2026-12-12-direct-mouse-look-turns-one-to-one)).
-  Next: try it with a real mouse and tune `BRUTEFORCE_MOUSE_DEGREES` (0.05)
-  and the speed steps for feel. Decide whether a zoomed weapon should slow
-  the mouse as it slows the stick (the hook adds after the game's zoom
-  scaling at `0x00133F47`). Then decide whether mouse aim should default on,
-  and whether to suggest mouse-button trigger bindings with it (which
-  trigger fires is not yet established). Watch for the reported HUD and glow
+  **Settled 2026-12-12 (user decision):** with a real mouse, speed 8
+  (0.2° per count) feels natural, so it is the launchers' default, with
+  speeds 9 and 10 added above it. With mouse aim on, the left mouse button
+  fires (right trigger, Fire in the game manual) and the right button zooms
+  (right stick click), while those controls keep their default keys and no
+  other control has the button. Next: check in a retail run that the clicks
+  fire and zoom. Decide whether a zoomed weapon should slow the
+  mouse as it slows the stick (the hook adds after the game's zoom scaling
+  at `0x00133F47`), and whether mouse aim should default on. Watch for the reported HUD and glow
   loss with mouse movement in the live window. Before filing patches 0056,
   0057 and 0058 ([UPSTREAM](UPSTREAM.md) items 58, 59 and 61), decide with
   the user whether they go as a follow-up to #406.

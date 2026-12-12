@@ -10,6 +10,16 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-12 real-mouse speed preference
+
+**User report, real mouse, direct look (toolkit tree `00856c86`):** at the
+launchers' then-default speed 4 (`RECOMP_MKB_SENS=1`, 0.05° per count) the
+mouse felt slow. Speed 8 (`RECOMP_MKB_SENS=4`, 0.2° per count, 450 counts per
+90°) felt natural. This is one player's preference; the mouse's DPI and
+Windows pointer settings were not recorded. Raw input reads counts before
+Windows pointer speed or acceleration, so only the DPI should matter. The
+launchers now default to speed 8.
+
 ## 2026-12-12 the pointer is hidden and real-mouse aim is slow
 
 **User report, real mouse, launcher defaults with Mouse aim on, toolkit tree

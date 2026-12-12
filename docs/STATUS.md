@@ -113,8 +113,11 @@ This is an experimental Windows release for the North American retail game:
   matched that exactly at every speed tried, up to 900°/s, in both axes, and
   ignored movement while F9 had released the mouse
   ([FINDINGS](FINDINGS.md#2026-12-12-direct-mouse-look-turns-one-to-one)).
-  It has not yet been tried with a real mouse, so the default speed is
-  untested for feel.
+  With a real mouse, speed 8 (0.2° per count) felt natural, so it is now the
+  default, and the scale runs to 10. With mouse aim on, the left mouse
+  button also fires (right trigger) and the right button zooms (right stick
+  click) while those keep their default keys; this is not yet checked in a
+  retail run.
 - Closing the game window no longer risks an access violation in the
   DirectSound thread while audio shuts down; framework patch 0049 detaches
   the APU first. The old exit crashed in four of six local closes; the fix had

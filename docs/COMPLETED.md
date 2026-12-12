@@ -237,6 +237,31 @@ the brief `RECOMP_MKB_DZ=0.24` default it replaced is removed. Generation
 both axes, and not while F9 had released the mouse
 ([FINDINGS](FINDINGS.md#2026-12-12-direct-mouse-look-turns-one-to-one)).
 
+After playing with a real mouse, the user found speed 4 slow and speed 8
+natural. Both launchers now default to speed 8 (`RECOMP_MKB_SENS=4`, 0.2° per
+count) and add speeds 9 and 10 (`RECOMP_MKB_SENS` 5.333 and 8). With mouse
+aim on, the left mouse button is added to the right trigger (Fire) and the
+right button to the right stick click (Zoom), while those controls keep their
+default keys and no other control has the button. (A first cut put them on
+the left and right triggers; the user moved them to fire and zoom once the
+manual showed the left trigger uses an inventory item.) The launcher computes this when it builds the environment,
+so RecompLauncher's settings get it too, and the Tk Controls table shows the
+buttons. Covered by `tests\test_launcher.py`; not yet checked in a retail
+run.
+
+The Tk Controls tab gained a Game action column, and RecompLauncher's binding
+lists name each control the same way ("Right trigger: Fire"). The actions come
+from the controller page of the game's manual (pages 4–5), supplied by the
+user, and include the squad commands on A, B, X and Y with the D-pad held.
+They are shown only; nothing is checked against the game's code. The window
+opens at 860 × 650 to fit the extra column.
+
+The user found it was not obvious that the Controls table scrolls. The table
+now sits in a bordered box with its headings pinned above the scrolling rows,
+its scroll bar against the rows, and a line under it counting the controls
+above and below the view ("▲ 11 more controls above, ▼ 8 more controls
+below").
+
 xboxrecomp v0.18.0 was released on 2026-11-20. The rebase preserves #286's
 RAM-mirror names in the external DSP. Its cached translation fallback remains
 for low image/stack names, which are not aliased, and for all low names when

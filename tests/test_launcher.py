@@ -559,6 +559,9 @@ def test_recomplauncher_settings_match_the_launcher():
                 # Controller actions take controller buttons; keyboard ones do not.
                 assert action.get("pad", False) == name.startswith("pad_"), name
                 assert json.loads(setting["defaults"][action["key"]]) == launcher.BINDING_DEFAULTS[name]
+                # Named with the control's game action, as the Controls tab shows it.
+                control = next(c for c in launcher.CONTROLS if name.split("_", 1)[1] == c.name)
+                assert action["label"] == f"{control.label}: {control.action}", name
                 bound[name] = setting["bindings"]["max"]
             continue
         for choice in setting["choices"]:
@@ -635,15 +638,17 @@ def test_mouse_aim_environment():
     # the movement goes to the game's look hook rather than the stick (0058).
     assert on == {
         "RECOMP_MKB": "1", "RECOMP_MKB_KEYS": "0", "RECOMP_MKB_LOOK": "direct",
-        "RECOMP_MKB_SENS": "1", "RECOMP_MKB_INVERT_Y": "0",
+        "RECOMP_MKB_SENS": "4", "RECOMP_MKB_INVERT_Y": "0",
     }
     tuned = launcher.mouse_environment(launcher.validate_settings({
-        "mouse_aim": "1", "mouse_speed": "8", "mouse_invert_y": "1",
+        "mouse_aim": "1", "mouse_speed": "32", "mouse_invert_y": "1",
     }))
-    assert (tuned["RECOMP_MKB_SENS"], tuned["RECOMP_MKB_INVERT_Y"]) == ("4", "1")
-    # Speeds run from a third to four times the default, slowest first.
+    assert (tuned["RECOMP_MKB_SENS"], tuned["RECOMP_MKB_INVERT_Y"]) == ("1", "1")
+    # Speeds run from a third to eight times the hook's 0.05 degrees per
+    # count, slowest first; the default, speed 8, is four times.
     sens = [float(launcher.mouse_sensitivity(v)) for v, _ in launcher.BY_KEY["mouse_speed"].choices]
-    assert sens == sorted(sens) and sens[0] == pytest.approx(1 / 3, abs=1e-3) and sens[-1] == 4
+    assert sens == sorted(sens) and sens[0] == pytest.approx(1 / 3, abs=1e-3) and sens[-1] == 8
+    assert [label for _, label in launcher.BY_KEY["mouse_speed"].choices].index("8 (default)") == 7
     # The launcher's mouse variables replace inherited ones, whatever their
     # case; the layer's other tuning variables are left alone.
     inherited = {
@@ -655,10 +660,31 @@ def test_mouse_aim_environment():
     assert {k: v for k, v in off.items() if k.upper().startswith("RECOMP_MKB")} == {
         "RECOMP_MKB": "0", "RECOMP_MKB_FULL": "3", "RECOMP_MKB_DZ": "0.25",
         "RECOMP_MKB_TRACE": "1"}
-    aimed = launcher.game_environment({"mouse_aim": "1", "mouse_speed": "16"}, inherited)
+    aimed = launcher.game_environment({"mouse_aim": "1", "mouse_speed": "32"}, inherited)
     assert {k: v for k, v in aimed.items() if k.upper().startswith("RECOMP_MKB")} == {
-        **on, "RECOMP_MKB_SENS": "2", "RECOMP_MKB_FULL": "3", "RECOMP_MKB_DZ": "0.25",
+        **on, "RECOMP_MKB_SENS": "1", "RECOMP_MKB_FULL": "3", "RECOMP_MKB_DZ": "0.25",
         "RECOMP_MKB_TRACE": "1"}
+
+
+def test_mouse_aim_puts_mouse_buttons_on_fire_and_zoom():
+    def keys(values):
+        env = launcher.controls_environment(launcher.validate_settings(values))[0]
+        return {k: v for k, v in env.items() if k.startswith("RECOMP_KEY_")}
+
+    # Off: the controls keep their keys alone.
+    assert keys({}) == {}
+    # On: the left button fires (right trigger), the right one zooms (right
+    # stick click); the left trigger and crouch keep their keys.
+    assert keys({"mouse_aim": "1"}) == {
+        "RECOMP_KEY_RIGHT_TRIGGER": "3, mouse1", "RECOMP_KEY_RIGHT_THUMB": "ctrl, mouse2"}
+    # The defaults under another name are still the defaults.
+    assert keys({"mouse_aim": "1", "key_right_trigger": "3 ", "key_right_thumb": "Control"})[
+        "RECOMP_KEY_RIGHT_TRIGGER"] == "3, mouse1"
+    # A control with its own keys keeps them; a button bound elsewhere stays there.
+    assert keys({"mouse_aim": "1", "key_right_trigger": "F", "key_a": "Z|Mouse Right"}) == {
+        "RECOMP_KEY_RIGHT_TRIGGER": "f", "RECOMP_KEY_A": "z, mouse2"}
+    # A player who unbinds zoom gets no button on it.
+    assert keys({"mouse_aim": "1", "key_right_thumb": ""})["RECOMP_KEY_RIGHT_THUMB"] == "none"
 
 
 def test_old_mouse_smoothing_setting_is_dropped():
@@ -725,6 +751,26 @@ def test_invalid_control_settings_are_rejected(values):
         launcher.validate_settings(values)
 
 
+def controls_action(name):
+    return next(c.action for c in launcher.CONTROLS if c.name == name)
+
+
+def test_scroll_hint_counts_hidden_controls():
+    assert launcher.scroll_hint_text(0, 0) == ""
+    assert launcher.scroll_hint_text(0, 1).startswith("\u25bc 1 more control below")
+    assert launcher.scroll_hint_text(3, 0).startswith("\u25b2 3 more controls above")
+    both = launcher.scroll_hint_text(2, 5)
+    assert "2 more controls above" in both and "5 more controls below" in both
+
+
+def test_every_control_names_its_game_action():
+    # From the controller page of the game's manual.
+    actions = {c.name: c.action for c in launcher.CONTROLS}
+    assert all(actions.values())
+    assert (actions["right_trigger"], actions["left_trigger"], actions["a"]) == (
+        "Fire", "Use inventory item", "Jump (squad: Cover me)")
+
+
 def test_controls_tab_moves_keys_and_saves_them(tmp_path, monkeypatch):
     try:
         root = tk.Tk()
@@ -750,6 +796,16 @@ def test_controls_tab_moves_keys_and_saves_them(tmp_path, monkeypatch):
         assert app.pad_variables["pad_black"].get() == "LB"
         assert len(app.key_buttons) == len(launcher.CONTROLS)
         assert len(app.pad_boxes) == sum(1 for c in launcher.CONTROLS if c.pad)
+        table = app.key_buttons["key_a"].master
+        assert [w["text"] for w in app.controls_header.grid_slaves(row=0, column=1)] == ["Game action"]
+        assert [w["text"] for w in table.grid_slaves(row=1, column=1)] == [controls_action("a")]
+        # The pinned headings line up with the table's columns.
+        root.update()
+        for column in range(5):
+            assert (int(app.controls_header.grid_columnconfigure(column, "minsize"))
+                    == int(table.grid_columnconfigure(column, "minsize")) > 0)
+        # The line under the table says rows are out of view.
+        assert "below" in app.scroll_hint["text"]
         tab = app.key_buttons["key_a"].master.master.master.master
         assert [w["text"] for w in tab.grid_slaves(row=0)] == [launcher.TAB_NOTES["Controls"]]
 
@@ -779,9 +835,33 @@ def test_controls_tab_moves_keys_and_saves_them(tmp_path, monkeypatch):
 
         # Mouse aim: its tuning boxes follow the switch.
         assert str(app.boxes["mouse_speed"]["state"]) == "disabled"
+        assert app.key_labels["key_right_thumb"].get() == "Ctrl"
         app.variables["mouse_aim"].set("On")
         app.refresh()
         assert all(str(app.boxes[k]["state"]) == "readonly" for k in launcher.MOUSE_SETTINGS)
+        # The right button joins zoom; the left one is B's now, so fire keeps 3.
+        assert app.key_labels["key_right_trigger"].get() == "3"
+        assert app.key_labels["key_right_thumb"].get() == "Ctrl, Mouse Right"
+        assert app.key_labels["key_left_thumb"].get() == "Shift"
+        # Choosing what is shown keeps the default, which follows the switch.
+        app.assign_keys(controls["right_thumb"], ["Ctrl", "Mouse Right"])
+        assert app.key_values["key_right_thumb"] == "Ctrl"
+        app.assign_keys(controls["y"], ["V", "Mouse Right"])
+        assert app.key_labels["key_right_thumb"].get() == "Ctrl"
+        assert "Taken from Right stick click" in app.status["text"]
+        app.assign_keys(controls["y"], ["V"])
+        assert app.key_labels["key_right_thumb"].get() == "Ctrl, Mouse Right"
+        # Crouch and zoom are separate controls: a key for one leaves the other.
+        app.assign_keys(controls["left_thumb"], ["C"])
+        assert (app.key_values["key_left_thumb"], app.key_values["key_x"]) == ("C", "")
+        assert app.key_labels["key_right_thumb"].get() == "Ctrl, Mouse Right"
+        app.assign_keys(controls["x"], ["C"])
+        app.assign_keys(controls["left_thumb"], ["Shift"])
+        app.variables["mouse_aim"].set("Off (default)")
+        app.refresh()
+        assert app.key_labels["key_right_thumb"].get() == "Ctrl"
+        app.variables["mouse_aim"].set("On")
+        app.refresh()
         app.variables["mouse_speed"].set("6")
         app.variables["mouse_invert_y"].set("On")
         app.play()
@@ -799,7 +879,7 @@ def test_controls_tab_moves_keys_and_saves_them(tmp_path, monkeypatch):
         app.reset_controls()
         assert app.current_settings() == {**saved, **launcher.BINDING_DEFAULTS,
                                           "pad_left_stick": "left", "pad_right_stick": "right",
-                                          "mouse_aim": "0", "mouse_speed": "32",
+                                          "mouse_aim": "0", "mouse_speed": "8",
                                           "mouse_invert_y": "0"}
         assert str(app.boxes["mouse_speed"]["state"]) == "disabled"
     finally:

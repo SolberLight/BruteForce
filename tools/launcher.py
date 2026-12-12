@@ -58,17 +58,21 @@ SETTINGS = (
         "mouse_aim", "Controls", "Mouse aim",
         "Moving the mouse turns the camera and aims, by as much as the mouse moves. "
         "While the game window is in front the pointer is hidden and kept inside it; "
-        "F9 releases it and captures it again.",
+        "F9 releases it and captures it again. The left mouse button also fires (right "
+        "trigger) and the right button zooms (right stick click), unless you change "
+        "those controls' keys or give the buttons to another control.",
         (("0", "Off (default)"), ("1", "On")), "0",
     ),
     # The values are what the stick-based mouse aim stored (mouse counts for a
     # full push), kept so saved settings carry over; mouse_environment turns
-    # them into a sensitivity, 32 / value.
+    # them into a sensitivity, 32 / value. The default is 8 (four times the
+    # hook's 0.05 degrees per count): 4 felt slow with a real mouse.
     Setting(
         "mouse_speed", "Controls", "Mouse aim speed",
         "How far the camera turns for a given mouse movement.",
-        (("96", "1 (slowest)"), ("64", "2"), ("48", "3"), ("32", "4 (default)"),
-         ("24", "5"), ("16", "6"), ("12", "7"), ("8", "8 (fastest)")), "32",
+        (("96", "1 (slowest)"), ("64", "2"), ("48", "3"), ("32", "4"),
+         ("24", "5"), ("16", "6"), ("12", "7"), ("8", "8 (default)"),
+         ("6", "9"), ("4", "10 (fastest)")), "8",
     ),
     Setting(
         "mouse_invert_y", "Controls", "Invert mouse Y",
@@ -184,7 +188,9 @@ TAB_NOTES = {
             "widescreen setting of its own, and widescreen isn't available yet.",
     "Controls": "The keyboard, mouse and a controller all play as player 1. Change gives "
                 "a control up to four keys or mouse buttons, taking them from any other "
-                "control. Mouse aim, below the table, turns the camera with the mouse.",
+                "control. Game action is what each control does in the game's default "
+                "layout, from its manual. Mouse aim, below the table, turns the camera "
+                "with the mouse.",
 }
 
 # ---- controls ---------------------------------------------------------------
@@ -197,6 +203,11 @@ TAB_NOTES = {
 # Several keys on one control are joined with "|", as RecompLauncher writes
 # them. The stick directions have keys only: a controller's sticks are routed
 # whole by pad_left_stick and pad_right_stick.
+#
+# Each control's action is what it does in the game's default controller
+# layout, from the controller page of the game's manual (pages 4-5); the
+# "squad" parts are the squad commands: hold the D-pad toward squad members
+# to select them, then press A, B, X or Y. The launcher only shows these.
 
 @dataclass(frozen=True)
 class Control:
@@ -204,33 +215,34 @@ class Control:
     label: str
     keys: str
     pad: str | None
+    action: str
 
 
 CONTROLS = (
-    Control("a", "A", "Z", "A"),
-    Control("b", "B", "X", "B"),
-    Control("x", "X", "C", "X"),
-    Control("y", "Y", "V", "Y"),
-    Control("black", "Black", "E", "LB"),
-    Control("white", "White", "Q", "RB"),
-    Control("left_trigger", "Left trigger", "1", "LT"),
-    Control("right_trigger", "Right trigger", "3", "RT"),
-    Control("start", "Start", "Return", "Start"),
-    Control("back", "Back", "Backspace", "Back"),
-    Control("dpad_up", "D-pad up", "Up", "D-Pad Up"),
-    Control("dpad_down", "D-pad down", "Down", "D-Pad Down"),
-    Control("dpad_left", "D-pad left", "Left", "D-Pad Left"),
-    Control("dpad_right", "D-pad right", "Right", "D-Pad Right"),
-    Control("left_thumb", "Left stick click", "Shift", "LS"),
-    Control("right_thumb", "Right stick click", "Ctrl", "RS"),
-    Control("left_stick_up", "Left stick up", "W|Numpad8", None),
-    Control("left_stick_down", "Left stick down", "S|Numpad2", None),
-    Control("left_stick_left", "Left stick left", "A|Numpad4", None),
-    Control("left_stick_right", "Left stick right", "D|Numpad6", None),
-    Control("right_stick_up", "Right stick up", "I", None),
-    Control("right_stick_down", "Right stick down", "K", None),
-    Control("right_stick_left", "Right stick left", "J", None),
-    Control("right_stick_right", "Right stick right", "L", None),
+    Control("a", "A", "Z", "A", "Jump (squad: Cover me)"),
+    Control("b", "B", "X", "B", "Cycle item; hold for inventory (squad: Fire at will)"),
+    Control("x", "X", "C", "X", "Reload / action (squad: Move to)"),
+    Control("y", "Y", "V", "Y", "Switch weapons (squad: Stand ground)"),
+    Control("black", "Black", "E", "LB", "Medkit"),
+    Control("white", "White", "Q", "RB", "Special ability"),
+    Control("left_trigger", "Left trigger", "1", "LT", "Use inventory item"),
+    Control("right_trigger", "Right trigger", "3", "RT", "Fire"),
+    Control("start", "Start", "Return", "Start", "Options"),
+    Control("back", "Back", "Backspace", "Back", "Pause / mission objectives"),
+    Control("dpad_up", "D-pad up", "Up", "D-Pad Up", "Switch to Tex (hold: squad)"),
+    Control("dpad_down", "D-pad down", "Down", "D-Pad Down", "Switch to Brutus (hold: squad)"),
+    Control("dpad_left", "D-pad left", "Left", "D-Pad Left", "Switch to Hawk (hold: squad)"),
+    Control("dpad_right", "D-pad right", "Right", "D-Pad Right", "Switch to Flint (hold: squad)"),
+    Control("left_thumb", "Left stick click", "Shift", "LS", "Crouch (hold)"),
+    Control("right_thumb", "Right stick click", "Ctrl", "RS", "Zoom"),
+    Control("left_stick_up", "Left stick up", "W|Numpad8", None, "Move forward"),
+    Control("left_stick_down", "Left stick down", "S|Numpad2", None, "Move back"),
+    Control("left_stick_left", "Left stick left", "A|Numpad4", None, "Move left"),
+    Control("left_stick_right", "Left stick right", "D|Numpad6", None, "Move right"),
+    Control("right_stick_up", "Right stick up", "I", None, "Look up"),
+    Control("right_stick_down", "Right stick down", "K", None, "Look down"),
+    Control("right_stick_left", "Right stick left", "J", None, "Look left"),
+    Control("right_stick_right", "Right stick right", "L", None, "Look right"),
 )
 KEYS_PER_CONTROL = 4            # INPUT_BINDINGS_PER_CONTROL
 KEY_SEPARATOR = "|"
@@ -356,8 +368,9 @@ def controls_environment(settings):
     """The RECOMP_KEY_* and RECOMP_PAD_MAP_* variables for the controls that
     differ from the defaults, and a warning for each name that was not used."""
     env, warnings = {}, []
+    bindings = effective_bindings(settings)
     for control in CONTROLS:
-        names = split_keys(settings[f"key_{control.name}"])
+        names = split_keys(bindings[f"key_{control.name}"])
         keys = []
         for name in names:
             key = framework_key(name)
@@ -401,8 +414,35 @@ _MOUSE_VARIABLES = frozenset({
 })
 
 
+# With mouse aim on, these controls also take a mouse button while their keys
+# are the defaults, so the mouse can aim, shoot and zoom without a trip to the
+# Controls tab: the left button fires (right trigger) and the right button
+# zooms (right stick click). A button bound to any other control stays there.
+MOUSE_AIM_BUTTONS = {"right_trigger": "Mouse Left", "right_thumb": "Mouse Right"}
+
+
+def _framework_keys(text):
+    return [framework_key(name) for name in split_keys(text)]
+
+
+def effective_bindings(settings):
+    """Each control's keys as the game gets them: the settings' own, plus a
+    mouse button on each control of MOUSE_AIM_BUTTONS whose keys are still
+    the defaults, while mouse aim is on."""
+    keys = {f"key_{c.name}": settings[f"key_{c.name}"] for c in CONTROLS}
+    if settings["mouse_aim"] != "1":
+        return keys
+    bound = {key for value in keys.values() for key in _framework_keys(value)}
+    for name, button in MOUSE_AIM_BUTTONS.items():
+        key = f"key_{name}"
+        if (_framework_keys(keys[key]) == _framework_keys(BINDING_DEFAULTS[key])
+                and framework_key(button) not in bound):
+            keys[key] = KEY_SEPARATOR.join((*split_keys(keys[key]), button))
+    return keys
+
+
 def mouse_sensitivity(speed):
-    """RECOMP_MKB_SENS for a mouse_speed value: 1 at the default, 32."""
+    """RECOMP_MKB_SENS for a mouse_speed value: 1 at 32 (speed 4)."""
     return f"{32 / int(speed):.4g}"
 
 
@@ -592,6 +632,20 @@ def start_game(values, base_env=None, log_path=None):
     return process, log_path
 
 
+def scroll_hint_text(above, below):
+    """The line under the controls table: how many rows are out of view."""
+    def rows(count):
+        return f"{count} more control{'s' if count != 1 else ''}"
+    how = "scroll with the mouse wheel or the scroll bar"
+    if above and below:
+        return f"\u25b2 {rows(above)} above, \u25bc {rows(below)} below: {how}."
+    if below:
+        return f"\u25bc {rows(below)} below: {how}."
+    if above:
+        return f"\u25b2 {rows(above)} above: scroll up to see them."
+    return ""
+
+
 class KeyDialog:
     """Asks for a control's keys: up to four key presses or mouse clicks in
     the box. The first press replaces the keys the control had."""
@@ -689,8 +743,8 @@ class Launcher:
         settings = validate_settings(values)
 
         root.title("Brute Force Launcher")
-        root.geometry("820x650")
-        root.minsize(700, 540)
+        root.geometry("860x650")
+        root.minsize(760, 540)
         root.protocol("WM_DELETE_WINDOW", self.close)
 
         header = ttk.Frame(root, padding=(16, 12, 16, 4))
@@ -757,39 +811,59 @@ class Launcher:
     def build_controls(self, frame, row, settings):
         """The bindings table: each control's keys and controller input."""
         frame.rowconfigure(row, weight=1)
-        outer = ttk.Frame(frame)
-        outer.grid(row=row, column=0, columnspan=2, sticky="nsew", pady=(8, 0))
-        outer.columnconfigure(0, weight=1)
-        outer.rowconfigure(0, weight=1)
+        # A bordered box with the scroll bar against the table, and a line
+        # under it counting the controls scrolled out of view, so it is plain
+        # that the table scrolls.
+        outer = ttk.Frame(frame, relief="solid", borderwidth=1)
+        outer.grid(row=row, column=0, columnspan=2, sticky="nsw", pady=(8, 0))
+        outer.rowconfigure(1, weight=1)
+        # The headings stay above the scrolling rows; their columns are sized
+        # to the table's below.
+        header = ttk.Frame(outer, padding=(6, 4, 6, 0))
+        header.grid(row=0, column=0, columnspan=2, sticky="ew")
         canvas = tk.Canvas(outer, highlightthickness=0, height=200)
-        bar = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
-        table = ttk.Frame(canvas)
+        # The classic scroll bar, with arrow buttons: the themed one is a thin
+        # line on Windows 11 until the pointer is over it.
+        bar = tk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        table = ttk.Frame(canvas, padding=(6, 4, 6, 4))
         table.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.create_window((0, 0), window=table, anchor="nw")
-        canvas.configure(yscrollcommand=bar.set)
-        canvas.grid(row=0, column=0, sticky="nsew")
-        bar.grid(row=0, column=1, sticky="ns")
+        self.controls_canvas, self.controls_table = canvas, table
+        self.scroll_hint = ttk.Label(frame, text="", font=("Segoe UI", 9, "bold"))
+        self.scroll_hint.grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=(2, 0))
+
+        def scrolled(first, last):
+            bar.set(first, last)
+            self.show_scroll_hint()
+        canvas.configure(yscrollcommand=scrolled)
+        canvas.grid(row=1, column=0, sticky="nsw")
+        bar.grid(row=1, column=1, sticky="ns")
 
         def wheel(event):
             canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
         canvas.bind("<Enter>", lambda _e: canvas.bind_all("<MouseWheel>", wheel))
         canvas.bind("<Leave>", lambda _e: canvas.unbind_all("<MouseWheel>"))
 
-        for column, text in enumerate(("Xbox control", "Keyboard and mouse", "", "Controller")):
-            ttk.Label(table, text=text, font=("Segoe UI", 9, "bold")).grid(
+        headings = ("Xbox control", "Game action", "Keyboard and mouse", "", "Controller")
+        for column, text in enumerate(headings):
+            ttk.Label(header, text=text, font=("Segoe UI", 9, "bold")).grid(
                 row=0, column=column, sticky="w", padx=(0, 12), pady=(0, 4)
             )
+        self.controls_header = header
         pad_labels = [PAD_NONE_LABEL, *PAD_SOURCES]
         for index, control in enumerate(CONTROLS, start=1):
             ttk.Label(table, text=control.label).grid(row=index, column=0, sticky="w", padx=(0, 12))
+            ttk.Label(table, text=control.action, wraplength=210).grid(
+                row=index, column=1, sticky="w", padx=(0, 12)
+            )
             key = f"key_{control.name}"
             self.key_values[key] = settings[key]
             self.key_labels[key] = tk.StringVar(value=describe_keys(settings[key]))
             ttk.Label(table, textvariable=self.key_labels[key], width=22).grid(
-                row=index, column=1, sticky="w", padx=(0, 6)
+                row=index, column=2, sticky="w", padx=(0, 6)
             )
             button = ttk.Button(table, text="Change...", command=lambda c=control: self.change_keys(c))
-            button.grid(row=index, column=2, sticky="w", padx=(0, 12), pady=1)
+            button.grid(row=index, column=3, sticky="w", padx=(0, 12), pady=1)
             self.key_buttons[key] = button
             if control.pad:
                 pad = f"pad_{control.name}"
@@ -798,25 +872,32 @@ class Launcher:
                     table, textvariable=self.pad_variables[pad], values=pad_labels,
                     state="readonly", width=18,
                 )
-                box.grid(row=index, column=3, sticky="w")
+                box.grid(row=index, column=4, sticky="w")
                 self.pad_boxes[pad] = box
         # The sticks of a controller are routed whole, at the end of the table.
         for index, setting in enumerate(
                 (BY_KEY[key] for key in PAD_STICK_SETTINGS), start=len(CONTROLS) + 1):
             ttk.Label(table, text=setting.label.removeprefix("Controller: ").capitalize()).grid(
-                row=index, column=0, columnspan=3, sticky="w", pady=(6 if index == len(CONTROLS) + 1 else 0, 0)
+                row=index, column=0, columnspan=4, sticky="w", pady=(6 if index == len(CONTROLS) + 1 else 0, 0)
             )
             box = ttk.Combobox(
                 table, textvariable=self.variables[setting.key],
                 values=[label for _, label in setting.choices], state="readonly", width=18,
             )
-            box.grid(row=index, column=3, sticky="w", pady=(6 if index == len(CONTROLS) + 1 else 0, 0))
+            box.grid(row=index, column=4, sticky="w", pady=(6 if index == len(CONTROLS) + 1 else 0, 0))
             self.boxes[setting.key] = box
+        table.update_idletasks()
+        header.update_idletasks()
+        for column in range(len(headings)):
+            width = max(table.grid_bbox(column, 1, column, table.grid_size()[1] - 1)[2],
+                        header.grid_bbox(column, 0)[2])
+            table.columnconfigure(column, minsize=width)
+            header.columnconfigure(column, minsize=width)
         table.update_idletasks()
         canvas.configure(width=table.winfo_reqwidth())
         # Mouse aim, under the table and always in view.
         mouse = ttk.Frame(frame)
-        mouse.grid(row=row + 1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        mouse.grid(row=row + 2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         mouse.columnconfigure(1, weight=1)
         for index, key in enumerate(MOUSE_SETTINGS):
             setting = BY_KEY[key]
@@ -832,11 +913,38 @@ class Launcher:
             row=len(MOUSE_SETTINGS), column=0, columnspan=2, sticky="w", pady=(2, 0)
         )
         ttk.Button(frame, text="Reset controls", command=self.reset_controls).grid(
-            row=row + 2, column=0, sticky="w", pady=(8, 0)
+            row=row + 3, column=0, sticky="w", pady=(8, 0)
         )
 
+    def show_scroll_hint(self):
+        """Count the table's rows above and below the visible part."""
+        canvas, table = self.controls_canvas, self.controls_table
+        top = canvas.canvasy(0)
+        bottom = canvas.canvasy(canvas.winfo_height())
+        above = below = 0
+        for row in range(1, table.grid_size()[1]):
+            _x, y, _w, height = table.grid_bbox(0, row)
+            if height <= 0:
+                continue
+            if y + height / 2 < top:
+                above += 1
+            elif y + height / 2 > bottom:
+                below += 1
+        self.scroll_hint.configure(text=scroll_hint_text(above, below))
+
+    def aim_on(self):
+        return self.variables["mouse_aim"].get() == dict(BY_KEY["mouse_aim"].choices)["1"]
+
+    def shown_keys(self):
+        """The keys as the game will get them, mouse-aim trigger buttons included."""
+        return effective_bindings({**self.key_values, "mouse_aim": "1" if self.aim_on() else "0"})
+
+    def show_keys(self):
+        for key, value in self.shown_keys().items():
+            self.key_labels[key].set(describe_keys(value))
+
     def change_keys(self, control):
-        dialog = KeyDialog(self.root, control, self.key_values[f"key_{control.name}"])
+        dialog = KeyDialog(self.root, control, self.shown_keys()[f"key_{control.name}"])
         self.root.wait_window(dialog.window)
         if dialog.result is not None:
             self.assign_keys(control, dialog.result)
@@ -844,26 +952,33 @@ class Launcher:
     def assign_keys(self, control, names):
         """Give a control these keys, taking them off any other control."""
         chosen = {framework_key(name) for name in names} - {None}
-        taken = []
+        before = self.shown_keys()
         for other in CONTROLS:
-            if other is control:
-                continue
-            key = f"key_{other.name}"
-            before = split_keys(self.key_values[key])
-            kept = [name for name in before if framework_key(name) not in chosen]
-            if kept != before:
-                taken.append(other.label)
-                self.set_keys(other, kept)
-        self.set_keys(control, names)
-        message = f"{control.label}: {describe_keys(KEY_SEPARATOR.join(names))}."
+            if other is not control:
+                key = f"key_{other.name}"
+                kept = [name for name in split_keys(self.key_values[key])
+                        if framework_key(name) not in chosen]
+                self.key_values[key] = KEY_SEPARATOR.join(kept)
+        # The defaults with the mouse-aim button are kept as the defaults, so
+        # the button still follows the Mouse aim switch.
+        button = MOUSE_AIM_BUTTONS.get(control.name)
+        value = KEY_SEPARATOR.join(names)
+        if (button and self.aim_on()
+                and _framework_keys(value) == _framework_keys(f"{control.keys}{KEY_SEPARATOR}{button}")):
+            value = control.keys
+        self.key_values[f"key_{control.name}"] = value
+        after = self.shown_keys()
+        self.show_keys()
+        taken = [other.label for other in CONTROLS if other is not control
+                 and before[f"key_{other.name}"] != after[f"key_{other.name}"]]
+        message = f"{control.label}: {describe_keys(after[f'key_{control.name}'])}."
         if taken:
             message += f" Taken from {', '.join(taken)}."
         self.status.configure(text=message)
 
     def set_keys(self, control, names):
-        key = f"key_{control.name}"
-        self.key_values[key] = KEY_SEPARATOR.join(names)
-        self.key_labels[key].set(describe_keys(self.key_values[key]))
+        self.key_values[f"key_{control.name}"] = KEY_SEPARATOR.join(names)
+        self.show_keys()
 
     def reset_controls(self, announce=True):
         for control in CONTROLS:
@@ -894,9 +1009,10 @@ class Launcher:
         for setting in SETTINGS:
             if setting.gpu_only:
                 self.boxes[setting.key].configure(state="readonly" if gpu else "disabled")
-        aim = self.variables["mouse_aim"].get() == dict(BY_KEY["mouse_aim"].choices)["1"]
+        aim = self.aim_on()
         for key in MOUSE_SETTINGS[1:]:
             self.boxes[key].configure(state="readonly" if aim else "disabled")
+        self.show_keys()
 
     def defaults(self):
         for setting in SETTINGS:

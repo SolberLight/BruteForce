@@ -68,34 +68,34 @@
     },
     {
       "id": "keyboard", "label": "Keyboard & Mouse", "group": "Controls",
-      "help": "The keys for each Xbox control, up to four each. The keyboard and mouse play alongside a controller as player 1. Mouse buttons can be bound here; the mouse wheel can't. Mouse aim is its own setting below.",
+      "help": "The keys for each Xbox control, up to four each; each is named with what it does in the game's default layout. The keyboard and mouse play alongside a controller as player 1. Mouse buttons can be bound here; the mouse wheel can't. Mouse aim is its own setting below.",
       "bindings": {
         "separator": "|", "max": 4,
         "actions": [
-          { "label": "A", "key": "settings/key_a" },
-          { "label": "B", "key": "settings/key_b" },
-          { "label": "X", "key": "settings/key_x" },
-          { "label": "Y", "key": "settings/key_y" },
-          { "label": "Black", "key": "settings/key_black" },
-          { "label": "White", "key": "settings/key_white" },
-          { "label": "Left trigger", "key": "settings/key_left_trigger" },
-          { "label": "Right trigger", "key": "settings/key_right_trigger" },
-          { "label": "Start", "key": "settings/key_start" },
-          { "label": "Back", "key": "settings/key_back" },
-          { "label": "D-pad up", "key": "settings/key_dpad_up" },
-          { "label": "D-pad down", "key": "settings/key_dpad_down" },
-          { "label": "D-pad left", "key": "settings/key_dpad_left" },
-          { "label": "D-pad right", "key": "settings/key_dpad_right" },
-          { "label": "Left stick click", "key": "settings/key_left_thumb" },
-          { "label": "Right stick click", "key": "settings/key_right_thumb" },
-          { "label": "Left stick up", "key": "settings/key_left_stick_up" },
-          { "label": "Left stick down", "key": "settings/key_left_stick_down" },
-          { "label": "Left stick left", "key": "settings/key_left_stick_left" },
-          { "label": "Left stick right", "key": "settings/key_left_stick_right" },
-          { "label": "Right stick up", "key": "settings/key_right_stick_up" },
-          { "label": "Right stick down", "key": "settings/key_right_stick_down" },
-          { "label": "Right stick left", "key": "settings/key_right_stick_left" },
-          { "label": "Right stick right", "key": "settings/key_right_stick_right" }
+          { "label": "A: Jump (squad: Cover me)", "key": "settings/key_a" },
+          { "label": "B: Cycle item; hold for inventory (squad: Fire at will)", "key": "settings/key_b" },
+          { "label": "X: Reload / action (squad: Move to)", "key": "settings/key_x" },
+          { "label": "Y: Switch weapons (squad: Stand ground)", "key": "settings/key_y" },
+          { "label": "Black: Medkit", "key": "settings/key_black" },
+          { "label": "White: Special ability", "key": "settings/key_white" },
+          { "label": "Left trigger: Use inventory item", "key": "settings/key_left_trigger" },
+          { "label": "Right trigger: Fire", "key": "settings/key_right_trigger" },
+          { "label": "Start: Options", "key": "settings/key_start" },
+          { "label": "Back: Pause / mission objectives", "key": "settings/key_back" },
+          { "label": "D-pad up: Switch to Tex (hold: squad)", "key": "settings/key_dpad_up" },
+          { "label": "D-pad down: Switch to Brutus (hold: squad)", "key": "settings/key_dpad_down" },
+          { "label": "D-pad left: Switch to Hawk (hold: squad)", "key": "settings/key_dpad_left" },
+          { "label": "D-pad right: Switch to Flint (hold: squad)", "key": "settings/key_dpad_right" },
+          { "label": "Left stick click: Crouch (hold)", "key": "settings/key_left_thumb" },
+          { "label": "Right stick click: Zoom", "key": "settings/key_right_thumb" },
+          { "label": "Left stick up: Move forward", "key": "settings/key_left_stick_up" },
+          { "label": "Left stick down: Move back", "key": "settings/key_left_stick_down" },
+          { "label": "Left stick left: Move left", "key": "settings/key_left_stick_left" },
+          { "label": "Left stick right: Move right", "key": "settings/key_left_stick_right" },
+          { "label": "Right stick up: Look up", "key": "settings/key_right_stick_up" },
+          { "label": "Right stick down: Look down", "key": "settings/key_right_stick_down" },
+          { "label": "Right stick left: Look left", "key": "settings/key_right_stick_left" },
+          { "label": "Right stick right: Look right", "key": "settings/key_right_stick_right" }
         ]
       },
       "defaults": {
@@ -131,22 +131,22 @@
       "bindings": {
         "separator": "|", "max": 1,
         "actions": [
-          { "label": "A", "key": "settings/pad_a", "pad": true },
-          { "label": "B", "key": "settings/pad_b", "pad": true },
-          { "label": "X", "key": "settings/pad_x", "pad": true },
-          { "label": "Y", "key": "settings/pad_y", "pad": true },
-          { "label": "Black", "key": "settings/pad_black", "pad": true },
-          { "label": "White", "key": "settings/pad_white", "pad": true },
-          { "label": "Left trigger", "key": "settings/pad_left_trigger", "pad": true },
-          { "label": "Right trigger", "key": "settings/pad_right_trigger", "pad": true },
-          { "label": "Start", "key": "settings/pad_start", "pad": true },
-          { "label": "Back", "key": "settings/pad_back", "pad": true },
-          { "label": "D-pad up", "key": "settings/pad_dpad_up", "pad": true },
-          { "label": "D-pad down", "key": "settings/pad_dpad_down", "pad": true },
-          { "label": "D-pad left", "key": "settings/pad_dpad_left", "pad": true },
-          { "label": "D-pad right", "key": "settings/pad_dpad_right", "pad": true },
-          { "label": "Left stick click", "key": "settings/pad_left_thumb", "pad": true },
-          { "label": "Right stick click", "key": "settings/pad_right_thumb", "pad": true }
+          { "label": "A: Jump (squad: Cover me)", "key": "settings/pad_a", "pad": true },
+          { "label": "B: Cycle item; hold for inventory (squad: Fire at will)", "key": "settings/pad_b", "pad": true },
+          { "label": "X: Reload / action (squad: Move to)", "key": "settings/pad_x", "pad": true },
+          { "label": "Y: Switch weapons (squad: Stand ground)", "key": "settings/pad_y", "pad": true },
+          { "label": "Black: Medkit", "key": "settings/pad_black", "pad": true },
+          { "label": "White: Special ability", "key": "settings/pad_white", "pad": true },
+          { "label": "Left trigger: Use inventory item", "key": "settings/pad_left_trigger", "pad": true },
+          { "label": "Right trigger: Fire", "key": "settings/pad_right_trigger", "pad": true },
+          { "label": "Start: Options", "key": "settings/pad_start", "pad": true },
+          { "label": "Back: Pause / mission objectives", "key": "settings/pad_back", "pad": true },
+          { "label": "D-pad up: Switch to Tex (hold: squad)", "key": "settings/pad_dpad_up", "pad": true },
+          { "label": "D-pad down: Switch to Brutus (hold: squad)", "key": "settings/pad_dpad_down", "pad": true },
+          { "label": "D-pad left: Switch to Hawk (hold: squad)", "key": "settings/pad_dpad_left", "pad": true },
+          { "label": "D-pad right: Switch to Flint (hold: squad)", "key": "settings/pad_dpad_right", "pad": true },
+          { "label": "Left stick click: Crouch (hold)", "key": "settings/pad_left_thumb", "pad": true },
+          { "label": "Right stick click: Zoom", "key": "settings/pad_right_thumb", "pad": true }
         ]
       },
       "defaults": {
@@ -190,7 +190,7 @@
     },
     {
       "id": "mouse_aim", "label": "Mouse aim", "group": "Controls",
-      "help": "Moving the mouse turns the camera and aims, by as much as the mouse moves. While the game is in front the pointer is hidden and kept in its window; F9 releases it and captures it again. Mouse buttons are set in Keyboard & Mouse.",
+      "help": "Moving the mouse turns the camera and aims, by as much as the mouse moves. While the game is in front the pointer is hidden and kept in its window; F9 releases it and captures it again. The left mouse button also fires (right trigger) and the right button zooms (right stick click), unless you change those controls' keys in Keyboard & Mouse or give the buttons to another control there.",
       "choices": [
         { "label": "Off", "set": { "settings/mouse_aim": "\"0\"" } },
         { "label": "On", "set": { "settings/mouse_aim": "\"1\"" } }
@@ -199,7 +199,7 @@
     },
     {
       "id": "mouse_speed", "label": "Mouse aim speed", "group": "Controls",
-      "help": "How far the camera turns for a given mouse movement. 1 is the slowest, 8 the fastest.",
+      "help": "How far the camera turns for a given mouse movement. 1 is the slowest, 10 the fastest; 8 is the default.",
       "choices": [
         { "label": "1", "set": { "settings/mouse_speed": "\"96\"" } },
         { "label": "2", "set": { "settings/mouse_speed": "\"64\"" } },
@@ -208,9 +208,11 @@
         { "label": "5", "set": { "settings/mouse_speed": "\"24\"" } },
         { "label": "6", "set": { "settings/mouse_speed": "\"16\"" } },
         { "label": "7", "set": { "settings/mouse_speed": "\"12\"" } },
-        { "label": "8", "set": { "settings/mouse_speed": "\"8\"" } }
+        { "label": "8", "set": { "settings/mouse_speed": "\"8\"" } },
+        { "label": "9", "set": { "settings/mouse_speed": "\"6\"" } },
+        { "label": "10", "set": { "settings/mouse_speed": "\"4\"" } }
       ],
-      "defaults": { "settings/mouse_speed": "\"32\"", "settings/mouse_aim": "\"0\"" },
+      "defaults": { "settings/mouse_speed": "\"8\"", "settings/mouse_aim": "\"0\"" },
       "when": { "settings/mouse_aim": "\"1\"" }
     },
     {

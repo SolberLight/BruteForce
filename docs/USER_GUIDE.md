@@ -131,7 +131,19 @@ and Italian use the same path but have not been run (see
 files saved before this option start in English.
 
 The Controls tab sets the keys and controller buttons for each Xbox control.
-The keyboard, mouse and a controller all play as player 1, together. **Change...**
+Its **Game action** column says what each control does in the game's default
+controller layout, as the controller page of the game's manual gives it:
+the right trigger fires, the left trigger uses the inventory item, A jumps,
+and so on. The "squad" parts are squad commands: hold the D-pad toward squad
+members to select them, then press A, B, X or Y. The column is taken from
+the manual and has not been checked control by control in the game.
+RecompLauncher's Keyboard & Mouse and Controller lists name each control the
+same way, for example "Right trigger: Fire".
+The table scrolls: its headings stay in place, and the line under it counts
+the controls above and below the visible rows (for example "▼ 20 more
+controls below"); scroll with the mouse wheel over the table or with its
+scroll bar. The keyboard, mouse and a controller all play as player 1,
+together. **Change...**
 opens a box that takes up to four key presses or mouse clicks (left, right or
 middle) for one control; the first press replaces its keys, and a key given
 to one control is taken off any other that had it. The Controller column
@@ -150,31 +162,39 @@ a controller attached.
 
 Under the table, **Mouse aim** (off by default) turns the camera and aims
 with the mouse, by as much as the mouse moves: there is no top speed, and a
-slow movement is not lost. At the default speed one mouse count turns
-0.05°, so 1,800 counts (about 2¼ inches at 800 DPI) turn 90°. **Mouse aim
-speed** (1–8, default 4) scales that from a third (1) to four times (8), and
+slow movement is not lost. **Mouse aim speed** (1–10, default 8) scales a
+turn of 0.05° per mouse count from a third (1) to eight times (10); the
+default, 8, is four times, 0.2° per count, so 450 counts (about ½ inch at
+800 DPI) turn 90°. Speed 4 felt slow with a real mouse, and 8 natural.
 **Invert mouse Y** swaps up and down. A controller's right stick still turns
 at the game's own speeds alongside the mouse. While the game window is in
 front the pointer is hidden and held inside the window's picture area; F9
 releases it and captures it again, and it is released whenever another
-window is in front. Movement made while released is ignored. Mouse buttons
-are not part of mouse aim: bind them with **Change...**, for example a left
-click to the right trigger. A zoomed weapon slows the stick but, as far as
-the code shows, not the mouse.
+window is in front. Movement made while released is ignored. With mouse aim
+on, the left mouse button also fires (right trigger) and the right button
+zooms (right stick click), and the table shows them there. Each gets its
+button only while its keys are the defaults (3 for fire, Ctrl for zoom) and
+no other control has that button: change those keys, or give the button to
+another control with **Change...**, and your choice is used instead. With mouse aim
+off, the buttons are not bound. A zoomed weapon slows the stick but, as far
+as the code shows, not the mouse.
 
 The launcher passes `RECOMP_MKB=1` with `RECOMP_MKB_KEYS=0` (the bindings
 keep the keys and buttons), `RECOMP_MKB_LOOK=direct` (the movement goes to
 the game's look code instead of the right stick), `RECOMP_MKB_SENS` (the
-speed: 32 divided by the stored value, from 0.333 to 4) and
+speed: 32 divided by the stored value, from 0.333 to 8, default 4) and
 `RECOMP_MKB_INVERT_Y`, or `RECOMP_MKB=0` when it is off, and replaces these if
 already set. `BRUTEFORCE_MOUSE_DEGREES` (default 0.05, up to 10) sets the
 turn per count before that scaling. The mouse layer's other variables, such
 as `RECOMP_MKB_TRACE`, are left as they are; `RECOMP_MKB_FULL`,
 `RECOMP_MKB_DZ`, `RECOMP_MKB_ACC` and `RECOMP_MKB_SMOOTH` only shape the
 older stick-based aim. A `mouse_smoothing` value saved by an older launcher
-is ignored. A retail run with injected mouse movement turned exactly 0.05°
-per count at every speed tried; the default has not yet been tuned with a
-real mouse.
+is ignored. The mouse buttons go out as `RECOMP_KEY_RIGHT_TRIGGER=3, mouse1`
+and `RECOMP_KEY_RIGHT_THUMB=ctrl, mouse2`. A retail run with injected mouse
+movement turned exactly 0.05° per count at `RECOMP_MKB_SENS=1`; the default
+speed 8 comes from playing with a real mouse. Settings saved earlier keep
+their speed; the new default applies to new settings and to **Reset
+controls**.
 
 The Display tab selects windowed or borderless fullscreen, initial window
 size, point or linear presentation filtering, and presentation VSync.
