@@ -115,7 +115,9 @@ fatal surface loss, explicit provider shutdown, and invalid
 `RECOMP_VULKAN_PRESENT` rejection. Route statistics distinguish forced and
 missing-source CPU frames and coalesced, forced and stale drops. It also rejects
 invalid `RECOMP_PRESENT_VSYNC` and
-`RECOMP_PRESENT_FILTER` values through the provider's production parser. The
+`RECOMP_PRESENT_FILTER` values through the provider's production parser, and
+accepts `fsr1` (drawn as linear), which the launchers set for the D3D11
+presenter. The
 pipeline failure case exercises rollback from the actual graphics-pipeline
 creation path. Device suitability includes geometry shaders and shader clip
 distances for the GPU-VSH path. The texture-layout fixture covers linear, swizzled,
@@ -722,7 +724,23 @@ Its hidden-window and WARP/hardware tests inject presenter loss and resource
 errors, validate provider capture records, and verify fail-stop markers; add
 `-SkipHardware` when no hardware adapter is available. Tests do not simulate
 actual driver loss or prove retail guest-reader coverage, native Vulkan
-presentation, image parity or throughput.
+presentation, image parity or throughput. The runner also needs `cmake.exe`
+on `PATH`, because it embeds the FSR 1 headers with
+`cmake\EmbedFsr1.cmake`. It can run against `.deps\xboxrecomp` itself with
+`-BuildDirectory .deps\xboxrecomp\build-presenter-capture`. Delete that
+directory afterwards, because `toolkit.py --verify` rejects untracked files.
+
+The suite includes patch 0059's `fsr_presenter_test`, for
+`RECOMP_PRESENT_FILTER=fsr1`. Its option test runs without a device. On
+hardware, it upscales a 16x12 frame into an 80x48 window and reads the back
+buffer just before `Present`. Flat mid-colour, black and white stay within
+2/255, and the 8-column bars stay black. A hard edge keeps its far sides and
+crosses 50% at the picture's centre, which also checks RCAS's offset into
+the letterboxed rectangle. The test prints the edge's range. A 1:1 frame is
+left to the sampler and matches exactly. Without the option, the presenter
+stays linear. Injected failures of either FSR shader, the constant buffer or
+the intermediate leave the presenter on linear, still presenting. It does
+not judge picture quality, retail content or GPU time.
 
 Project-owned source is MIT-licensed. The linked executable includes xemu's
 GPL-2.0-or-later DSP interpreter and is distributed, if at all, under

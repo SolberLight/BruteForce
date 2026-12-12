@@ -111,11 +111,14 @@ before pressing Play.
   8, the speed that felt natural with a real mouse. Controller
   remapping has not yet been tried with a controller attached.
 - **Window and display** (Display tab): windowed or borderless fullscreen,
-  window size, sharp (point) or smooth (linear) scaling, and VSync.
+  window size, upscaling, and VSync.
   Alt+Enter or F11 toggles fullscreen while playing. These change how the
-  picture is shown, not how sharply it is rendered. Sharp or smooth scaling
-  applies at 480p and with the CPU renderer; at higher resolutions the
-  graphics card scales the picture itself.
+  picture is shown, not how sharply it is rendered. Upscaling is Smooth (the
+  default), Sharp pixels, or the experimental FSR 1 (AMD FidelityFX Super
+  Resolution) with a sharpening choice. It applies only when the picture is
+  smaller than the window: at 480p, with the CPU renderer, or at an internal
+  resolution below the window's. Sharp pixels applies only at 480p and with
+  the CPU renderer.
 - **Graphics** (Graphics tab): Direct3D 11 (the default) or the CPU
   reference renderer, and the internal resolution: 480p, 720p, 1080p, 1440p,
   2160p (4K, the default) or **Native (match output)**. Higher settings

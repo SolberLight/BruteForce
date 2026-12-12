@@ -896,9 +896,25 @@ transaction rules. The FSR shaders are compiled at runtime, from the
 vendored headers embedded in the binary, only when FSR is selected (about 60
 ms once, on WARP and on an RTX 5070). They are created with the scaled
 resolve resources. If either fails, both are released and the configuration
-is not committed. The CPU reference path, guest readback and the framework
-presenter's own stretch (the CPU renderer, 480p, pinned or PVIDEO frames)
-are unaffected. Vulkan validates the options but keeps its own filter.
+is not committed. The CPU reference path and guest readback are
+unaffected. Vulkan validates the options but keeps its own filter.
+
+The framework presenter's own stretch (the CPU renderer, 480p, and pinned or
+PVIDEO frames) takes FSR 1 separately. With `RECOMP_PRESENT_FILTER=fsr1`
+(toolkit patch 0059), `gpu_present.c` draws a frame it enlarges in two
+passes. EASU fills a picture-sized `R10G10B10A2_UNORM` intermediate, and
+RCAS draws that into the letterboxed rectangle of the back buffer, using
+`RECOMP_PRESENT_FSR_SHARPNESS` stops (default 0.2). The picture's size is
+rounded to whole pixels for this, which can differ from the linear path's
+fractional rectangle by under one pixel. A frame shown 1:1 or reduced, such
+as a shared frame the D3D11 resolve already fitted to the output, is drawn
+with the linear sampler as before. The passes run on the presenter's
+device, between acquiring the shared frame's keyed mutex and `Present`, so
+the shared-frame handoff and its release are unchanged. If the shaders,
+constants or intermediate cannot be made, the presenter logs it and stays
+on the linear filter rather than falling back to GDI. FSR needs feature
+level 11_0 there too. The launchers set the presenter and the resolve
+options together from one Upscaling choice.
 
 ### Proposed true-widescreen boundary
 
@@ -1406,7 +1422,7 @@ setting-to-environment mapping.
 | Persistent pixel-shader cache | On | The executable without a launcher leaves it off; `RECOMP_GPU_PSCACHE=0` disables it. |
 | Window clip / near plane | Off / HUD-safe | HUD-safe retains non-additive UI and clips zero-depth additive draws. Legacy/inherit and full screen-zero remain comparison modes. Face culling is off unless separately enabled. |
 | Depth alias / stencil alias / shared presentation | Off / off / on (automatic at 4K) | Scaled modes reject both alias options and enable shared presentation automatically; at 480p shared presentation is off unless chosen. |
-| Window / display scaling / VSync | Windowed / 2x linear / on | Display size is separate from a fixed internal-resolution preset; native mode follows its 4:3 picture. |
+| Window / upscaling / VSync | Windowed / 2x smooth / on | Display size is separate from a fixed internal-resolution preset; native mode follows its 4:3 picture. Upscaling sets the presenter filter and the D3D11 resolve's upscale together; FSR 1 (sharpening 0.2) is the experimental option. |
 
 The launcher starts the tutorial configuration. To compare the renderers
 from the command line after building, set `RECOMP_GPU` to `cpu`, `d3d11` or

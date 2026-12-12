@@ -168,7 +168,10 @@ with #405 and 0055, before mouse aim,
 `92daff11db35662e302646441bbc91e1dc541edc`; with #406 and 0056, before 0057,
 `fb4284a2d29c150d93429259406f8f7af85ab729`; with 0057, before 0058,
 `71d1a7196629abe092afebb0fb779f6bcc06481e`; and with 0058
-`00856c864ca37686c4aac27e1dc1ac625404c7cd`.
+`00856c864ca37686c4aac27e1dc1ac625404c7cd`. On 2026-12-12, 0052 and 0057
+gained presenter-capture fixture stubs, a test-only change that the trees
+above predate. With 0059 (the presenter's FSR 1) the tree is
+`b61c9ef7f9dbd922b814d3ff6d88322cd788bd64`.
 
 The preceding v0.18.0 pin (`37b61d589168adee3680fabd51805ee81427bf07`, 47
 patches, tree `a4ff697fa73b7b17347f6dc277a8d58bec6afc96`) passed its clean
@@ -637,6 +640,32 @@ Completed steps from workstream B; numbering matches NEXTSTEPS.
       failure is pre-existing on this machine. Measurements and the RCAS
       overshoot are in
       [FINDINGS](FINDINGS.md#2026-12-12-fsr-1-d3d11-producer-synthetic).
+12. **FSR 1 upscaling, steps 3 and 4 (2026-12-12; synthetic only).**
+    - *Presenter (step 3).* Toolkit patch
+      [0059](../patches/xboxrecomp/0059-present-fsr1.patch) (tree
+      `b61c9ef7f9dbd922b814d3ff6d88322cd788bd64`) adds
+      `RECOMP_PRESENT_FILTER=fsr1` and `RECOMP_PRESENT_FSR_SHARPNESS` to
+      `gpu_present.c`, for the frames the presenter enlarges itself (480p,
+      the CPU renderer, pinned and PVIDEO frames). The patch vendors the
+      same unmodified headers in the toolkit. `cmake/EmbedFsr1.cmake` embeds
+      them at configure time, and also runs as `cmake -P` for the cl.exe
+      fixtures. Any FSR resource failure leaves the presenter on linear.
+      [UPSTREAM](UPSTREAM.md) item 62 has the framework entry. The Vulkan
+      presenter now accepts `fsr1` and keeps linear.
+    - *Launchers (step 4).* The Tk launcher's and `recomplauncher.json`'s
+      Display option is now **Upscaling**: Smooth (default), Sharp pixels
+      or FSR 1. It sets `RECOMP_PRESENT_FILTER` and `RECOMP_GPU_UPSCALE`
+      together. **FSR 1 sharpening** (0, 0.2 default, 0.5, 1, 2) sets both
+      sharpness variables. RecompLauncher shows it only with FSR 1. No
+      settings-version change: older files read the new key's default.
+    - *Tests.* The presenter-capture suite passes all 23 tests on an RTX
+      5070, including the 3 new FSR tests. Restoring it needed fixture
+      stubs in 0052 and 0057, because it had not linked since the v0.19
+      rebase. `test_launcher.py` passes 58 tests. The D3D11 FSR selection
+      (31 passed, 21 hardware-only skipped), `test_present.py` with
+      `test_build.py` (60 passed) and the Vulkan fixture also pass. Results
+      are in
+      [FINDINGS](FINDINGS.md#2026-12-12-fsr-1-presenter-filter-and-launcher-choice-synthetic).
 
 ## C. Game audio
 

@@ -101,7 +101,11 @@ The D3D11 FSR 1 upscaling pass uses `ffx_a.h` and `ffx_fsr1.h` from AMD's
 release `v1.0.2` (commit `a21ffb8f6c13233ba336352bdff293894c706575`),
 vendored unmodified under `src/fidelityfx_fsr`. They are MIT-licensed; the
 licence text is below and in `LICENSES/MIT-FidelityFX-FSR.txt`, and
-`src/fidelityfx_fsr/NOTICE.md` lists their hashes.
+`src/fidelityfx_fsr/NOTICE.md` lists their hashes. Framework patch
+`patches/xboxrecomp/0059-present-fsr1.patch` adds the same two unmodified
+headers to the toolkit, at `src/video/fidelityfx_fsr`, for the presenter's
+`RECOMP_PRESENT_FILTER=fsr1`. That patch also adds the licence text and a
+notice entry to the toolkit's own `LICENSES/` and `NOTICE`.
 
 ## AMD FidelityFX Super Resolution 1 MIT license
 

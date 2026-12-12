@@ -63,10 +63,14 @@ This is an experimental Windows release for the North American retail game:
   (4.5x); the performance gates and VRAM budget for 4K remain open, so
   slower graphics cards may need a lower setting. Earlier saved choices,
   including 480p, are kept. A resolution above the output acts as supersampling.
-  An experimental, default-off FSR 1 upscale (`RECOMP_GPU_UPSCALE=fsr1`,
-  D3D11 only) can replace Catmull-Rom when the picture is rendered below the
-  output. It has passed synthetic WARP and hardware fixtures, but it is not
-  yet in the launchers and has not been reviewed in retail play. MSAA and
+  An experimental FSR 1 upscale can replace the smooth filter wherever the
+  picture is enlarged. That covers the D3D11 resolve below the output
+  (`RECOMP_GPU_UPSCALE=fsr1`), and the framework presenter's stretch at 480p
+  and with the CPU renderer (`RECOMP_PRESENT_FILTER=fsr1`, toolkit patch
+  0059). Both launchers offer it as Upscaling: FSR 1, with a sharpening
+  choice. Smooth stays the default. It has passed synthetic WARP and
+  hardware fixtures but has not been reviewed in retail play. It does
+  nothing at the 4K default unless the display is larger than 4K. MSAA and
   FXAA are not implemented. By user decision (2026-12-11) both
   launchers now turn mipmaps on by default (Graphics tab), with 8x
   anisotropy as an option. Most world textures carry mip chains that the

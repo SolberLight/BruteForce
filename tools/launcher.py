@@ -96,10 +96,29 @@ SETTINGS = (
         (("1", "1x guest frame"), ("2", "2x guest frame"), ("3", "3x guest frame")),
         "2",
     ),
+    # One upscaling choice for both places a picture is enlarged: the window's
+    # presenter (RECOMP_PRESENT_FILTER, xboxrecomp patch 0059) for 480p and the
+    # CPU renderer, and the D3D11 resolve (RECOMP_GPU_UPSCALE) for an internal
+    # resolution below the window's. Smooth stays the default until FSR 1 has
+    # been reviewed in play (NEXTSTEPS milestone 11).
     Setting(
-        "present_filter", "Display", "Display scaling",
-        "Smooth or sharp pixels at 480p and on the CPU renderer. At 720p and above the GPU scales the picture itself and this has no effect.",
-        (("linear", "Smooth (linear)"), ("point", "Sharp (point)")), "linear",
+        "present_filter", "Display", "Upscaling",
+        "How the picture is enlarged when it is smaller than the window: at 480p, with "
+        "the CPU renderer, or at an internal resolution below the window's. Smooth is "
+        "the default. Sharp pixels keeps hard pixel edges at 480p and on the CPU renderer. "
+        "FSR 1 (AMD FidelityFX Super Resolution) enlarges along edges and sharpens; it "
+        "helps only when the game draws below your display's resolution, so it does "
+        "nothing at an internal resolution at or above the window's, such as the 4K default.",
+        (("linear", "Smooth (default)"), ("point", "Sharp pixels"), ("fsr1", "FSR 1")),
+        "linear",
+    ),
+    Setting(
+        "fsr_sharpness", "Display", "FSR 1 sharpening",
+        "How much FSR 1 sharpens the enlarged picture, in stops: 0 is the sharpest and "
+        "2 the softest. Used only when Upscaling is FSR 1.",
+        (("0", "0 (sharpest)"), ("0.2", "0.2 (default)"), ("0.5", "0.5"), ("1", "1"),
+         ("2", "2 (softest)")),
+        "0.2",
     ),
     Setting(
         "vsync", "Display", "Presentation VSync",
@@ -585,6 +604,9 @@ def game_environment(values, base_env=None):
         "RECOMP_FULLSCREEN": "1" if settings["window"] == "fullscreen" else "0",
         "RECOMP_WINDOW_SCALE": settings["window_scale"],
         "RECOMP_PRESENT_FILTER": settings["present_filter"],
+        "RECOMP_PRESENT_FSR_SHARPNESS": settings["fsr_sharpness"],
+        "RECOMP_GPU_UPSCALE": "fsr1" if settings["present_filter"] == "fsr1" else "catmull",
+        "RECOMP_GPU_FSR_SHARPNESS": settings["fsr_sharpness"],
         "RECOMP_PRESENT_VSYNC": settings["vsync"],
         "RECOMP_AUDIO": settings["audio"],
         "RECOMP_APU_DSP": settings["audio_dsp"],

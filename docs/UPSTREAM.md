@@ -571,7 +571,7 @@ communications were made.
 | 0044 | Stack-dependent | Extends 0025's default-off audit and fixes stale frame-trace context; coordinate with #184 and extract the generic fixtures before proposing it. See item 28. |
 | 0045 | Stack-dependent | Bounded acknowledgement, idle waiting and guarded PUT segments overlap merged #97's GET/segment ordering, closed #219's wrapped reads, merged #247's wait diagnostics and #306's backend contract. The retail PGRAPH/PFB deadlock proves that queued-work acknowledgement and synchronous trap delivery must be designed together. Keep the switches independent and default off; coordinate the executor contract before proposing any part. On v0.19 the PFB release and the segments requirement accept #377's trap as well as 0008's. |
 | 0046 | Retired | Merged #365's default-on method runs replace it; the audit decline and word limit moved to 0025 and 0008. |
-| 0052 | Local only | Adapts v0.19 fixtures to the stack's sources and stubs and carries the former 0046 walk-fixture changes; not an upstream candidate. |
+| 0052 | Local only | Adapts v0.19 fixtures to the stack's sources and stubs and carries the former 0046 walk-fixture changes; not an upstream candidate. Since 2026-12-12 it also stubs v0.19's `xbox_Nv2aPgraphRaise`/`WaitAck` (#377) in `tests/presenter_capture/executor_capture_test.c` (patch 0027's fixture), which had not linked since the rebase. Fold the stubs into 0027 if it is prepared for filing. |
 
 ### Already filed from this project's account
 
@@ -3206,7 +3206,11 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     the window. `input_mkb` still passes. Not covered: the refresh with the
     pointer actually over the window (checked in the retail run only); the
     FMV window in `video_pump.c` and the SDL/GL presenters, which do not
-    call the new functions.
+    call the new functions. Added 2026-12-12: the presenter-capture
+    fixtures that include `fb_present.c` (`presenter_capture_test.c`,
+    `real_presenter_test.c`, `legacy_stubs.c`) did not link without stubs
+    for the three new functions. The stubs are now part of this patch, and
+    a PR must carry them.
     *Overlap:* checked 2026-12-12. Open and merged PRs mentioning cursor,
     `ShowCursor`, `WM_SETCURSOR` or MKB: #406 (selected; keeps
     `ShowCursor` on the poll thread) and merged #205 (the layer's origin).
@@ -3297,6 +3301,69 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     had released the mouse
     ([FINDINGS](FINDINGS.md#2026-12-12-direct-mouse-look-turns-one-to-one)).
     Not filed.
+
+62. **Upscale presented frames with FSR 1 (`RECOMP_PRESENT_FILTER=fsr1`).**
+    *Problem:* the D3D11 presenter can enlarge a frame only with a linear or
+    point sampler. A title shown at its native 640x480 in a 1440p or 4K
+    window, or any frame from the CPU renderer, is stretched 3-4.5x by a
+    bilinear tap. That looks soft, and the framework offers no better
+    reconstruction.
+    *Evidence:* Brute Force renders above 480p on the D3D11 path, where its
+    own resolve now offers FSR 1 (NEXTSTEPS milestone 11, steps 1 and 2).
+    At 480p and with the CPU renderer, the frame reaches the presenter at
+    guest size and is stretched there. This is a design gap observed in the
+    code, not a defect.
+    *Change:* [0059-present-fsr1.patch](../patches/xboxrecomp/0059-present-fsr1.patch).
+    `RECOMP_PRESENT_FILTER=fsr1` (default unchanged: `linear`; `p...` is
+    still point). EASU writes a picture-sized `R10G10B10A2_UNORM`
+    intermediate. RCAS draws it into the letterboxed rectangle of the back
+    buffer, with `RECOMP_PRESENT_FSR_SHARPNESS` (0 to 2 stops, default
+    0.2). This happens only when the frame is enlarged; 1:1 and reduced
+    frames keep the sampler. It runs on CPU-uploaded and shared frames
+    alike, inside the existing keyed-mutex hold. Failures to compile, to
+    create the shaders, the constant buffer or the intermediate, or a
+    feature level below 11_0, log once and leave the presenter on linear,
+    rather than falling back to GDI. An unrecognized filter or sharpness
+    value is now reported, not silently linear. The patch vendors AMD's
+    FidelityFX-FSR v1.0.2 `ffx_a.h` and `ffx_fsr1.h` unmodified in
+    `src/video/fidelityfx_fsr` (MIT), with `LICENSES/MIT-FidelityFX-FSR.txt`
+    and a NOTICE entry. `cmake/EmbedFsr1.cmake` embeds them at configure
+    time as byte arrays for an `ID3DInclude`, so the build needs no Python.
+    CMake publishes the generated directory as
+    `XBOXRECOMP_FSR1_INCLUDE_DIR` for projects whose fixtures compile
+    `gpu_present.c` themselves. Brute Force's `gpu_shared_present_test`
+    uses it. No title knowledge. Adapted from this project's own D3D11
+    resolve (`src/gpu/render_scale_d3d11.c`), with an offset for the
+    letterbox.
+    *Tests:* `tests/presenter_capture/fsr_presenter_test.c`, run by
+    `run_windows.ps1` (which now also needs `cmake.exe` for the embed).
+    Option parsing runs without a device. On hardware, it covers: flat
+    colour, black and white within 2/255 with black bars; a hard edge
+    keeping its far sides and crossing 50% at the picture's centre, which
+    fails if RCAS's letterbox offset is removed; a 1:1 frame left to the
+    sampler, exact; the default staying linear; and injected failures at
+    `fsr-easu`, `fsr-rcas`, `fsr-buffer` and `fsr-intermediate` keeping
+    linear. The whole suite passes (23 tests) on an RTX 5070. Not covered:
+    WARP (the presenter always asks for hardware), picture quality, GPU
+    time, a window resize between FSR frames (the intermediate is remade by
+    size, but no fixture resizes) and a real feature-level-10 device.
+    *Overlap:* checked 2026-12-12. No open or merged PR among 397, and no
+    issue, mentions FSR, FidelityFX, upscaling or sharpening. #215 (merged)
+    added the presenter and its point/linear filter, and #253 (merged) is
+    texture filtering in the CPU rasterizer. Neither overlaps. Blood Wake
+    has CAS sharpening and FXAA in its own post pass, but no FSR and nothing
+    in the framework. No upstream interaction was performed.
+    *Before filing:* the patch applies on the local presenter stack (0024,
+    0027, 0028 and 0038 change `gpu_present.c`). Rebase it onto
+    upstream's presenter alone, where the test hooks
+    (`present_test_result`, the capture copy) need 0027's or 0038's harness,
+    or a smaller one of its own. Decide with maintainers whether vendoring
+    240 KB of AMD headers is acceptable, or whether they would rather
+    fetch them at configure time. Consider a Vulkan/SDL equivalent. Request
+    explicit user approval before any issue, pull request or comment.
+    *Status:* local framework patch; synthetic validation passes. The
+    launchers set it with the D3D11 resolve's `RECOMP_GPU_UPSCALE` from one
+    Upscaling choice. Not reviewed in retail play. Not filed.
 
 ### Open upstream work to select or coordinate with
 

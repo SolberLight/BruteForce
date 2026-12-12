@@ -245,13 +245,27 @@
       "defaults": { "settings/window_scale": "\"2\"" }
     },
     {
-      "id": "present_filter", "label": "Display scaling", "group": "Display",
-      "help": "Smooth or sharp pixels when the picture is scaled to the window, at 480p or with the CPU renderer. At 720p and above your graphics card scales the picture itself, so this has no effect. The picture stays 4:3, with black bars in a wider window; widescreen isn't available yet.",
+      "id": "present_filter", "label": "Upscaling", "group": "Display",
+      "help": "How the picture is enlarged when it's smaller than the window: at 480p, with the CPU renderer, or when Resolution is below your window's. Smooth is the default. Sharp pixels keeps hard pixel edges at 480p and with the CPU renderer. FSR 1 (AMD FidelityFX Super Resolution) enlarges along edges and sharpens; it only helps when the game draws below your display's resolution, so it does nothing at the 4K default on a smaller display. The picture stays 4:3, with black bars in a wider window; widescreen isn't available yet.",
       "choices": [
         { "label": "Smooth", "set": { "settings/present_filter": "\"linear\"" } },
-        { "label": "Sharp", "set": { "settings/present_filter": "\"point\"" } }
+        { "label": "Sharp pixels", "set": { "settings/present_filter": "\"point\"" } },
+        { "label": "FSR 1", "set": { "settings/present_filter": "\"fsr1\"" } }
       ],
       "defaults": { "settings/present_filter": "\"linear\"" }
+    },
+    {
+      "id": "fsr_sharpness", "label": "FSR 1 sharpening", "group": "Display",
+      "help": "How much FSR 1 sharpens the enlarged picture: 0 is the sharpest, 2 the softest.",
+      "choices": [
+        { "label": "0 (sharpest)", "set": { "settings/fsr_sharpness": "\"0\"" } },
+        { "label": "0.2", "set": { "settings/fsr_sharpness": "\"0.2\"" } },
+        { "label": "0.5", "set": { "settings/fsr_sharpness": "\"0.5\"" } },
+        { "label": "1", "set": { "settings/fsr_sharpness": "\"1\"" } },
+        { "label": "2 (softest)", "set": { "settings/fsr_sharpness": "\"2\"" } }
+      ],
+      "defaults": { "settings/fsr_sharpness": "\"0.2\"" },
+      "when": { "settings/present_filter": "\"fsr1\"" }
     },
     {
       "id": "vsync", "label": "VSync", "group": "Display",

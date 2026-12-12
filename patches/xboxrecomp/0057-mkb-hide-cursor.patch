@@ -275,3 +275,48 @@ index a941d13..9bcc275 100644
      printf("input_mkb_capture: %d checks, %d failed\n", g_checks, g_fail);
      return g_fail ? 1 : 0;
  }
+diff --git a/tests/presenter_capture/legacy_stubs.c b/tests/presenter_capture/legacy_stubs.c
+index c5af9d4..6da5a4a 100644
+--- a/tests/presenter_capture/legacy_stubs.c
++++ b/tests/presenter_capture/legacy_stubs.c
+@@ -8,6 +8,10 @@ void xbox_InputKeysClear(void) {}
+ int xbox_InputWin32SideVk(int vk, uint32_t l) { (void)vk; (void)l; return 0; }
+ int xbox_InputWin32MouseVk(unsigned m, uint32_t w, int *d)
+ { (void)m; (void)w; (void)d; return 0; }
++/* fb_present.c asks the mouse-and-keyboard layer about the pointer. */
++int mkb_cursor_hidden(void) { return 0; }
++int mkb_window_setcursor(HWND h, WPARAM w, LPARAM l) { (void)h; (void)w; (void)l; return 0; }
++void mkb_window_cursor_refresh(HWND h) { (void)h; }
+ void recomp_exit_hook_run(const char *why) { (void)why; }
+ bool nv2a_hook_pvideo_snapshot(uint32_t *regs) { (void)regs; return false; }
+ void nv2a_hook_pvideo_consume(unsigned bank) { (void)bank; }
+diff --git a/tests/presenter_capture/presenter_capture_test.c b/tests/presenter_capture/presenter_capture_test.c
+index 002fd06..846dc00 100644
+--- a/tests/presenter_capture/presenter_capture_test.c
++++ b/tests/presenter_capture/presenter_capture_test.c
+@@ -25,6 +25,10 @@ void xbox_InputKeysClear(void) {}
+ int xbox_InputWin32SideVk(int vk, uint32_t l) { (void)vk; (void)l; return 0; }
+ int xbox_InputWin32MouseVk(unsigned m, uint32_t w, int *d)
+ { (void)m; (void)w; (void)d; return 0; }
++/* fb_present.c asks the mouse-and-keyboard layer about the pointer. */
++int mkb_cursor_hidden(void) { return 0; }
++int mkb_window_setcursor(HWND h, WPARAM w, LPARAM l) { (void)h; (void)w; (void)l; return 0; }
++void mkb_window_cursor_refresh(HWND h) { (void)h; }
+ void recomp_exit_hook_run(const char *why) { (void)why; }
+ bool nv2a_hook_pvideo_snapshot(uint32_t *out) { memcpy(out, regs, sizeof regs); return true; }
+ void nv2a_hook_pvideo_consume(unsigned bank) { regs[NV_PVIDEO_BUFFER / 4] &= ~(1u << (bank * 4)); }
+diff --git a/tests/presenter_capture/real_presenter_test.c b/tests/presenter_capture/real_presenter_test.c
+index 644f3e0..d047794 100644
+--- a/tests/presenter_capture/real_presenter_test.c
++++ b/tests/presenter_capture/real_presenter_test.c
+@@ -19,6 +19,10 @@ void xbox_InputKeysClear(void) {}
+ int xbox_InputWin32SideVk(int vk, uint32_t l) { (void)vk; (void)l; return 0; }
+ int xbox_InputWin32MouseVk(unsigned m, uint32_t w, int *d)
+ { (void)m; (void)w; (void)d; return 0; }
++/* fb_present.c asks the mouse-and-keyboard layer about the pointer. */
++int mkb_cursor_hidden(void) { return 0; }
++int mkb_window_setcursor(HWND h, WPARAM w, LPARAM l) { (void)h; (void)w; (void)l; return 0; }
++void mkb_window_cursor_refresh(HWND h) { (void)h; }
+ void recomp_exit_hook_run(const char *why) { (void)why; }
+ bool nv2a_hook_pvideo_snapshot(uint32_t *regs) { (void)regs; return false; }
+ void nv2a_hook_pvideo_consume(unsigned bank) { (void)bank; }

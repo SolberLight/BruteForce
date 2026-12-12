@@ -197,13 +197,22 @@ their speed; the new default applies to new settings and to **Reset
 controls**.
 
 The Display tab selects windowed or borderless fullscreen, initial window
-size, point or linear presentation filtering, and presentation VSync.
-Alt+Enter or F11 toggles fullscreen during play. Window sizing and display
-filtering do not themselves increase internal resolution or add widescreen.
-The point/linear filter applies at 480p and to the CPU renderer; above 480p
-the scaled GPU final pass does its own reconstruction and ignores it.
-If the D3D11 presenter falls back to GDI, its filtering and VSync settings do
-not apply.
+size, upscaling, FSR 1 sharpening, and presentation VSync. Alt+Enter or F11
+toggles fullscreen during play. Window sizing and upscaling do not
+themselves increase internal resolution or add widescreen. **Upscaling**
+chooses how a picture smaller than the window is enlarged. **Smooth** (the
+default) uses linear filtering in the presenter and Catmull-Rom in the
+scaled GPU final pass. **Sharp pixels** uses point filtering, which applies
+only at 480p and to the CPU renderer; the scaled GPU pass keeps Catmull-Rom.
+**FSR 1** (experimental) uses AMD FidelityFX Super Resolution 1 in both
+places, with **FSR 1 sharpening** from 0 (sharpest) to 2 (default 0.2). FSR
+helps only when the internal resolution is below the display's, for example
+720p or 1080p on a 1440p or 4K display, 480p, or the CPU renderer. At the
+4K default on a smaller display the picture is averaged down, and FSR does
+nothing. The variables are described under
+[D3D11, Vulkan, and benchmark diagnostics](#d3d11-vulkan-and-benchmark-diagnostics).
+If the D3D11 presenter falls back to GDI, its filtering and VSync settings
+do not apply.
 
 For controller-only play, the independent Windows experiment
 `RECOMP_DISPLAY_AWAKE=1` requests that the display stay awake only while the
@@ -672,7 +681,7 @@ Remove-Item Env:\RECOMP_GPU
 
 The native path owns its Win32 Vulkan surface and swap chain, preserves the
 picture aspect ratio, and uses `RECOMP_PRESENT_FILTER=point` for nearest
-scaling or `linear` by default. `RECOMP_PRESENT_VSYNC=0` prefers mailbox,
+scaling or `linear` by default; `fsr1` is accepted and drawn as `linear`. `RECOMP_PRESENT_VSYNC=0` prefers mailbox,
 then immediate presentation; the default `1` uses FIFO. Pinned frames,
 PVIDEO, and presenter-source capture still upload the supplied CPU pixels.
 Invalid option values, missing surface/swap-chain support, and presentation
@@ -1005,15 +1014,31 @@ downsampled as before. Without `RECOMP_GPU_SCALE` it is inactive and says
 so at startup. It changes only presented pixels. Guest readback, the CPU
 reference and captures of guest surfaces are not affected. Other values of
 either option stop startup with a `[GPU-SCALE]` diagnostic. Vulkan checks
-both options but keeps its own filter. The CPU renderer and the 480p preset
-are stretched by the framework presenter, which FSR does not cover yet. The
-launchers do not offer FSR yet, and it has not been reviewed in retail
-play:
+both options but keeps its own filter.
+
+The CPU renderer and the 480p preset are stretched by the framework
+presenter instead. `RECOMP_PRESENT_FILTER=fsr1` (toolkit patch 0059) gives
+that stretch the same EASU and RCAS passes, with
+`RECOMP_PRESENT_FSR_SHARPNESS` (same range and default). It too applies
+only to a frame it enlarges. It needs Direct3D feature level 11_0. If its
+shaders or textures cannot be made, the presenter says so and uses linear.
+An unrecognized `RECOMP_PRESENT_FILTER` or sharpness value is reported and
+replaced by `linear` or 0.2. It does not stop startup, as the presenter
+always accepted any value. The Vulkan presenter accepts `fsr1` and keeps
+linear.
+
+Both launchers set all four variables from one Display choice, **Upscaling**:
+Smooth (the default: linear and Catmull-Rom), Sharp pixels (point, and
+Catmull-Rom on the GPU) or FSR 1. **FSR 1 sharpening** sets both sharpness
+variables, from 0 (sharpest) to 2. FSR has not been reviewed in retail play.
+From the command line:
 
 ```powershell
 $env:RECOMP_GPU_SCALE = "2.25"      # 1080p picture
 $env:RECOMP_GPU_UPSCALE = "fsr1"
 $env:RECOMP_GPU_FSR_SHARPNESS = "0.2"
+$env:RECOMP_PRESENT_FILTER = "fsr1" # 480p and CPU-renderer frames
+$env:RECOMP_PRESENT_FSR_SHARPNESS = "0.2"
 ```
 
 Bink opening movies write decoded pixels directly into the guest colour

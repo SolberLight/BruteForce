@@ -10,6 +10,39 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-12 FSR 1 presenter filter and launcher choice, synthetic
+
+**Synthetic only; no retail run.** These results are for NEXTSTEPS milestone
+11, steps 3 and 4, on toolkit tree
+`b61c9ef7f9dbd922b814d3ff6d88322cd788bd64` (patch 0059). They ran on an
+NVIDIA GeForce RTX 5070 (the presenter always creates a hardware device).
+
+- **Presenter output.** A 16x12 frame enlarged 4x into an 80x48 window, at
+  the default 0.2 stops, kept flat mid-colour, black and white within 2/255,
+  with black bars. A grey edge of 0x20 and 0xE0 (32 and 224) came out at
+  28 to 227. That is the same small RCAS overshoot the D3D11 producer showed
+  ([below](#2026-12-12-fsr-1-d3d11-producer-synthetic)), here clamped by the
+  8-bit back buffer. The edge crossed 50% within one pixel of the picture's
+  centre on every row.
+- **Mutation check.** With RCAS's offset into the letterboxed rectangle
+  removed from the shader, the fixture failed at the edge-position check.
+  So the check finds a picture drawn at the wrong place in the window, which
+  flat colours cannot show.
+- **Embedding.** `cmake/EmbedFsr1.cmake` reproduces both headers byte for
+  byte (SHA-256 checked) in about 0.3 s. The framework build needs no
+  Python step for it.
+- **Pre-existing fixture rot.** The presenter-capture suite
+  (`tests/presenter_capture/run_windows.ps1`) had not linked since the
+  v0.19 rebase. `executor_capture_test` lacked v0.19's
+  `xbox_Nv2aPgraphRaise`/`WaitAck`, and since patch 0057 the fixtures that
+  include `fb_present.c` lacked the `mkb_*` pointer functions. Stubs now
+  live in 0052 and 0057, and all 23 tests pass, 3 of them new. No
+  production code was wrong. The suite had simply not been run since.
+- **Launcher fit.** The Tk launcher's Display tab, with the new Upscaling
+  and FSR 1 sharpening rows, needs 369 of the 497 pixels its notebook has at
+  the default 860x650. The manifest validates against RecompLauncher's
+  published schema.
+
 ## 2026-12-12 FSR 1 D3D11 producer, synthetic
 
 **Synthetic only; no retail run.** These results are for the D3D11 FSR 1

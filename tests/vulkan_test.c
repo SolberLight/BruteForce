@@ -1597,6 +1597,10 @@ static int run_tests(const char *xbe_path)
           "set invalid Vulkan presentation filter option");
     CHECK(!bruteforce_vulkan_present_test_parse_options(),
           "reject invalid Vulkan presentation filter option");
+    CHECK(_putenv_s("RECOMP_PRESENT_FILTER", "fsr1") == 0,
+          "set the D3D11 presenter's FSR 1 filter option");
+    CHECK(bruteforce_vulkan_present_test_parse_options(),
+          "accept the D3D11 presenter's FSR 1 filter option and keep linear");
     CHECK(_putenv_s("RECOMP_PRESENT_FILTER", "") == 0,
           "clear invalid Vulkan presentation filter option");
     CHECK(_putenv_s("RECOMP_VULKAN_PRESENT", "invalid") == 0,

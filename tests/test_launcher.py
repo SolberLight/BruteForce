@@ -172,6 +172,8 @@ def test_launcher_maps_every_setting_and_preserves_unrelated_environment():
         "UNRELATED": "keep", "RECOMP_LANGUAGE": "es",
         "RECOMP_GPU": "d3d11", "RECOMP_FULLSCREEN": "1",
         "RECOMP_WINDOW_SCALE": "3", "RECOMP_PRESENT_FILTER": "point",
+        "RECOMP_PRESENT_FSR_SHARPNESS": "0.2", "RECOMP_GPU_UPSCALE": "catmull",
+        "RECOMP_GPU_FSR_SHARPNESS": "0.2",
         "RECOMP_PRESENT_VSYNC": "0", "RECOMP_GPU_VSH": "0",
         "RECOMP_AUDIO": "1", "RECOMP_APU_DSP": "fold",
         "RECOMP_GPU_TEX_DECODE": "0", "RECOMP_GPU_PSCACHE": "1",
@@ -210,6 +212,40 @@ def test_launcher_maps_every_setting_and_preserves_unrelated_environment():
     for alias in ("depth_texture", "stencil_alias"):
         with pytest.raises(launcher.LauncherError, match="depth or stencil aliases"):
             launcher.game_environment({"resolution": "2.25", alias: "1"}, {})
+
+
+UPSCALE_VARIABLES = (
+    "RECOMP_PRESENT_FILTER", "RECOMP_GPU_UPSCALE",
+    "RECOMP_PRESENT_FSR_SHARPNESS", "RECOMP_GPU_FSR_SHARPNESS",
+)
+
+
+def test_upscaling_choice_sets_the_presenter_and_the_gpu_resolve():
+    def upscale(values, base=None):
+        env = launcher.game_environment(values, base or {})
+        return tuple(env[name] for name in UPSCALE_VARIABLES)
+
+    # Smooth stays the default until FSR 1 has been reviewed in play.
+    assert launcher.BY_KEY["present_filter"].default == "linear"
+    assert upscale({}) == ("linear", "catmull", "0.2", "0.2")
+    assert upscale({"present_filter": "point"}) == ("point", "catmull", "0.2", "0.2")
+    assert upscale({"present_filter": "fsr1"}) == ("fsr1", "fsr1", "0.2", "0.2")
+    assert upscale({"present_filter": "fsr1", "fsr_sharpness": "2"}) == ("fsr1", "fsr1", "2", "2")
+    # The launcher decides all four, whatever the environment held.
+    inherited = dict.fromkeys(UPSCALE_VARIABLES, "1.5")
+    assert upscale({}, inherited) == ("linear", "catmull", "0.2", "0.2")
+    for value in ("fsr", "catmull"):
+        with pytest.raises(launcher.LauncherError, match="present_filter"):
+            launcher.game_environment({"present_filter": value}, {})
+    for value in ("0.3", "-1", "3"):
+        with pytest.raises(launcher.LauncherError, match="fsr_sharpness"):
+            launcher.game_environment({"fsr_sharpness": value}, {})
+
+
+def test_fsr_sharpness_choices_are_in_both_parsers_range():
+    # xboxrecomp's presenter and the D3D11 resolve take 0 to 2 stops.
+    for value in dict(launcher.BY_KEY["fsr_sharpness"].choices):
+        assert 0.0 <= float(value) <= 2.0
 
 
 @pytest.mark.parametrize("resolution", ["1", "1.5", "2.25", "3", "4.5"])

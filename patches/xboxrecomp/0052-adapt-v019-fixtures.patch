@@ -488,3 +488,18 @@ index ca87620..d1abace 100644
  void xbox_Nv2aFrameCounterFlip(void) {}
  int nv2a_pb_scan_in_call(void) { return 0; }
  uint32_t xbox_VblankCount(void) { return 0; }
+diff --git a/tests/presenter_capture/executor_capture_test.c b/tests/presenter_capture/executor_capture_test.c
+index a83f3f4..9ebed93 100644
+--- a/tests/presenter_capture/executor_capture_test.c
++++ b/tests/presenter_capture/executor_capture_test.c
+@@ -41,6 +41,10 @@ uint32_t xbox_VblankCount(void) { return 0; }
+ uint64_t xbox_HostNowNs(void) { static uint64_t n; return n += 1000000; }
+ uint32_t xbox_Nv2aFrameCountersOwned(void) { return 0; }
+ volatile uint32_t *xbox_Nv2aRegPtr(uint32_t offset) { (void)offset; return NULL; }
++/* v0.19's software-method trap (#377): nothing is latched here. */
++int xbox_Nv2aPgraphRaise(uint32_t trapped_addr, uint32_t data)
++{ (void)trapped_addr; (void)data; return 0; }
++int xbox_Nv2aPgraphWaitAck(uint32_t timeout_ms) { (void)timeout_ms; return 1; }
+ 
+ static void draw(const Nv2aSurface *s, const Nv2aBatch *b) { (void)s; (void)b; }
+ static int readback(uint32_t va) { (void)va; return readback_ok; }

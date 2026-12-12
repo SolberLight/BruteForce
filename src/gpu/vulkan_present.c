@@ -392,11 +392,16 @@ static int parse_options(void)
         return 0;
     }
     if (filter && *filter && strcmp(filter, "linear") != 0 &&
-        strcmp(filter, "point") != 0) {
+        strcmp(filter, "point") != 0 && strcmp(filter, "fsr1") != 0) {
         fprintf(stderr, "[GPU-Vulkan-WSI] RECOMP_PRESENT_FILTER must be"
-                        " linear or point\n");
+                        " linear, point or fsr1\n");
         return 0;
     }
+    /* The launchers set fsr1 for the D3D11 presenter; this one keeps linear,
+     * as the Vulkan resolve does for RECOMP_GPU_UPSCALE=fsr1. */
+    if (filter && strcmp(filter, "fsr1") == 0)
+        fprintf(stderr, "[GPU-Vulkan-WSI] RECOMP_PRESENT_FILTER=fsr1 is implemented only"
+                        " by the D3D11 presenter; using linear\n");
     s_present.vsync = !vsync || strcmp(vsync, "0") != 0;
     s_present.point_filter = filter && strcmp(filter, "point") == 0;
     return 1;

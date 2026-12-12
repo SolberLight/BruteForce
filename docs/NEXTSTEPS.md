@@ -4,14 +4,17 @@ The rendering architecture is in [RENDERING.md](RENDERING.md),
 the performance plan is in [PERFPLAN.md](PERFPLAN.md), measured
 results are in [FINDINGS.md](FINDINGS.md), and framework work is
 tracked in [UPSTREAM.md](UPSTREAM.md). The current framework pin is xboxrecomp
-v0.19.0 at `e71693bb389e604cefd2f39dc35cc18b1a8ff5c2` with 52 local patches
+v0.19.0 at `e71693bb389e604cefd2f39dc35cc18b1a8ff5c2` with 53 local patches
 and two selected upstream pull requests: open PR #405 (keyboard rebinding)
 and open PR #406 (mouse-layer fixes, aim-only mode and smoothing, three
 commits). Its reconstructed tree is
-`00856c864ca37686c4aac27e1dc1ac625404c7cd`: the rebase's tree
+`b61c9ef7f9dbd922b814d3ff6d88322cd788bd64`: the rebase's tree
 `9575e4dbf5a410d0553bb2a40f35268203062118` plus patches 0053 (CPU clear
-rectangle), 0054 (EEPROM defaults comment), 0055 (controller remapping) and
-0056-0058 (mouse aim). The tree after each of those patches, the rebase's
+rectangle), 0054 (EEPROM defaults comment), 0055 (controller remapping),
+0056-0058 (mouse aim) and 0059 (the presenter's FSR 1), with
+presenter-capture fixture stubs added to 0052 and 0057. 0059 changes
+runtime code only, so the current generation needs a rebuild, not a
+regeneration. The tree after each of those patches, the rebase's
 retired and reduced patches and its test counts are in
 [COMPLETED](COMPLETED.md#framework-base-generations-and-campaigns); the
 rebase dispositions are in
@@ -535,7 +538,7 @@ matched or A/B/A campaign, and the 3440x1440 display cannot validate native
     with controlled A/B/A runs at 1080p and 4K; native 4K-display and
     matched retail gameplay remain external gates.
 
-11. **FSR 1 upscaling (steps 1 and 2 done 2026-12-12, synthetic only).** AMD FidelityFX
+11. **FSR 1 upscaling (steps 1 to 4 done 2026-12-12, synthetic only).** AMD FidelityFX
     Super Resolution 1 (EASU edge-adaptive upsampling, then RCAS
     sharpening; MIT) would replace Catmull-Rom wherever the picture is
     upscaled for display. It changes only presented pixels: guest readback,
@@ -563,22 +566,19 @@ matched or A/B/A campaign, and the 3440x1440 display cannot validate native
        its filter. Step 5's flat, edge, checker, NaN, constant, resize and
        injected-failure gates are covered by synthetic WARP and hardware
        fixtures ([FINDINGS](FINDINGS.md#2026-12-12-fsr-1-d3d11-producer-synthetic)).
-    3. *Framework presenter (patch, upstream candidate).* In
-       `gpu_present.c`, accept `RECOMP_PRESENT_FILTER=fsr1` for the frames
-       it stretches itself (480p, CPU renderer, pinned/PVIDEO fallback).
-       Default stays linear. Add a synthetic fixture and an UPSTREAM entry,
-       and recheck overlap before writing it.
-    4. *Launchers.* One upscaling choice (Smooth, Sharp pixels, FSR 1) that
-       sets both variables, plus a sharpness choice, in the Tk launcher and
-       `recomplauncher.json`; Catmull-Rom/linear stays the default until the
-       user has reviewed FSR in play. Explain that FSR helps only when the
-       internal resolution is below the display's.
-    5. *Synthetic gates (D3D11 covered with step 2).* Remaining: an
-       injected failure of the FSR pass itself at publish time (the
-       `shared-resolve` hook exists, no fixture drives it yet), the
-       presenter filter's fixture with step 3, and the launcher tests with
-       step 4. The existing scale matrix and launcher tests pass unchanged
-       with the default.
+    3. *Done: framework presenter.* Toolkit patch 0059
+       (`RECOMP_PRESENT_FILTER=fsr1`, `RECOMP_PRESENT_FSR_SHARPNESS`) covers
+       the frames `gpu_present.c` enlarges itself. Its fixture and
+       [UPSTREAM](UPSTREAM.md) item 62 are in place. It is not filed
+       ([COMPLETED](COMPLETED.md#b-internal-upscaling)).
+    4. *Done: launchers.* Upscaling (Smooth, Sharp pixels, FSR 1) sets both
+       filters, and FSR 1 sharpening sets both sharpness variables, in the
+       Tk launcher and `recomplauncher.json`. Smooth stays the default
+       until the user has reviewed FSR in play.
+    5. *Synthetic gates (D3D11 with step 2, presenter with step 3,
+       launchers with step 4).* Remaining: an injected failure of the
+       producer's FSR pass itself at publish time (the `shared-resolve` hook
+       exists, but no fixture drives it yet).
     6. *Retail gates.* With the user's approval, at a reviewed matched state
        on the 1440p display, capture the presented frame (a test-only
        readback of the shared frame) at the 720p preset with Catmull-Rom and
