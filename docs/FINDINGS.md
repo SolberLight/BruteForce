@@ -10,6 +10,41 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-12 FSR 1 retail timing and matched captures at 720p
+
+**One retail run, NEXTSTEPS milestone 11, step 6 (partial).** Release build of
+today's tree (toolkit tree `b61c9ef7`, framework patches through 0059;
+executable `e545743b…`), generation `20261212-021054-cec1ff96`. `bench.py --scene movement --runs 1
+--retries 0 --no-profile`, D3D11 with `RECOMP_GPU_SCALE=1.5` (the 720p
+preset), `RECOMP_GPU_UPSCALE=fsr1` at 0.2 stops, mipmaps on, audio on,
+vsync on, `RECOMP_FULLSCREEN=1`, an RTX 5070, timing on and a capture every
+500 upscaled publishes. Results are local under
+`analysis\bench\20261212-041820` and `analysis\upscale-capture-20261212`.
+
+- **Display scaling (observed).** The picture was 1280x960, not 1920x1440.
+  The display is a 3440x1440 panel at 150% scaling. The game is not
+  DPI-aware, so its fullscreen client area is 2293x960 logical pixels, and
+  Windows stretches the presented frame 1.5x to the panel. The run is
+  therefore a 1.33x upscale (960x720 to 1280x960), not the 2x step 6 asks
+  for, and what reached the panel was stretched again by the compositor.
+  This applies to every preset on a scaled display, including the 4K
+  default. It is a framework gap ([UPSTREAM](UPSTREAM.md) item 63).
+- **GPU time (timestamps).** The presented FSR 1 resolve, 960x720 to
+  1280x960, averaged 49.5–53.5 µs over each of 18 ten-second reports
+  (9,874 resolves in all, none untimed or disjoint). Single resolves
+  reached 400 µs. On the 17 captured frames, with both filters run on the
+  same frame, Catmull-Rom took 25.7–29.0 µs and FSR 1 45.8–48.7 µs, so FSR
+  costs about 20 µs more per frame at this size. These are GPU durations;
+  the run made no frame-rate comparison.
+- **Captures.** 17 matched source/Catmull-Rom/FSR 1 sets from frames 1032
+  to 14498: opening movies, menus, the briefing and tutorial gameplay with
+  the HUD. One gameplay pair inspected side by side lines up exactly, and
+  FSR 1 gives visibly crisper HUD bar edges. The user has not reviewed the
+  set.
+- **Not a benchmark.** Each capture waits for the GPU. The bench summary's
+  flip rates (stationary 39.9 flips/s, movement 65.5 changes/s) are flips
+  and whole-frame changes from a capturing run, not distinct world frames.
+
 ## 2026-12-12 FSR 1 publish failure, synthetic
 
 **Synthetic only; no retail run.** These results are for NEXTSTEPS milestone

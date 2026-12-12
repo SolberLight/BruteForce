@@ -584,7 +584,13 @@ hidden live-window resize runs with Catmull-Rom and with FSR 1. With
 failed resolve into a live upscaled publish: the `shared-resolve` hook, and
 failed EASU or RCAS constant writes inside the FSR pass. It checks that
 nothing is submitted, the producer gets key 0 back, and the presenter and
-guest readback carry on with the CPU picture. These
+guest readback carry on with the CPU picture.
+`upscale_timing_and_matched_capture` (hardware) presents five upscaled
+frames of a half-white picture with timing and capture on, every second
+frame and at most two. It checks the timing line, the two captures'
+`index.csv` rows and BMPs, flat halves in both filters, and that the two
+filters differ at the edge. `invalid_upscale_diagnostics` checks startup
+rejection of bad values. These
 fixtures do not judge picture quality, retail content or GPU time.
 `python -m pytest -q tests\test_build.py -k fsr1` checks that
 `tools/embed_fsr1.py` embeds the vendored headers and refuses modified ones.

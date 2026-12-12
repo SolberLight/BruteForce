@@ -64,6 +64,7 @@
 #include "combiner_state.h"
 #include "guest_snapshot.h"
 #include "render_scale_d3d11.h"
+#include "upscale_diag_d3d11.h"
 #include "rc_hlsl.h"
 #include "shader_cache.h"
 #include "surface_layout.h"
@@ -394,6 +395,7 @@ static void stats_flip(void)
                         ? " (distinct-texture table full; counts are lower bounds)" : "");
         if (g_bruteforce_perf_counters_enabled)
             report_detailed_perf();
+        gpu_upscale_diag_report();
         memset(&s_mip_declared_set, 0, sizeof s_mip_declared_set);
         memset(&s_mip_reachable_set, 0, sizeof s_mip_reachable_set);
         s_q_reads = 0;
@@ -582,12 +584,13 @@ static ID3D11PixelShader *get_rc_shader(const GpuRcKey *k)
 
 /* ---- device -------------------------------------------------------------- */
 
-/* Scaled resolves, plus FSR 1 when selected; all or nothing. */
+/* Scaled resolves, plus FSR 1 when selected or captured; all or nothing. */
 static int scale_resolve_init(void)
 {
     if (!gpu_scale_gpu_init(s_dev, s_ctx))
         return 0;
-    if (s_upscale.filter == GPU_UPSCALE_FSR1 && !gpu_scale_fsr1_init()) {
+    if ((s_upscale.filter == GPU_UPSCALE_FSR1 || gpu_upscale_diag_capture_enabled()) &&
+        !gpu_scale_fsr1_init()) {
         gpu_scale_gpu_release();
         return 0;
     }
@@ -5846,9 +5849,11 @@ static void publish_shared_present(Surf *sf)
     }
     if (hr != S_OK)
         shared_mutex_error(hr, "producer shared frame acquire");
+    gpu_upscale_diag_begin(s_dev, s_ctx);
     if (sf->pw == width && sf->ph == height) {
         ID3D11DeviceContext_CopyResource(s_ctx, (ID3D11Resource *)s_present_shared,
                                          (ID3D11Resource *)sf->tex);
+        gpu_upscale_diag_end(GPU_UPSCALE_DIAG_COPY, sf->pw, sf->ph, width, height);
     } else {
         enum GpuScaleBlitMode mode =
             sf->pw > width || sf->ph > height ? GPU_SCALE_BLIT_BOX :
@@ -5871,6 +5876,16 @@ static void publish_shared_present(Surf *sf)
             s_present_failed = 1;
             return;
         }
+        gpu_upscale_diag_end(mode == GPU_SCALE_BLIT_FSR1 ? GPU_UPSCALE_DIAG_FSR1 :
+                             mode == GPU_SCALE_BLIT_BOX ? GPU_UPSCALE_DIAG_BOX
+                                                        : GPU_UPSCALE_DIAG_CATMULL,
+                             sf->pw, sf->ph, width, height);
+        if (mode != GPU_SCALE_BLIT_BOX)
+            gpu_upscale_diag_capture(s_dev, s_ctx, sf->tex, sf->srv, sf->pw, sf->ph,
+                                     width, height, s_upscale.sharpness,
+                                     mode == GPU_SCALE_BLIT_FSR1 ? GPU_UPSCALE_DIAG_FSR1
+                                                                 : GPU_UPSCALE_DIAG_CATMULL,
+                                     xbox_FramebufferWindowNextFrameId());
     }
     ID3D11DeviceContext_Flush(s_ctx);
     hr = IDXGIKeyedMutex_ReleaseSync(s_present_mutex, 1);
@@ -6673,6 +6688,8 @@ int bruteforce_d3d11_install(void)
     if (!gpu_scale_parse_upscale(getenv("RECOMP_GPU_UPSCALE"),
                                  getenv("RECOMP_GPU_FSR_SHARPNESS"), &upscale))
         return 0;
+    if (!gpu_upscale_diag_parse())
+        return 0;
     if (!gpu_scale_prepare_config(&scale))
         return 0;
     if (scale.requested && direct_present && strcmp(direct_present, "0") == 0) {
@@ -6763,5 +6780,7 @@ int bruteforce_d3d11_install(void)
                 : "[GPU-SCALE] FSR 1 upscaling selected (RCAS sharpness %.2f stops) but"
                   " inactive: it needs RECOMP_GPU_SCALE\n",
                 s_upscale.sharpness);
+    if (gpu_upscale_diag_capture_enabled() && !scale.requested)
+        fprintf(stderr, "[GPU-SCALE] upscale capture is inactive: it needs RECOMP_GPU_SCALE\n");
     return 1;
 }

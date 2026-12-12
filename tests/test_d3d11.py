@@ -1734,6 +1734,77 @@ def test_failed_upscaled_publish_falls_back_to_cpu_presentation(
     assert "scaled publish failure verified" in result.stdout
 
 
+def read_bmp24(path):
+    """Width, height and bottom-up rows of (B, G, R) tuples from a 24-bit BMP."""
+    data = path.read_bytes()
+    assert data[:2] == b"BM"
+    offset, width, height = (int.from_bytes(data[10:14], "little"),
+                             int.from_bytes(data[18:22], "little", signed=True),
+                             int.from_bytes(data[22:26], "little", signed=True))
+    assert int.from_bytes(data[28:30], "little") == 24 and width > 0 and height > 0
+    stride = (width * 3 + 3) & ~3
+    assert len(data) == offset + stride * height
+    rows = [[tuple(data[offset + y * stride + x * 3: offset + y * stride + x * 3 + 3])
+             for x in range(width)] for y in range(height)]
+    return width, height, rows
+
+
+@pytest.mark.skipif(
+    not HARDWARE, reason="set BRUTEFORCE_TEST_D3D11_HARDWARE=1 for a hardware device"
+)
+@pytest.mark.parametrize("upscale", ["catmull", "fsr1"])
+def test_upscale_timing_and_matched_capture(tmp_path, upscale):
+    captures = tmp_path / "captures"
+    captures.mkdir()
+    result = render_compatibility_fixture(
+        "gpu-hardware-scale-diag", tmp_path / "unused.raw", RECOMP_GPU_UPSCALE=upscale,
+        RECOMP_GPU_UPSCALE_TIMING="1", RECOMP_GPU_UPSCALE_CAPTURE=str(captures),
+        RECOMP_GPU_UPSCALE_CAPTURE_EVERY="2", RECOMP_GPU_UPSCALE_CAPTURE_MAX="2",
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert "upscale diagnostics verified" in result.stdout
+    assert f"presented resolve GPU time: {upscale} 80x80->800x600 n=5" in result.stderr
+    assert "upscale capture limit 2 reached" in result.stderr
+    index = (captures / "index.csv").read_text().splitlines()
+    assert index[0].startswith("capture,frame_id,")
+    assert len(index) == 3
+    for line in index[1:]:
+        fields = line.split(",")
+        assert fields[2:7] == ["80", "80", "800", "600", upscale]
+        assert float(fields[8]) > 0 and float(fields[9]) > 0
+    for number in (1, 2):
+        (source,) = captures.glob(f"up{number:04d}-f*-source.bmp")
+        stem = source.name[:-len("source.bmp")]
+        width, height, rows = read_bmp24(source)
+        assert (width, height) == (80, 80)
+        assert rows[40][0] == (255, 255, 255) and rows[40][79] == (0, 0, 0)
+        outputs = []
+        for name in ("catmull", "fsr1"):
+            width, height, rows = read_bmp24(captures / f"{stem}{name}.bmp")
+            assert (width, height) == (800, 600)
+            # Far from the edge both filters keep the flat halves.
+            assert all(abs(c - 255) <= 2 for c in rows[300][100])
+            assert all(c <= 2 for c in rows[300][700])
+            outputs.append(rows[300])
+        # The two filters treat the edge differently.
+        assert outputs[0] != outputs[1]
+
+
+@pytest.mark.parametrize(("options", "diagnostic"), [
+    ({"RECOMP_GPU_UPSCALE_TIMING": "2"}, "RECOMP_GPU_UPSCALE_TIMING must be 0 or 1"),
+    ({"RECOMP_GPU_UPSCALE_CAPTURE": "Z:\\no\\such\\directory"},
+     "RECOMP_GPU_UPSCALE_CAPTURE must name an existing directory"),
+    ({"RECOMP_GPU_UPSCALE_CAPTURE_EVERY": "0"},
+     "RECOMP_GPU_UPSCALE_CAPTURE_EVERY must be a whole number from 1 to 1000000"),
+    ({"RECOMP_GPU_UPSCALE_CAPTURE_MAX": "-1"},
+     "RECOMP_GPU_UPSCALE_CAPTURE_MAX must be a whole number from 1 to 1000"),
+])
+def test_invalid_upscale_diagnostics_are_rejected_at_startup(tmp_path, options, diagnostic):
+    result = render_compatibility_fixture("gpu-scale2", tmp_path / "unused.raw", **options)
+    assert result.returncode != 0
+    assert diagnostic in result.stderr
+
+
 @pytest.mark.skipif(
     not HARDWARE, reason="set BRUTEFORCE_TEST_D3D11_HARDWARE=1 for a hardware device"
 )

@@ -70,7 +70,11 @@ This is an experimental Windows release for the North American retail game:
   0059). Both launchers offer it as Upscaling: FSR 1, with a sharpening
   choice. Smooth stays the default. It has passed synthetic WARP and
   hardware fixtures but has not been reviewed in retail play. It does
-  nothing at the 4K default unless the display is larger than 4K. MSAA and
+  nothing at the 4K default unless the display is larger than 4K. With
+  Windows display scaling above 100%, the game is not DPI-aware: its picture
+  is sized to the scaled-down desktop and Windows stretches it to the
+  screen, so no preset reaches the panel's full resolution
+  ([UPSTREAM](UPSTREAM.md) item 63). MSAA and
   FXAA are not implemented. By user decision (2026-12-11) both
   launchers now turn mipmaps on by default (Graphics tab), with 8x
   anisotropy as an option. Most world textures carry mip chains that the

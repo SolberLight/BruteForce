@@ -104,7 +104,7 @@ set(BRUTEFORCE_GPU_SOURCES src/gpu/combiner_state.c src/gpu/d3d11_backend.c
     src/gpu/render_scale.c src/gpu/render_scale_d3d11.c src/gpu/rc_hlsl.c src/gpu/renderer_startup.c
     src/gpu/shader_cache.c src/gpu/surface_layout.c src/gpu/texture_layout.c
     src/gpu/vsh_hlsl.c src/gpu/texture_decode.c src/gpu/texture_filter.c
-    src/gpu/texture_sampler.c
+    src/gpu/texture_sampler.c src/gpu/upscale_diag_d3d11.c
     src/gpu/vulkan_backend.c src/gpu/vulkan_present.c
     "${BRUTEFORCE_VULKAN_SHADERS}" "${BRUTEFORCE_FSR1_SOURCES}")
 add_executable(bruteforce src/main.c src/recomp_manual.c src/crash_diagnostics.c

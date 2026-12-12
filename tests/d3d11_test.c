@@ -29,6 +29,7 @@
 #include "gpu/null_backend.h"
 #include "gpu/render_scale_d3d11.h"
 #include "gpu/texture_decode.h"
+#include "gpu/upscale_diag_d3d11.h"
 #include "perf_counters.h"
 #include "video/gpu_present.h"
 
@@ -2925,6 +2926,52 @@ static int test_scale_publish_failure(const char *mode)
     return 1;
 }
 
+/* RECOMP_GPU_UPSCALE_TIMING and RECOMP_GPU_UPSCALE_CAPTURE (set by the test,
+ * with CAPTURE_EVERY=2 and CAPTURE_MAX=2) over five upscaled publishes of a
+ * half-white, half-black picture. The test checks the written images. */
+static int test_scale_upscale_diag(void)
+{
+    uint32_t color = xbox_ContiguousAlloc(64 * 64 * 4, 4096);
+    uint32_t depth = xbox_ContiguousAlloc(64 * 64 * 4, 4096);
+    enum GpuUpscaleDiagPass pass = fsr1_selected() ? GPU_UPSCALE_DIAG_FSR1
+                                                   : GPU_UPSCALE_DIAG_CATMULL;
+    GpuUpscaleDiagTestStats stats;
+    HWND window;
+    int i;
+
+    REQUIRE(color && depth && _putenv_s("RECOMP_PRESENT_VSYNC", "0") == 0 &&
+            gpu_upscale_diag_timing_enabled() && gpu_upscale_diag_capture_enabled(),
+            "prepare upscale diagnostic fixture");
+    window = CreateWindowExA(0, "STATIC", "upscale diagnostic fixture", WS_POPUP,
+                             0, 0, 800, 600, NULL, NULL, GetModuleHandleA(NULL), NULL);
+    REQUIRE(window != NULL && gpu_present_init(window, 64, 64),
+            "initialize synthetic hidden D3D11 presenter");
+    surface(color, 64, depth);
+    clear(0xF3, 0xFF000000u, 0xFFFFFF00u);
+    clear_rect(0, 0, 31, 63);
+    clear(0xF0, 0xFFFFFFFFu, 0);
+    clear_rect(0, 0, 63, 63);
+    for (i = 0; i < 5; ++i) {
+        REQUIRE(bruteforce_d3d11_test_readback(color) &&
+                ((uint32_t *)guest(color))[0] == 0xFFFFFFFFu &&
+                ((uint32_t *)guest(color))[63] == 0xFF000000u,
+                "guest readback keeps the half-white picture");
+        REQUIRE(consume_scale_window_frame(color), "consume the published frame");
+    }
+    gpu_upscale_diag_test_drain();
+    gpu_upscale_diag_test_stats(&stats);
+    REQUIRE(stats.captures == 2 && !stats.capture_failed,
+            "publishes 2 and 4 are captured and the limit stops further captures");
+    REQUIRE(stats.measured[pass] == 5 && stats.total_us[pass] > 0.0 &&
+            !stats.measured[GPU_UPSCALE_DIAG_COPY] && !stats.measured[GPU_UPSCALE_DIAG_BOX],
+            "every publish's resolve is timed under the selected filter");
+    gpu_upscale_diag_report();
+    gpu_present_shutdown();
+    DestroyWindow(window);
+    puts("upscale diagnostics verified");
+    return 1;
+}
+
 static int test_scale_window_fallback(void)
 {
     BruteforceD3D11TestSnapshot before, after;
@@ -4207,7 +4254,7 @@ int main(int argc, char **argv)
              _putenv_s("RECOMP_GPU_SCALE", "0.5") != 0) ||
             ((strstr(argv[2], "scale-txn-") || strstr(argv[2], "scale-query") ||
               strstr(argv[2], "scale-small") || strstr(argv[2], "scale-window") ||
-              strstr(argv[2], "scale-publish-")) &&
+              strstr(argv[2], "scale-publish-") || strstr(argv[2], "scale-diag")) &&
              _putenv_s("RECOMP_GPU_SCALE", "native") != 0) ||
             (strstr(argv[2], "scale-output-invalid") &&
              (_putenv_s("RECOMP_GPU_SCALE", "native") != 0 ||
@@ -4236,6 +4283,8 @@ int main(int argc, char **argv)
         return test_scale_transaction(argv[2]) ? 0 : 1;
     if (strstr(argv[2], "scale-small"))
         return test_scale_small_change() ? 0 : 1;
+    if (strstr(argv[2], "scale-diag"))
+        return test_scale_upscale_diag() ? 0 : 1;
     if (strstr(argv[2], "scale-publish-"))
         return test_scale_publish_failure(argv[2]) ? 0 : 1;
     if (strstr(argv[2], "scale-window-fallback"))

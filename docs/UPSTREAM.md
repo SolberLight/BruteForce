@@ -3365,6 +3365,42 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     launchers set it with the D3D11 resolve's `RECOMP_GPU_UPSCALE` from one
     Upscaling choice. Not reviewed in retail play. Not filed.
 
+63. **Make the Win32 framebuffer window DPI-aware.**
+    *Problem:* neither the Win32 framebuffer window nor any part of the
+    framework declares DPI awareness, and Brute Force has no manifest that
+    does. Under Windows display scaling the process is DPI-virtualized. It
+    sees the display, and its own fullscreen client area, in logical
+    pixels. Its back buffer is sized to that, and the desktop compositor
+    stretches the result to the panel with its own bitmap filter. Every
+    renderer resolution is first reduced or enlarged to the logical size,
+    then stretched again.
+    *Evidence:* observed 2026-12-12 on a 3440x1440 panel at 150% scaling.
+    The primary screen reports 2293x960 to a DPI-unaware process, and
+    3440x1440 after `SetProcessDPIAware`. A retail run with
+    `RECOMP_FULLSCREEN=1` at render scale 1.5 (960x720) published a
+    1280x960 picture, the 4:3 fit of 2293x960, not the 1920x1440 the panel
+    has room for
+    ([FINDINGS](FINDINGS.md#2026-12-12-fsr-1-retail-timing-and-matched-captures-at-720p)).
+    The framework's SDL presenter already asks for
+    `SDL_WINDOW_ALLOW_HIGHDPI`; the Win32 window does not.
+    *Change:* none yet. A candidate patch would declare per-monitor (v2)
+    awareness before the window is created, with a manifest or
+    `SetProcessDpiAwarenessContext`. It would scale the windowed-mode size
+    (`RECOMP_WINDOW_SCALE`) by the monitor's DPI so a window keeps its
+    apparent size, and handle `WM_DPICHANGED`. A plain bug fix could be on
+    by default. The windowed size, the pointer clip rectangle of the mouse
+    layer (items 58 and 59) and any other screen-coordinate code would need
+    checking.
+    *Tests:* none yet. A fixture can make a hidden window in a DPI-aware
+    process and check the client size against `GetDpiForWindow`. The
+    compositor stretch itself needs a scaled display to observe.
+    *Overlap:* checked 2026-12-12. No open or merged xboxrecomp PR or issue
+    mentions DPI.
+    *Before filing:* write and validate the patch; confirm the windowed
+    size and mouse capture at 100% and 150%. Request explicit user approval
+    before any issue, pull request or comment.
+    *Status:* framework gap found; no local patch. Not filed.
+
 ### Open upstream work to select or coordinate with
 
 These existing PRs may help Brute Force directly or own an interface touched

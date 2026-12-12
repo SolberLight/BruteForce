@@ -899,6 +899,16 @@ resolve resources. If either fails, both are released and the configuration
 is not committed. The CPU reference path and guest readback are
 unaffected. Vulkan validates the options but keeps its own filter.
 
+For review, `upscale_diag_d3d11.c` can bracket the resolve with timestamp
+queries (`RECOMP_GPU_UPSCALE_TIMING=1`) and read them in later frames
+without waiting. It can also render both filters from the same physical
+surface into private targets and write them out
+(`RECOMP_GPU_UPSCALE_CAPTURE`). The capture runs inside the producer's
+keyed-mutex hold, after the presented resolve and before the flush. It
+never writes the shared frame, and a capture failure only stops further
+captures. With capture enabled, the FSR shaders are compiled even when
+Catmull-Rom is presented.
+
 The framework presenter's own stretch (the CPU renderer, 480p, and pinned or
 PVIDEO frames) takes FSR 1 separately. With `RECOMP_PRESENT_FILTER=fsr1`
 (toolkit patch 0059), `gpu_present.c` draws a frame it enlarges in two

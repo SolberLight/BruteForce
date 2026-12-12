@@ -1041,6 +1041,21 @@ $env:RECOMP_PRESENT_FILTER = "fsr1" # 480p and CPU-renderer frames
 $env:RECOMP_PRESENT_FSR_SHARPNESS = "0.2"
 ```
 
+Two D3D11 diagnostics, both off by default, help compare the filters.
+`RECOMP_GPU_UPSCALE_TIMING=1` times the final resolve with GPU timestamp
+queries, without waiting for them, and adds a `[GPU-SCALE] presented resolve
+GPU time` line to each 10-second statistics report. It gives the mean and
+maximum for each pass used (copy, box, catmull or fsr1).
+`RECOMP_GPU_UPSCALE_CAPTURE` names an existing directory. On every Nth
+upscaled frame (`RECOMP_GPU_UPSCALE_CAPTURE_EVERY`, default 600), it writes
+three 24-bit BMPs: the rendered picture, and that same picture upscaled by
+Catmull-Rom and by FSR 1 at the selected sharpness. It also adds a row to
+`index.csv` with each filter's GPU time on that frame. Because both filters
+run on one frame, each pair matches exactly, whichever filter is presented.
+It stops after `RECOMP_GPU_UPSCALE_CAPTURE_MAX` captures (default 16). Each
+capture waits for the GPU, so a capturing run is not a benchmark. Keep the
+images local.
+
 Bink opening movies write decoded pixels directly into the guest colour
 surface rather than using PVIDEO or D3D11 draws. Keep `RECOMP_AUDIO=1` when
 validating them: disabling the runtime APU caused this title to skip the

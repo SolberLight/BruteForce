@@ -581,12 +581,17 @@ matched or A/B/A campaign, and the 3440x1440 display cannot validate native
        failures before EASU and between EASU and RCAS. Each leaves the
        presenter on the CPU picture with nothing submitted
        ([FINDINGS](FINDINGS.md#2026-12-12-fsr-1-publish-failure-synthetic)).
-    6. *Retail gates.* With the user's approval, at a reviewed matched state
-       on the 1440p display, capture the presented frame (a test-only
-       readback of the shared frame) at the 720p preset with Catmull-Rom and
-       with FSR, and have the user review the HUD text, movies and the
-       aliased edges the title does not anti-alias. Measure the pass's GPU
-       time with timestamp queries. Any frame-rate claim (for example FSR
+    6. *Retail gates (in progress).* Done: `RECOMP_GPU_UPSCALE_TIMING`
+       and `RECOMP_GPU_UPSCALE_CAPTURE`, which runs both filters on the same
+       frame, so pairs match without a matched state across runs. One
+       retail run timed FSR 1 at about 50 µs per frame and captured 17 pairs
+       ([FINDINGS](FINDINGS.md#2026-12-12-fsr-1-retail-timing-and-matched-captures-at-720p)).
+       It was a 1.33x upscale, not 2x: the 1440p display is at 150%
+       scaling and the game is not DPI-aware ([UPSTREAM](UPSTREAM.md) item
+       63). Remaining: decide on the DPI fix, then capture the 720p preset
+       at a true 2x (or the 1080p preset on that display, about 1.33x), and
+       have the user review the HUD text, movies and the aliased edges the
+       title does not anti-alias. Any frame-rate claim (for example FSR
        from 1080p against the 4K preset) needs the same-generation A/B/A
        protocol, reporting distinct world frames.
     7. *Later.* The Vulkan WSI blit can compile the same HLSL with DXC once
