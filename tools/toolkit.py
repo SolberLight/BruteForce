@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLKIT_DIR = ROOT / ".deps" / "xboxrecomp"
 TOOLKIT_URL = "https://github.com/sp00nznet/xboxrecomp.git"
 TOOLKIT_BASE = "37b61d589168adee3680fabd51805ee81427bf07"
-TOOLKIT_TREE = "3344142772e2fddaa43ad94026897c579330c771"
+TOOLKIT_TREE = "a4ff697fa73b7b17347f6dc277a8d58bec6afc96"
 LOCAL_PATCHES = (
     ROOT / "patches" / "xboxrecomp" / "0002-model-wbinvd.patch",
     ROOT / "patches" / "xboxrecomp" / "0003-synchronize-semaphore-target.patch",
@@ -60,6 +60,8 @@ LOCAL_PATCHES = (
     ROOT / "patches" / "xboxrecomp" / "0047-zero-delay-sleep.patch",
     ROOT / "patches" / "xboxrecomp" / "0048-present-provider.patch",
     ROOT / "patches" / "xboxrecomp" / "0049-apu-detach-before-shutdown.patch",
+    ROOT / "patches" / "xboxrecomp" / "0050-eeprom-language.patch",
+    ROOT / "patches" / "xboxrecomp" / "0051-symlink-query-target.patch",
 )
 
 # v0.18.0 already includes the previously selected #314, #319, and #320.

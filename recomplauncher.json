@@ -55,6 +55,18 @@
   "groups": [{ "id": "Experimental", "advanced": true }],
   "settings": [
     {
+      "id": "language", "label": "Language", "group": "Game",
+      "help": "The language of the game's text, menus and speech. English is the default.",
+      "choices": [
+        { "label": "English", "set": { "settings/language": "\"en\"" } },
+        { "label": "Español", "set": { "settings/language": "\"es\"" } },
+        { "label": "Français", "set": { "settings/language": "\"fr\"" } },
+        { "label": "Deutsch", "set": { "settings/language": "\"de\"" } },
+        { "label": "Italiano", "set": { "settings/language": "\"it\"" } }
+      ],
+      "defaults": { "settings/language": "\"en\"" }
+    },
+    {
       "id": "window", "label": "Window", "group": "Display",
       "help": "Alt+Enter or F11 also switches while you play.",
       "choices": [

@@ -1,0 +1,347 @@
+diff --git a/src/kernel/kernel.h b/src/kernel/kernel.h
+index 8e6fb0d..052941e 100644
+--- a/src/kernel/kernel.h
++++ b/src/kernel/kernel.h
+@@ -1076,6 +1076,16 @@ NTSTATUS __stdcall xbox_IoCreateSymbolicLink(PXBOX_ANSI_STRING SymbolicLinkName,
+ /* Target of a link registered by xbox_IoCreateSymbolicLink, or NULL.
+  * Looked up by exact link name, e.g. "\\??\\Z:". */
+ const char* xbox_LookupSymbolicLink(const char* link);
++/* NtOpenSymbolicLinkObject hands out XBOX_SYMLINK_HANDLE(index) for a link
++ * registered by xbox_IoCreateSymbolicLink, so NtQuerySymbolicLinkObject can
++ * answer with that link's target. The index is from xbox_SymbolicLinkIndex
++ * (-1 if the link is not registered); xbox_SymbolicLinkTargetAt returns NULL
++ * for an index that is out of range or whose link has since been deleted. */
++#define XBOX_SYMLINK_HANDLE_BASE   0xDEAD0100u
++#define XBOX_SYMLINK_HANDLE(index) (XBOX_SYMLINK_HANDLE_BASE | (uint32_t)(index))
++#define XBOX_IS_SYMLINK_HANDLE(h)  (((uint32_t)(h) & 0xFFFFFF00u) == XBOX_SYMLINK_HANDLE_BASE)
++int xbox_SymbolicLinkIndex(const char* link);
++const char* xbox_SymbolicLinkTargetAt(int index);
+ NTSTATUS __stdcall xbox_IoDeleteSymbolicLink(PXBOX_ANSI_STRING SymbolicLinkName);
+ 
+ /* ============================================================================
+diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
+index da88b08..a5c665a 100644
+--- a/src/kernel/kernel_bridge.c
++++ b/src/kernel/kernel_bridge.c
+@@ -989,7 +989,8 @@ static void bridge_NtClose(void)
+     thobj_detach_token(raw_handle);
+ 
+     /* Close real handles but skip fake/synthetic ones */
+-    if (raw_handle && raw_handle != 0xDEAD0001u && raw_handle != 0xBEEF0010u) {
++    if (raw_handle && raw_handle != 0xDEAD0001u && raw_handle != 0xBEEF0010u
++            && !XBOX_IS_SYMLINK_HANDLE(raw_handle)) {
+         HANDLE h = bridge_take_handle(raw_handle);
+         if (h && h != INVALID_HANDLE_VALUE)
+             xbox_NtClose(h);   /* settles a pending overwrite; drops a dir context */
+@@ -5290,20 +5291,40 @@ static void bridge_NtQueryDirectoryFile(void)
+ static void bridge_NtOpenSymbolicLinkObject(void)
+ {
+     uint32_t handle_va = STACK_ARG(0);
+-    /* arg1: POBJECT_ATTRIBUTES - ignored, we return a synthetic handle.
+-     * Written raw (untagged) so NtClose recognises it and skips it. */
+-    if (handle_va) BRIDGE_MEM32(handle_va) = 0xDEAD0001u;
++    const char* path = bridge_get_xbox_path(STACK_ARG(1));
++    int index = path ? xbox_SymbolicLinkIndex(path) : -1;
++
++    /* A link the title registered with IoCreateSymbolicLink -- XAPI's
++     * utility-drive mount registers \??\Z: -- gets a handle that names it,
++     * so the query below answers with its target. Any other name keeps the
++     * old synthetic handle and the CdRom0 answer. Both are written raw
++     * (untagged) so NtClose recognises them and skips them. */
++    if (handle_va)
++        BRIDGE_MEM32(handle_va) = index >= 0 ? XBOX_SYMLINK_HANDLE(index) : 0xDEAD0001u;
+     g_eax = STATUS_SUCCESS;
+ }
+ 
+ /* ── NtQuerySymbolicLinkObject (ordinal 215, 3 args = 12 bytes) */
+ static void bridge_NtQuerySymbolicLinkObject(void)
+ {
+-    /* uint32_t handle = STACK_ARG(0); */
++    uint32_t handle    = STACK_ARG(0);
+     uint32_t target_va = STACK_ARG(1);
+     uint32_t retlen_va = STACK_ARG(2);
+     const char* target = "\\Device\\CdRom0";
+-    USHORT len = (USHORT)strlen(target);
++    USHORT len;
++
++    /* XAPI's utility-drive format resolves \??\Z: this way. Answering CdRom0
++     * for it handed the format the DVD drive, so the format failed and the
++     * title's cache never recorded a successful format. */
++    if (XBOX_IS_SYMLINK_HANDLE(handle)) {
++        const char* linked = xbox_SymbolicLinkTargetAt((int)(handle & 0xFFu));
++        if (linked) {
++            target = linked;
++            fprintf(stderr, "  [KERNEL] NtQuerySymbolicLinkObject: -> %s\n", target);
++            fflush(stderr);
++        }
++    }
++    len = (USHORT)strlen(target);
+ 
+     if (retlen_va) BRIDGE_MEM32(retlen_va) = (uint32_t)len;
+ 
+diff --git a/src/kernel/kernel_file.c b/src/kernel/kernel_file.c
+index e9d974c..4c7fc8b 100644
+--- a/src/kernel/kernel_file.c
++++ b/src/kernel/kernel_file.c
+@@ -1988,20 +1988,29 @@ NTSTATUS __stdcall xbox_NtOpenSymbolicLinkObject(
+ {
+     /*
+      * Xbox uses symbolic links for drive-letter mapping (D: -> \Device\CdRom0).
+-     * Path translation handles this transparently, so return a dummy handle.
++     * Path translation handles this transparently. A link registered with
++     * IoCreateSymbolicLink gets a handle that names it, so the query can
++     * answer with its target; any other name gets a dummy handle.
+      */
++    const char* path = get_xbox_path(ObjectAttributes);
++    int index = path ? xbox_SymbolicLinkIndex(path) : -1;
++
+     if (LinkHandle)
+-        *LinkHandle = (HANDLE)(ULONG_PTR)0xDEAD0001;
+-    XBOX_TRACE(XBOX_LOG_FILE, "NtOpenSymbolicLinkObject(%s) - stub",
+-        get_xbox_path(ObjectAttributes) ? get_xbox_path(ObjectAttributes) : "?");
++        *LinkHandle = (HANDLE)(ULONG_PTR)(index >= 0 ? XBOX_SYMLINK_HANDLE(index) : 0xDEAD0001u);
++    XBOX_TRACE(XBOX_LOG_FILE, "NtOpenSymbolicLinkObject(%s) -> %s",
++        path ? path : "?", index >= 0 ? "registered link" : "unregistered name");
+     return STATUS_SUCCESS;
+ }
+ 
+ NTSTATUS __stdcall xbox_NtQuerySymbolicLinkObject(
+     HANDLE LinkHandle, PXBOX_ANSI_STRING LinkTarget, PULONG ReturnedLength)
+ {
+-    (void)LinkHandle;
+     const char* target = "\\Device\\CdRom0";
++    if (XBOX_IS_SYMLINK_HANDLE((ULONG_PTR)LinkHandle)) {
++        const char* linked = xbox_SymbolicLinkTargetAt((int)((ULONG_PTR)LinkHandle & 0xFFu));
++        if (linked)
++            target = linked;
++    }
+     if (LinkTarget && LinkTarget->Buffer) {
+         USHORT len = (USHORT)strlen(target);
+         if (len < LinkTarget->MaximumLength) {
+diff --git a/src/kernel/kernel_io.c b/src/kernel/kernel_io.c
+index 7aa0bcf..82cdfd7 100644
+--- a/src/kernel/kernel_io.c
++++ b/src/kernel/kernel_io.c
+@@ -372,6 +372,23 @@ const char* xbox_LookupSymbolicLink(const char* link)
+     return entry ? entry->target : NULL;
+ }
+ 
++int xbox_SymbolicLinkIndex(const char* link)
++{
++    XBOX_SYMLINK* entry;
++
++    if (!link)
++        return -1;
++    entry = xbox_find_symlink(link);
++    return entry ? (int)(entry - g_symlinks) : -1;
++}
++
++const char* xbox_SymbolicLinkTargetAt(int index)
++{
++    if (index < 0 || index >= XBOX_MAX_SYMLINKS || !g_symlinks[index].used)
++        return NULL;
++    return g_symlinks[index].target;
++}
++
+ NTSTATUS __stdcall xbox_IoCreateSymbolicLink(
+     PXBOX_ANSI_STRING SymbolicLinkName,
+     PXBOX_ANSI_STRING DeviceName)
+diff --git a/tests/kernel_symlink_query/CMakeLists.txt b/tests/kernel_symlink_query/CMakeLists.txt
+new file mode 100644
+index 0000000..481d952
+--- /dev/null
++++ b/tests/kernel_symlink_query/CMakeLists.txt
+@@ -0,0 +1,10 @@
++cmake_minimum_required(VERSION 3.20)
++project(kernel_symlink_query_test C)
++# Windows: the guest-memory stand-in is a VirtualAlloc, as in kernel_bridge.
++set(CMAKE_C_STANDARD 11)
++add_subdirectory(../.. runtime)
++add_executable(kernel_symlink_query_test test_main.c)
++target_include_directories(kernel_symlink_query_test PRIVATE ../../src/kernel)
++target_link_libraries(kernel_symlink_query_test PRIVATE xboxrecomp)
++enable_testing()
++add_test(NAME kernel_symlink_query_test COMMAND kernel_symlink_query_test)
+diff --git a/tests/kernel_symlink_query/test_main.c b/tests/kernel_symlink_query/test_main.c
+new file mode 100644
+index 0000000..a713bd3
+--- /dev/null
++++ b/tests/kernel_symlink_query/test_main.c
+@@ -0,0 +1,177 @@
++/*
++ * Symbolic-link queries answer with the link's recorded target.
++ *
++ * XAPI's utility-drive format opens \??\Z: with NtOpenSymbolicLinkObject
++ * (ordinal 203), asks NtQuerySymbolicLinkObject (215) for the device behind
++ * it, and formats that device. The query used to answer \Device\CdRom0 for
++ * every link, so the format was handed the DVD drive and failed, although
++ * IoCreateSymbolicLink (67) had recorded the real target.
++ *
++ * Driven through the bridge, the path a title executes, the same way
++ * tests/kernel_bridge does: a buffer stands in for guest memory, the thunk
++ * table holds the ordinals, and each call reads its stdcall arguments off a
++ * guest stack. Checked:
++ *   - a registered link answers its target, with the length and status;
++ *   - an unregistered name keeps the old \Device\CdRom0 answer;
++ *   - a buffer too small for the target is reported, not overrun;
++ *   - NtClose accepts the link handle;
++ *   - every call pops its stdcall arguments.
++ */
++#include "kernel.h"
++#include "xbox_memory_layout.h"   /* RECOMP_TLS */
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++typedef void (*recomp_func_t)(void);
++recomp_func_t recomp_lookup(uint32_t xbox_va);
++recomp_func_t recomp_lookup(uint32_t xbox_va) { (void)xbox_va; return NULL; }
++recomp_func_t recomp_lookup_manual(uint32_t xbox_va);
++recomp_func_t recomp_lookup_manual(uint32_t xbox_va) { (void)xbox_va; return NULL; }
++
++extern recomp_func_t recomp_lookup_kernel(uint32_t xbox_va);
++extern RECOMP_TLS uint32_t g_eax, g_esp;
++extern ptrdiff_t g_xbox_mem_offset;
++
++#define THUNK_VA  0x10000u
++#define STACK_VA  0x20000u
++#define DATA_VA   0x30000u
++
++static uint8_t *mem;
++static int failures;
++
++static void check(int ok, const char *what, const char *detail)
++{
++    printf("  %-60s %s", what, ok ? "PASS" : "FAIL");
++    if (!ok && detail) printf(" -- %s", detail);
++    putchar('\n');
++    if (!ok) failures++;
++}
++
++static uint32_t *word(uint32_t va) { return (uint32_t *)(mem + va); }
++static uint16_t *half(uint32_t va) { return (uint16_t *)(mem + va); }
++
++/* An ANSI_STRING at va whose buffer, at buf_va, holds text. */
++static void ansi(uint32_t va, uint32_t buf_va, const char *text, uint16_t max)
++{
++    size_t n = text ? strlen(text) : 0;
++    if (text) memcpy(mem + buf_va, text, n + 1);
++    *half(va) = (uint16_t)n;
++    *half(va + 2) = max ? max : (uint16_t)(n + 1);
++    *word(va + 4) = buf_va;
++}
++
++/* Call ordinal slot k with up to three stdcall arguments; check the pop. */
++static uint32_t call(int slot, unsigned argc, uint32_t a0, uint32_t a1, uint32_t a2,
++                     const char *what)
++{
++    recomp_func_t fn = recomp_lookup_kernel(*word(THUNK_VA + 4u * (unsigned)slot));
++    uint32_t *sp = word(STACK_VA);
++    char detail[96];
++
++    if (!fn) {
++        check(0, what, "no bridge entry point");
++        return 0xFFFFFFFFu;
++    }
++    sp[0] = 0xBEEF0001u;
++    sp[1] = a0;
++    sp[2] = a1;
++    sp[3] = a2;
++    g_esp = STACK_VA;
++    g_eax = 0xDEADBEEFu;
++    fn();
++    snprintf(detail, sizeof detail, "esp 0x%08X, expected 0x%08X",
++             g_esp, STACK_VA + 4u + 4u * argc);
++    check(g_esp == STACK_VA + 4u + 4u * argc, what, detail);
++    return g_eax;
++}
++
++/* Open name, query it into a max-byte buffer; returns the status. */
++static uint32_t open_and_query(const char *name, uint16_t max, uint32_t *handle,
++                               uint32_t *retlen, char *out, size_t out_size)
++{
++    const uint32_t name_str = DATA_VA, name_buf = DATA_VA + 0x100;
++    const uint32_t oa = DATA_VA + 0x200, handle_va = DATA_VA + 0x210;
++    const uint32_t tgt_str = DATA_VA + 0x300, tgt_buf = DATA_VA + 0x400;
++    const uint32_t retlen_va = DATA_VA + 0x310;
++    uint32_t status;
++
++    ansi(name_str, name_buf, name, 0);
++    *word(oa) = 0xFFFFFFFDu;           /* the DOS-device namespace */
++    *word(oa + 4) = name_str;
++    *word(oa + 8) = 0;
++    *word(handle_va) = 0;
++    status = call(1, 2, handle_va, oa, 0, "NtOpenSymbolicLinkObject pops 2 arguments");
++    check(status == 0, "NtOpenSymbolicLinkObject succeeds", NULL);
++    *handle = *word(handle_va);
++
++    memset(mem + tgt_buf, 0xCC, 256);
++    ansi(tgt_str, tgt_buf, NULL, max);
++    *word(retlen_va) = 0;
++    status = call(2, 3, *handle, tgt_str, retlen_va,
++                  "NtQuerySymbolicLinkObject pops 3 arguments");
++    *retlen = *word(retlen_va);
++    if (out_size) {
++        size_t n = *half(tgt_str);
++        if (n >= out_size) n = out_size - 1;
++        memcpy(out, mem + tgt_buf, n);
++        out[n] = '\0';
++    }
++    return status;
++}
++
++int main(void)
++{
++    static const char partition[] = "\\Device\\Harddisk0\\Partition5";
++    static const char cdrom[] = "\\Device\\CdRom0";
++    char detail[160], target[160];
++    uint32_t handle, retlen, status;
++
++    setvbuf(stdout, NULL, _IONBF, 0);
++    mem = VirtualAlloc(NULL, 16 * 1024 * 1024, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
++    check(mem != NULL, "guest memory stand-in allocated", NULL);
++    if (!mem)
++        return 1;
++    g_xbox_mem_offset = (ptrdiff_t)mem;
++
++    *word(THUNK_VA + 0) = 0x80000000u | 67u;    /* IoCreateSymbolicLink */
++    *word(THUNK_VA + 4) = 0x80000000u | 203u;   /* NtOpenSymbolicLinkObject */
++    *word(THUNK_VA + 8) = 0x80000000u | 215u;   /* NtQuerySymbolicLinkObject */
++    *word(THUNK_VA + 12) = 0x80000000u | 187u;  /* NtClose */
++    xbox_kernel_set_thunk_address(THUNK_VA, 4);
++    xbox_kernel_bridge_init();
++
++    /* XMountUtilityDrive's link. */
++    ansi(DATA_VA + 0x500, DATA_VA + 0x600, "\\??\\Z:", 0);
++    ansi(DATA_VA + 0x510, DATA_VA + 0x700, partition, 0);
++    status = call(0, 2, DATA_VA + 0x500, DATA_VA + 0x510, 0,
++                  "IoCreateSymbolicLink pops 2 arguments");
++    check(status == 0, "IoCreateSymbolicLink(\\??\\Z:) succeeds", NULL);
++
++    status = open_and_query("\\??\\Z:", 128, &handle, &retlen, target, sizeof target);
++    snprintf(detail, sizeof detail, "status 0x%08X, target '%s', length %u",
++             status, target, retlen);
++    check(status == 0 && strcmp(target, partition) == 0 && retlen == strlen(partition),
++          "a registered link answers its recorded target", detail);
++    snprintf(detail, sizeof detail, "handle 0x%08X", handle);
++    check(handle != 0xDEAD0001u, "a registered link gets its own handle", detail);
++    status = call(3, 1, handle, 0, 0, "NtClose pops 1 argument");
++    check(status == 0, "NtClose accepts the link handle", NULL);
++
++    status = open_and_query("\\??\\Q:", 128, &handle, &retlen, target, sizeof target);
++    snprintf(detail, sizeof detail, "status 0x%08X, target '%s', handle 0x%08X",
++             status, target, handle);
++    check(status == 0 && strcmp(target, cdrom) == 0 && handle == 0xDEAD0001u,
++          "an unregistered name keeps the CdRom0 answer", detail);
++
++    status = open_and_query("\\??\\Z:", 8, &handle, &retlen, NULL, 0);
++    snprintf(detail, sizeof detail, "status 0x%08X, length %u", status, retlen);
++    check(status == 0xC0000023u && retlen == strlen(partition),
++          "a short buffer reports BUFFER_TOO_SMALL and the length", detail);
++    check(mem[DATA_VA + 0x400] == 0xCC, "a short buffer is left untouched", NULL);
++
++    VirtualFree(mem, 0, MEM_RELEASE);
++    printf("\n%d failure(s)\n", failures);
++    return failures ? 1 : 0;
++}

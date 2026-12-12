@@ -173,7 +173,7 @@ foreach ($fixture in @("apu_phys", "apu_monitor", "xaudio2",
                        "memory_regressions", "nv2a_ffp_backend",
                        "nv2a_pfb_flush", "kernel_eeprom_settings",
                        "kernel_physical_address", "kernel_zero_delay",
-                       "apu_mmio_detach")) {
+                       "apu_mmio_detach", "kernel_symlink_query")) {
   $build = "build\v018-canonical-$fixture"
   cmake -S ".deps\xboxrecomp\tests\$fixture" -B $build `
     -G "Visual Studio 17 2022" -A x64
@@ -200,6 +200,22 @@ measurable scheduler backoff while the queued worker completes. Running its
 executable with `RECOMP_ZERO_DELAY_SLEEP=0` intentionally fails the backoff
 assertion; this proves the fixture distinguishes the new path from the
 existing `SwitchToThread` default.
+
+`kernel_eeprom_settings` (patch 0050 adds the language cases) checks
+`XC_VIDEO` and `XC_LANGUAGE` against the expected values for each test's
+environment, and that the `XC_MAX_OS` block matches the single queries. Its
+19 CTests cover the video opt-ins; the `RECOMP_LANGUAGE` codes `es`, `ES`,
+`de`, `fr`, `it`, `ja`, `pt` and `en` and the number `5`; and the empty, `0`,
+`10`, `esp` and `xx` values that stay English. Running its executable with `RECOMP_LANGUAGE=es` and an expected
+language of 1 fails, so the fixture distinguishes the two.
+
+`kernel_symlink_query` (patch 0051, Windows) drives ordinals 67, 203, 215
+and 187 through the kernel bridge. A link created with `IoCreateSymbolicLink`
+answers its recorded target, with the length; an unregistered name still
+answers `\Device\CdRom0`; a short buffer reports `STATUS_BUFFER_TOO_SMALL`
+and is left untouched; `NtClose` accepts the link handle; and each call pops
+its stdcall arguments. The previous query answered `\Device\CdRom0` for every
+link, so the recorded-target check fails without the patch.
 
 `apu_mmio_detach` (patch 0049, Windows) drives the APU register trap with a
 real `CONTEXT`. It checks that an access with no APU is still declined before
@@ -241,6 +257,7 @@ $fixtures = @(
   "display_awake",
   "kernel_eeprom_settings",
   "kernel_zero_delay",
+  "kernel_symlink_query",
   "apu_mmio_detach",
   "memory_regressions",
   "nv2a_ffp_backend",

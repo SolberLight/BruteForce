@@ -31,6 +31,13 @@ class Setting:
 
 SETTINGS = (
     Setting(
+        "language", "Game", "Language",
+        "The language of the game's text, menus and speech. The disc has these five; English is the default.",
+        (("en", "English (default)"), ("es", "Español"), ("fr", "Français"),
+         ("de", "Deutsch"), ("it", "Italiano")),
+        "en",
+    ),
+    Setting(
         "config", "Display", "Build configuration",
         "Use the configuration of the most recently built executable.",
         (("Release", "Release"), ("Debug", "Debug"), ("RelWithDebInfo", "RelWithDebInfo")),
@@ -195,6 +202,7 @@ def game_environment(values, base_env=None):
         )
     env = dict(os.environ if base_env is None else base_env)
     env.update({
+        "RECOMP_LANGUAGE": settings["language"],
         "RECOMP_GPU": settings["renderer"],
         "RECOMP_FULLSCREEN": "1" if settings["window"] == "fullscreen" else "0",
         "RECOMP_WINDOW_SCALE": settings["window_scale"],
@@ -282,7 +290,7 @@ class Launcher:
         notebook.pack(fill="both", expand=True, padx=12, pady=8)
         frames = {}
         rows = {}
-        for tab in ("Display", "Audio", "Graphics", "Experimental"):
+        for tab in ("Game", "Display", "Audio", "Graphics", "Experimental"):
             frame = ttk.Frame(notebook, padding=12)
             frame.columnconfigure(0, weight=1)
             notebook.add(frame, text=tab)

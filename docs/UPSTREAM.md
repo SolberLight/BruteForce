@@ -2700,6 +2700,121 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     *Status:* local framework patch; synthetic and retail validation pass.
     Not filed.
 
+53. **Let the host choose the console language (`XC_LANGUAGE`).**
+    *Problem:* `xbox_ExQueryNonVolatileSetting` always reports English (1),
+    both for `XC_LANGUAGE` and at offset `0x30` of the `XC_MAX_OS` block.
+    Multi-language titles choose their text, speech and menus from this value
+    through XAPI's `XGetLanguage`, so every other language a disc ships is
+    unreachable. Item 38 made the video preference configurable; the language
+    had no equivalent.
+    *Evidence:* Brute Force (North American multi-language disc), generation
+    `20261121-005939-bc768cc6`: `sub_002F2A93` queries index 7 through the
+    `ExQueryNonVolatileSetting` thunk and returns the value unchanged when it
+    is at most 9. A table at guest `0x4071D8` maps 1/3/4/5/6 to
+    `en`/`de`/`fr`/`es`/`it`, falling back to `en`, and the code feeds the
+    string-table, game-options and `ml-sounds\<code>\` paths. See
+    [FINDINGS](./FINDINGS.md#2026-12-11-console-language-selection).
+    *Change:* [0050-eeprom-language.patch](../patches/xboxrecomp/0050-eeprom-language.patch)
+    adds `RECOMP_LANGUAGE`, a two-letter code (`en ja de fr es it ko zh pt`,
+    any case) or the EEPROM value `1`-`9`. Unset or empty is English, as
+    before; any other value is English with one warning. Both the single
+    query and the `XC_MAX_OS` block use it. It also names the nine values
+    as `XC_LANGUAGE_*` in `kernel.h` and documents the variable. Generic; no
+    title knowledge. Default behaviour is unchanged.
+    *Tests:* `tests/kernel_eeprom_settings` takes an optional expected
+    language and passes 19 CTests: the five existing video cases, which now
+    also require English, and `es`, `ES`, `5`, `de`, `fr`, `it`, `ja`, `pt`,
+    `en`, empty, `0`, `10`, `esp` and `xx`. The existing check that the block
+    matches the single queries covers offset `0x30`. Running the test with
+    `RECOMP_LANGUAGE=es` and an expected 1 fails, so the fixture tells the two
+    apart. Not covered: a title that reads the language from another source.
+    Retail: with this patch alone, Spanish text and menus loaded but the
+    title stalled in its opening movies, because its voice banks follow a
+    cache record that item 54's bug left at language 0. With 54 as well, a
+    Spanish run loaded Spanish text, options and voice banks and reached the
+    tutorial ([FINDINGS](./FINDINGS.md#2026-12-11-console-language-selection)).
+    A host that changes the language should therefore also fix item 54.
+    *Overlap:* checked 2026-12-11. No open or merged PR or issue sets the
+    language; searches for "language" and "EEPROM" found merged
+    [#216](https://github.com/sp00nznet/xboxrecomp/pull/216) (time zone and
+    the `XC_MAX_OS` block, which this extends) and
+    [#320](https://github.com/sp00nznet/xboxrecomp/pull/320) (video opt-ins,
+    the pattern followed here). No upstream interaction was performed.
+    *Before filing:* decide whether upstream prefers codes, numbers or both,
+    and whether a launcher-facing default other than English is ever wanted.
+    Request explicit user approval before any issue, pull request or comment.
+    *Status:* local framework patch; synthetic validation passes. Not filed.
+
+54. **Answer symbolic-link queries with the recorded target.**
+    *Problem:* `xbox_NtOpenSymbolicLinkObject` returns a dummy handle for
+    any name, and `xbox_NtQuerySymbolicLinkObject` always answers
+    `\Device\CdRom0`, although `xbox_IoCreateSymbolicLink` records every
+    link a title creates and `xbox_LookupSymbolicLink` can return its target.
+    XAPI's utility-drive format resolves `\??\Z:` this way, so it is handed
+    the DVD device instead of the cache partition, and the format fails.
+    *Evidence:* Brute Force, generation `20261121-005939-bc768cc6`, tree
+    `d343b25f48255f2e0dfb47585cd779945f5a435d`, two bench runs with fresh
+    isolated saves (2026-12-11). `sub_002F45AF` (structure of XAPI's
+    `XFormatUtilityDrive`) opens the link named by the `ANSI_STRING` at
+    `0x3876A4` (`\??\Z:`) through ordinals 203 and 215, closes it (187) and
+    passes the target to `sub_002F870D`. With `z:\cacheinfo.bin` missing,
+    the log shows `\Device\CdRom0 -> synthetic DVD device handle` and two DVD
+    geometry IOCTLs. The format then returns failure; this is inferred from
+    the next step, because the branch that runs only on success did not. The cache constructor
+    `sub_001E48E0` therefore never stores the language at offset 4 of the
+    0x34-byte cache record: `cacheinfo.bin` held 0 there after both an
+    English and a Spanish run. Language 0 makes the voice-bank lookup fall
+    back to `ml-sounds\en`, so speech stays English whatever `XC_LANGUAGE`
+    says (item 53). The record also never matches the current language, so
+    the title attempts the format on every boot.
+    *Change:* [0051-symlink-query-target.patch](../patches/xboxrecomp/0051-symlink-query-target.patch).
+    `NtOpenSymbolicLinkObject` looks the name up among the links
+    `IoCreateSymbolicLink` recorded and, for one it finds, returns the
+    synthetic handle `0xDEAD0100 | index`. `NtQuerySymbolicLinkObject`
+    answers that link's target and logs it. Any other name keeps the old
+    `0xDEAD0001` handle and the `\Device\CdRom0` answer, so titles that open
+    a link they never created see no change. `NtClose` skips the new handles
+    as it skips `0xDEAD0001`. The bridge (the path recompiled titles run) and
+    the `kernel_file.c` implementations both change; `kernel_io.c` gains
+    `xbox_SymbolicLinkIndex` and `xbox_SymbolicLinkTargetAt`. A plain bug fix
+    with no switch. It does change what a title's cache logic sees: a format
+    that used to fail now succeeds, and a valid cache can now be kept between
+    boots.
+    *Tests:* new Windows fixture `tests/kernel_symlink_query` drives ordinals
+    67, 203, 215 and 187 through the bridge: a created link answers its
+    recorded target and length; an unregistered name still answers
+    `\Device\CdRom0` with the old handle; a short buffer reports
+    `STATUS_BUFFER_TOO_SMALL` with the length and is left untouched; `NtClose`
+    accepts the link handle; each call pops its stdcall arguments. The
+    recorded-target check fails against the old query. `kernel_bridge`,
+    `kernel_directory` and `kernel_eeprom_settings` still pass on the new tree.
+    Not covered synthetically: the utility-drive format itself.
+    *Retail:* on the same generation, the log now shows
+    `NtQuerySymbolicLinkObject: -> \Device\Harddisk0\Partition5` for the
+    format and `-> \Device\CdRom0` for a registered `D:` link. The cache record
+    now carries marker `0x83` and the language (1 in English, 5 in Spanish)
+    where it held 0. English reached the tutorial world at 87.9 s, the same
+    as without the patch, and Spanish at 89.5 s with Spanish voice banks
+    ([FINDINGS](./FINDINGS.md#2026-12-11-console-language-selection)). One
+    run per language, not an A/B/A performance comparison. On the final tree
+    `a4ff697fa73b7b17347f6dc277a8d58bec6afc96`, four boots on one data
+    folder (en, en, es, es) formatted only on the first boot and on the
+    change to Spanish; the record persisted between starts. The title still
+    writes its 52 extracted files on every boot, format or not.
+    *Overlap:* checked 2026-12-11. No PR or issue mentions symbolic-link
+    queries or `XFormatUtilityDrive`. Merged
+    [#321](https://github.com/sp00nznet/xboxrecomp/pull/321) sets the utility
+    drive's cluster size and [#190](https://github.com/sp00nznet/xboxrecomp/pull/190)
+    the partition images; both are adjacent. No upstream interaction was
+    performed.
+    *Before filing:* add a POSIX run of the fixture, and decide whether an
+    unregistered name should keep answering `\Device\CdRom0` or fail with
+    `STATUS_OBJECT_NAME_NOT_FOUND` as a real kernel would (kept here for
+    compatibility with titles tested against the old answer). Request
+    explicit user approval before any issue, pull request or comment.
+    *Status:* local framework patch; synthetic and retail validation pass.
+    Not filed.
+
 ### Open upstream work to select or coordinate with
 
 These existing PRs may help Brute Force directly or own an interface touched

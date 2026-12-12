@@ -10,6 +10,100 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-11 console language selection
+
+The supported North American disc ships English, German, French, Spanish and
+Italian ([ASSETFORMATS](./ASSETFORMATS.md#string-tables-and-languages-stringtablestring-table-xmb)).
+The game has no language menu; it takes the console's language setting.
+
+**Static evidence** (generation `20261121-005939-bc768cc6`):
+
+- `sub_002F2A93` calls `ExQueryNonVolatileSetting(7, ...)` (`XC_LANGUAGE`,
+  kernel ordinal 24, thunk slot `0x386404`) and returns the value when the
+  query succeeds and the value is at most 9. Its structure matches XAPI's
+  `XGetLanguage`.
+- A table at guest `0x4071D8` holds `{"en",1} {"de",3} {"fr",4} {"es",5}
+  {"it",6}`, terminated by zero. These are the Xbox `XC_LANGUAGE` values.
+  `sub_001EB060` looks a language number up in it and returns the code,
+  defaulting to `en`; its caller `sub_001E4DA0` formats a path with it.
+- The executable's strings include `string-table-en`, `game-options-en`, the
+  suffixes `-de -fr -es -it`, and `%s\ml-sounds\%s\%s-%s.tgz`.
+
+The framework answered English for every title (`XC_LANGUAGE` and offset
+`0x30` of `XC_MAX_OS`). Framework patch 0050 adds `RECOMP_LANGUAGE`
+([UPSTREAM](./UPSTREAM.md), item 53), and
+both launchers offer it as **Language**, default English.
+
+**Two language paths.** Text and menus follow `XGetLanguage` directly. The
+voice banks do not: the hard-disk cache record `z:\cacheinfo.bin`
+(0x34 bytes, built by `sub_001E48E0`) stores a format marker `0x83` at
+offset 0, the language at offset 4 and the disc's `version.bin` value at
+offset 8. When the record is missing or does not match the current language
+and version, the game formats the cache drive (`sub_002F45AF`, structured
+like XAPI's `XFormatUtilityDrive`) and, only if that succeeds, stores the
+current language. `sub_001E4DA0` extracts `ml-sounds\<code>\<bundle>-<code>.tgz`
+using the record's language. Separately, the wave-bank loader at
+`0x0017AFEA` picks the `-de/-fr/-es/-it/-en` suffix from the text language.
+
+**Runtime evidence** (Release, generation `20261121-005939-bc768cc6`, bench
+`--scene stationary --capture --runs 1`, fresh isolated saves per run, D3D11,
+12 raster threads, one run per language, 2026-12-11; captures and logs are
+local under `analysis\bench\language-check-20261211*`):
+
+| Tree | Language | Text and options | Voice bundles | Cache record (marker, language) | Result |
+| --- | --- | --- | --- | --- | --- |
+| `d343b25` (0050 only) | en | `-en` | `ml-sounds\en` | `0x00`, 0 | world at 87.9 s; Basic Controls in English |
+| `d343b25` | es | `-es` | `ml-sounds\en` | `0x00`, 0 | 16 opens of an empty or garbage name after `common.xwb`; no tutorial bundle; timed out after 240 s; a repeat with frame dumps showed the opening movies cycling for 90 s |
+| `b83669d` (0050 + 0051) | en | `-en` | `ml-sounds\en` | `0x83`, 1 | world at 87.9 s |
+| `b83669d` | es | `-es` | `ml-sounds\es` (common, splash screen, tutorial) | `0x83`, 5 | world at 89.5 s; Basic Controls in Spanish (`CONTROLES BÁSICOS`), accents rendered |
+
+With 0050 alone, the format failed because `NtQuerySymbolicLinkObject`
+answered `\Device\CdRom0` for `\??\Z:` (the log shows the format opening the
+synthetic DVD device). The record kept language 0, the extraction fell back
+to `en`, and in Spanish the wave-bank loader then asked for `-es` banks that
+were never extracted. English worked only because both paths happened to
+agree on `en`. Patch 0051 ([UPSTREAM](./UPSTREAM.md), item 54) resolves the
+link to `\Device\Harddisk0\Partition5`; the format then succeeds and both
+paths agree. The `b83669d` runs predate a log-message-only change in 0051
+(final tree `a4ff697`).
+
+**Cache across starts** (tree `a4ff697`, `build.py run --graphics`, four
+45-second boots on one data folder, in order en, en, es, es; one run each;
+local under `analysis\bench\language-cache-boots-20261211`):
+
+| Boot | Language | Record before | Format | Record after | Voice bundles |
+| --- | --- | --- | --- | --- | --- |
+| 1 | en | missing | yes | `0x83`, 1 | `ml-sounds\en` |
+| 2 | en | `0x83`, 1 | no | `0x83`, 1 | `ml-sounds\en` |
+| 3 | es | `0x83`, 1 | yes | `0x83`, 5 | `ml-sounds\es` |
+| 4 | es | `0x83`, 5 | no | `0x83`, 5 | `ml-sounds\es` |
+
+The record persists across starts, and a change of language formats the cache
+once. Every boot still wrote the same 52 extracted files, with or without a
+format; this observation does not say whether the game checks them first.
+No boot opened an empty or garbage file name.
+
+**Audio by language** (tree `a4ff697`, `Brute Force.cmd --play` with the
+launcher defaults, fresh data folder per language, `RECOMP_AUDIO_HOST=1`,
+75-second watchdog, one run each, English then Spanish; local under
+`analysis\bench\language-play-audio-20261211`). Both runs covered start-up and
+the opening movies only; neither reached the world within the window.
+
+| Language | Voice bundles | Starves | Underruns | Largest gap |
+| --- | --- | --- | --- | --- |
+| en | `ml-sounds\en` | 0 | 0 | 6.7 ms |
+| es | `ml-sounds\es` | 0 | 0 | 6.5 ms |
+
+The language had no measured effect on audio delivery over this window. The
+four cache boots above, run through `build.py run` without the launcher's
+asynchronous visibility and shader cache, were heard as stuttering and
+crackling; they ran without host-audio counters, so that cause is inferred
+from the known effect of those defaults, not measured here.
+
+Not yet checked: French, German and Italian runs; listening to the Spanish
+speech; whether any text overflows its box (one tutorial label,
+`Omitir menús de tutorial`, runs slightly past its bar).
+
 ## 2026-12-02 per-flip colour readback cost, Vulkan and D3D11
 
 Measured to answer the readback-frequency question in

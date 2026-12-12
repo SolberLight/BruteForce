@@ -120,6 +120,16 @@ build and game before each launch and keeps each boot's output in
 `launcher.log` alongside `xbox_kernel.log`. The launcher returns when the game
 closes and reports a nonzero exit.
 
+The Game tab selects the language of the game's text, menus and speech:
+English (the default), Español, Français, Deutsch or Italiano, the five
+languages on the supported disc. The launcher passes the choice to the game
+as `RECOMP_LANGUAGE`, the console language the game reads at start-up; change
+it before pressing Play. The game keeps a language-specific cache of its
+voice banks and formats it again on the first start after a change. Spanish has been run into the tutorial; French, German
+and Italian use the same path but have not been run (see
+[FINDINGS](FINDINGS.md#2026-12-11-console-language-selection)). Settings
+files saved before this option start in English.
+
 The Display tab selects windowed or borderless fullscreen, initial window
 size, point or linear presentation filtering, and presentation VSync.
 Alt+Enter or F11 toggles fullscreen during play. Window sizing and display
@@ -174,6 +184,18 @@ off. These flags change the preference returned to guest code; they do not by
 themselves change the host window, internal render resolution, presentation
 aspect, or title camera. Brute Force has not yet been validated as a complete
 widescreen or progressive-scan path, so keep both opt-ins diagnostic.
+
+The console language works the same way outside the launcher.
+`RECOMP_LANGUAGE` takes `en`, `de`, `fr`, `es` or `it` (or the console's
+numbers 1, 3, 4, 5 and 6); unset means English. The framework also accepts
+`ja`, `ko`, `zh` and `pt`, but Brute Force ships none of them and falls back
+to English. Any other value is English, with a warning in the log:
+
+```powershell
+$env:RECOMP_LANGUAGE = "es"
+python tools\build.py run --config Release --experimental-tutorial
+Remove-Item Env:\RECOMP_LANGUAGE
+```
 
 The Audio tab defaults to **Simple (recommended)**. Launcher settings from
 versions 1-3 that selected the old Accurate default migrate once to Simple;

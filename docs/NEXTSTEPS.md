@@ -4,10 +4,15 @@ The rendering architecture is in [RENDERING.md](RENDERING.md),
 the performance plan is in [PERFPLAN.md](PERFPLAN.md), measured
 results are in [FINDINGS.md](FINDINGS.md), and framework work is
 tracked in [UPSTREAM.md](UPSTREAM.md). The current framework pin is xboxrecomp
-v0.18.0 at `37b61d589168adee3680fabd51805ee81427bf07` with 45 local patches
+v0.18.0 at `37b61d589168adee3680fabd51805ee81427bf07` with 47 local patches
 and no separate selected upstream commits. Its reconstructed tree is
-`3344142772e2fddaa43ad94026897c579330c771`; runtime-only patch 0049 (APU
-detach before shutdown) moved it from
+`a4ff697fa73b7b17347f6dc277a8d58bec6afc96`; runtime-only patches 0050
+(`RECOMP_LANGUAGE`, the console language) and 0051 (symbolic-link queries
+answer the recorded target) moved it from
+`3344142772e2fddaa43ad94026897c579330c771` through
+`d343b25f48255f2e0dfb47585cd779945f5a435d`, and their clean replay,
+EEPROM and symbolic-link fixtures and toolkit verification pass. Runtime-only patch 0049 (APU
+detach before shutdown) had moved the tree from
 `23a92b43c0042297160e985b31d61308e0d15da6`, and its fixture, toolkit
 verification and retail close checks pass. On the earlier tree, the clean patch replay and
 exact reverse application, toolkit verification, and the new presentation-

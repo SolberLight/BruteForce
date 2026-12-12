@@ -92,6 +92,10 @@ def test_settings_round_trip_and_missing_defaults(tmp_path):
     )
     kept = launcher.load_settings(path)
     assert (kept["visibility"], kept["shader_cache"]) == ("sync", "0")
+    # Files saved before the language setting start in English.
+    assert kept["language"] == "en"
+    path.write_text('{"version": 5, "settings": {"language": "es"}}', encoding="utf-8")
+    assert launcher.load_settings(path)["language"] == "es"
 
 @pytest.mark.parametrize("data", [
     "not json",
@@ -102,6 +106,8 @@ def test_settings_round_trip_and_missing_defaults(tmp_path):
     '{"version": 1, "settings": {"vsync": true}}',
     '{"version": 1, "settings": {"window_scale": "9"}}',
     '{"version": 1, "settings": {"program_near_zero": "invalid"}}',
+    '{"version": 5, "settings": {"language": "pt"}}',
+    '{"version": 5, "settings": {"language": "5"}}',
 ])
 def test_invalid_settings_are_reported_and_left_unchanged(tmp_path, data):
     path = tmp_path / "settings.json"
@@ -121,7 +127,7 @@ def test_settings_path_uses_local_app_data(tmp_path):
 
 def test_launcher_maps_every_setting_and_preserves_unrelated_environment():
     values = {
-        "config": "Debug", "renderer": "d3d11", "window": "fullscreen",
+        "language": "es", "config": "Debug", "renderer": "d3d11", "window": "fullscreen",
         "window_scale": "3", "present_filter": "point", "vsync": "0",
         "resolution": "1",
         "gpu_vsh": "0", "gpu_textures": "0", "shader_cache": "1",
@@ -131,7 +137,8 @@ def test_launcher_maps_every_setting_and_preserves_unrelated_environment():
     original = {"RECOMP_GPU": "null", "RECOMP_PRESENT_VSYNC": "1", "UNRELATED": "keep"}
     env = launcher.game_environment(values, original)
     assert env == {
-        "UNRELATED": "keep", "RECOMP_GPU": "d3d11", "RECOMP_FULLSCREEN": "1",
+        "UNRELATED": "keep", "RECOMP_LANGUAGE": "es",
+        "RECOMP_GPU": "d3d11", "RECOMP_FULLSCREEN": "1",
         "RECOMP_WINDOW_SCALE": "3", "RECOMP_PRESENT_FILTER": "point",
         "RECOMP_PRESENT_VSYNC": "0", "RECOMP_GPU_VSH": "0",
         "RECOMP_AUDIO": "1", "RECOMP_APU_DSP": "fold",
@@ -142,6 +149,8 @@ def test_launcher_maps_every_setting_and_preserves_unrelated_environment():
     }
     assert original == {"RECOMP_GPU": "null", "RECOMP_PRESENT_VSYNC": "1", "UNRELATED": "keep"}
     defaults = launcher.game_environment({}, {})
+    assert defaults["RECOMP_LANGUAGE"] == "en"
+    assert launcher.game_environment({}, {"RECOMP_LANGUAGE": "de"})["RECOMP_LANGUAGE"] == "en"
     assert defaults["RECOMP_GPU"] == "d3d11"
     assert "RECOMP_D3D11_WARP" not in defaults
     assert defaults["RECOMP_GPU_PSCACHE"] == "1"
@@ -267,6 +276,7 @@ def test_window_controls_and_game_lifecycle(tmp_path, monkeypatch):
     try:
         assert app.variables["renderer"].get() == "Direct3D 11 (default)"
         assert app.variables["resolution"].get() == "480p (guest)"
+        assert app.variables["language"].get() == "English (default)"
         assert str(app.boxes["shader_cache"]["state"]) == "readonly"
         assert str(app.boxes["resolution"]["state"]) == "readonly"
         assert str(app.boxes["stencil_alias"]["state"]) == "readonly"
@@ -280,6 +290,7 @@ def test_window_controls_and_game_lifecycle(tmp_path, monkeypatch):
         assert app.variables["resolution"].get() == "480p (guest)"
         app.variables["shader_cache"].set("On (default)")
         app.variables["program_near_zero"].set("Screen-zero (HUD and glow)")
+        app.variables["language"].set("Español")
         assert str(app.boxes["shader_cache"]["state"]) == "readonly"
         assert str(app.boxes["stencil_alias"]["state"]) == "readonly"
         app.play()
@@ -291,6 +302,7 @@ def test_window_controls_and_game_lifecycle(tmp_path, monkeypatch):
         assert calls[0]["renderer"] == "d3d11"
         assert calls[0]["shader_cache"] == "1"
         assert calls[0]["program_near_zero"] == "1"
+        assert calls[0]["language"] == "es"
         assert launcher.load_settings(tmp_path / "settings.json") == calls[0]
         process.returncode = 7
         app.watch_game()

@@ -67,6 +67,16 @@ This is an experimental Windows release for the North American retail game:
   to the new defaults once, because they stored every option; choices saved
   from now on are kept. The executable started without a launcher keeps the
   old behaviour.
+- The game's text, menus and speech can be in English, Spanish, French,
+  German or Italian, the five languages on the supported disc. Both launchers
+  offer a **Language** setting (default English), which sets the console
+  language through framework patch 0050 (`RECOMP_LANGUAGE`). Speech follows
+  it because patch 0051 lets the game format its hard-disk cache and record
+  the language there; before it, speech stayed English and Spanish stalled in
+  the opening movies ([UPSTREAM](UPSTREAM.md) items 53 and 54). Spanish was
+  verified to the world with Spanish text and voice bundles, and switching
+  language between starts rebuilds the cache once. French, German and Italian
+  have not been run.
 - Closing the game window no longer risks an access violation in the
   DirectSound thread while audio shuts down; framework patch 0049 detaches
   the APU first. The old exit crashed in four of six local closes; the fix had

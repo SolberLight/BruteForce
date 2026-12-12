@@ -1,0 +1,190 @@
+diff --git a/docs/runtime/environment-variables.md b/docs/runtime/environment-variables.md
+index 31f7b28..0127cce 100644
+--- a/docs/runtime/environment-variables.md
++++ b/docs/runtime/environment-variables.md
+@@ -143,6 +143,7 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
+ | `RECOMP_PRESENT_FILTER` | default | Sampler filter for the D3D11 present. | `gpu_present.c` |
+ | `RECOMP_VIDEO_WIDESCREEN=1` | off | Advertises the widescreen EEPROM flag to the title. This does not resize the host window or renderer output. | `kernel_xbox.c` |
+ | `RECOMP_VIDEO_480P=1` | off | Advertises the 480p EEPROM flag to the title. This does not change host presentation by itself. | `kernel_xbox.c` |
++| `RECOMP_LANGUAGE` | English | The console language (`XC_LANGUAGE`) reported to the title: a code `en`, `ja`, `de`, `fr`, `es`, `it`, `ko`, `zh` or `pt`, or the EEPROM value `1`-`9`. Anything else is English, with one warning. A title that does not ship the language usually falls back to English. | `kernel_xbox.c` |
+ | `RECOMP_FMV_HOST` | off | Plays a movie through the host player when the title asks to. A substitute for the title's own output. | `kernel_bridge.c` |
+ | `RECOMP_FMV_DUMP=<prefix>` | off | Writes two frames of a movie as BMP evidence. | `video_pump.c` |
+ 
+diff --git a/src/kernel/kernel.h b/src/kernel/kernel.h
+index 2658156..8e6fb0d 100644
+--- a/src/kernel/kernel.h
++++ b/src/kernel/kernel.h
+@@ -1247,6 +1247,17 @@ NTSTATUS __stdcall xbox_ExSaveNonVolatileSetting(ULONG ValueIndex, ULONG Type, P
+ #define XC_VIDEO_FLAGS_LETTERBOX    0x00100000
+ #define XC_VIDEO_FLAGS_60Hz         0x00400000
+ 
++/* XC_LANGUAGE values, as XAPI's XGetLanguage returns them. */
++#define XC_LANGUAGE_ENGLISH         1
++#define XC_LANGUAGE_JAPANESE        2
++#define XC_LANGUAGE_GERMAN          3
++#define XC_LANGUAGE_FRENCH          4
++#define XC_LANGUAGE_SPANISH         5
++#define XC_LANGUAGE_ITALIAN         6
++#define XC_LANGUAGE_KOREAN          7
++#define XC_LANGUAGE_TCHINESE        8
++#define XC_LANGUAGE_PORTUGUESE      9
++
+ /* Unknown ordinals - stub */
+ VOID    __stdcall xbox_Unknown_8(void);
+ VOID    __stdcall xbox_Unknown_23(void);
+diff --git a/src/kernel/kernel_xbox.c b/src/kernel/kernel_xbox.c
+index 41d8c21..d22ce13 100644
+--- a/src/kernel/kernel_xbox.c
++++ b/src/kernel/kernel_xbox.c
+@@ -87,6 +87,41 @@ static ULONG video_flags(void)
+     return flags;
+ }
+ 
++/* The console language, XC_LANGUAGE. RECOMP_LANGUAGE takes a two-letter code
++ * (en, ja, de, fr, es, it, ko, zh, pt; any case) or the EEPROM value 1-9.
++ * Unset, empty or unrecognised means English, the retail North American
++ * default. Titles typically use the value to choose their text, speech and
++ * menus, and fall back to English for a language they do not ship. */
++static ULONG language(void)
++{
++    static const char codes[][3] = {
++        "en", "ja", "de", "fr", "es", "it", "ko", "zh", "pt",
++    };
++    static int warned;
++    const char *value = getenv("RECOMP_LANGUAGE");
++    size_t k;
++
++    if (!value || !*value)
++        return XC_LANGUAGE_ENGLISH;
++    if (value[0] >= '1' && value[0] <= '9' && !value[1])
++        return (ULONG)(value[0] - '0');
++    if (value[0] && value[1] && !value[2]) {
++        char code[3];
++        code[0] = (char)(value[0] | 0x20);
++        code[1] = (char)(value[1] | 0x20);
++        code[2] = 0;
++        for (k = 0; k < sizeof codes / sizeof codes[0]; k++)
++            if (strcmp(code, codes[k]) == 0)
++                return (ULONG)(XC_LANGUAGE_ENGLISH + k);
++    }
++    if (!warned) {
++        warned = 1;
++        xbox_log(XBOX_LOG_WARN, XBOX_LOG_XBOX,
++            "RECOMP_LANGUAGE=%s is not a language code or 1-9; using English", value);
++    }
++    return XC_LANGUAGE_ENGLISH;
++}
++
+ /* ============================================================================
+  * Section Loading
+  *
+@@ -135,7 +170,7 @@ NTSTATUS __stdcall xbox_XeUnloadSection(PXBE_SECTION_HEADER Section)
+  * SMBus. For recompilation, we return sensible defaults:
+  *   - Region: North America
+  *   - Video: NTSC, widescreen+HDTV enabled
+- *   - Language: English
++ *   - Language: English, or RECOMP_LANGUAGE
+  *   - Audio: Stereo, Dolby Digital
+  *   - DVD Region: Region 1 (North America)
+  *   - Time zone: the host's
+@@ -225,9 +260,8 @@ NTSTATUS __stdcall xbox_ExQueryNonVolatileSetting(
+ 
+     switch (ValueIndex) {
+     case XC_LANGUAGE:
+-        /* English = 1 */
+         if (ValueLength >= sizeof(ULONG)) {
+-            *(PULONG)Value = 1;
++            *(PULONG)Value = language();
+             if (Type) *Type = 4; /* REG_DWORD */
+             if (ResultLength) *ResultLength = sizeof(ULONG);
+         }
+@@ -326,7 +360,7 @@ NTSTATUS __stdcall xbox_ExQueryNonVolatileSetting(
+         memcpy(blk + 0x1C, &s_tz.dlt_date, 4);
+         memcpy(blk + 0x28, &s_tz.std_bias, 4);
+         memcpy(blk + 0x2C, &s_tz.dlt_bias, 4);
+-        { ULONG v = 1; memcpy(blk + 0x30, &v, 4); }                       /* English */
++        { ULONG v = language(); memcpy(blk + 0x30, &v, 4); }
+         { ULONG v = video_flags(); memcpy(blk + 0x34, &v, 4); }
+         /* 0x58 is MiscFlags (0); DvdRegion is the last field, at 0x5C. */
+         { ULONG v = 1; memcpy(blk + 0x5C, &v, 4); }                       /* DVD region 1 */
+diff --git a/tests/kernel_eeprom_settings/CMakeLists.txt b/tests/kernel_eeprom_settings/CMakeLists.txt
+index c799e85..258f7e3 100644
+--- a/tests/kernel_eeprom_settings/CMakeLists.txt
++++ b/tests/kernel_eeprom_settings/CMakeLists.txt
+@@ -24,3 +24,18 @@ add_test(NAME kernel_eeprom_settings_zero_is_off
+     COMMAND kernel_eeprom_settings_test 0x00400000)
+ set_tests_properties(kernel_eeprom_settings_zero_is_off PROPERTIES
+     ENVIRONMENT "RECOMP_VIDEO_WIDESCREEN=0;RECOMP_VIDEO_480P=0")
++# RECOMP_LANGUAGE: a code in any case or the EEPROM value selects the
++# language; anything else, including 0 and 10, stays English (1).
++foreach(case IN ITEMS "es|5" "ES|5" "5|5" "de|3" "fr|4" "it|6" "ja|2" "pt|9"
++                      "en|1" "|1" "0|1" "10|1" "esp|1" "xx|1")
++    string(REPLACE "|" ";" parts "${case}")
++    list(GET parts 0 value)
++    list(GET parts 1 expected)
++    set(name "kernel_eeprom_settings_language_${value}")
++    if(value STREQUAL "")
++        set(name "kernel_eeprom_settings_language_empty")
++    endif()
++    add_test(NAME ${name}
++        COMMAND kernel_eeprom_settings_test 0x00400000 ${expected})
++    set_tests_properties(${name} PROPERTIES ENVIRONMENT "RECOMP_LANGUAGE=${value}")
++endforeach()
+diff --git a/tests/kernel_eeprom_settings/test_main.c b/tests/kernel_eeprom_settings/test_main.c
+index d224a44..74339d6 100644
+--- a/tests/kernel_eeprom_settings/test_main.c
++++ b/tests/kernel_eeprom_settings/test_main.c
+@@ -1,4 +1,5 @@
+-/* The EEPROM user settings: the time zone is the host's, and XC_MAX_OS --
++/* The EEPROM user settings: the time zone is the host's, XC_VIDEO and
++ * XC_LANGUAGE are the expected values for the environment, and XC_MAX_OS --
+  * the whole block, which XAPI reads in one query -- agrees with the single
+  * queries. */
+ #include "kernel.h"
+@@ -36,13 +37,13 @@ static ULONG query(ULONG index)
+ int main(int argc, char **argv)
+ {
+     uint8_t blk[256];
+-    ULONG expected_video, type = 0, len = 0, v;
++    ULONG expected_video, expected_language = XC_LANGUAGE_ENGLISH, type = 0, len = 0, v;
+     LONG bias = (LONG)query(XC_TIMEZONE_BIAS);
+     char *end;
+     size_t i;
+ 
+-    if (argc != 2) {
+-        fprintf(stderr, "expected the XC_VIDEO flags\n");
++    if (argc != 2 && argc != 3) {
++        fprintf(stderr, "expected the XC_VIDEO flags and optionally the XC_LANGUAGE value\n");
+         return 2;
+     }
+     expected_video = (ULONG)strtoul(argv[1], &end, 0);
+@@ -50,6 +51,18 @@ int main(int argc, char **argv)
+         fprintf(stderr, "invalid XC_VIDEO flags: %s\n", argv[1]);
+         return 2;
+     }
++    if (argc == 3) {
++        expected_language = (ULONG)strtoul(argv[2], &end, 0);
++        if (!argv[2][0] || *end) {
++            fprintf(stderr, "invalid XC_LANGUAGE value: %s\n", argv[2]);
++            return 2;
++        }
++    }
++    if (query(XC_LANGUAGE) != expected_language) {
++        fprintf(stderr, "FAIL: XC_LANGUAGE %lu, expected %lu\n",
++                (unsigned long)query(XC_LANGUAGE), (unsigned long)expected_language);
++        return 1;
++    }
+     if (query(XC_VIDEO) != expected_video) {
+         fprintf(stderr, "FAIL: XC_VIDEO 0x%08lX, expected 0x%08lX\n",
+                 (unsigned long)query(XC_VIDEO),
+@@ -100,8 +113,8 @@ int main(int argc, char **argv)
+             fprintf(stderr, "FAIL: byte 0x%02X past the block is 0x%02X\n", (unsigned)i, blk[i]);
+             return 1;
+         }
+-    printf("PASS: time zone bias %ld (host), XC_VIDEO 0x%08lX, "
++    printf("PASS: time zone bias %ld (host), XC_VIDEO 0x%08lX, XC_LANGUAGE %lu, "
+            "XC_MAX_OS block matches the single queries.\n",
+-           (long)bias, (unsigned long)expected_video);
++           (long)bias, (unsigned long)expected_video, (unsigned long)expected_language);
+     return 0;
+ }

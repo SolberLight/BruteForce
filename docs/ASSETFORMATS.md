@@ -582,6 +582,31 @@ their attributes as custom properties, and sky and fog as world settings.
   cutscenes and events. Camera paths in them may be worth importing later;
   the grammar is **Unknown**.
 
+### String tables and languages (`stringtable/string-table-*.xmb`)
+
+**Verified** on the supported North American multi-language disc (2026-12-11).
+`common.tgz` carries one string table per shipped language,
+`common/stringtable/string-table-{en,de,es,fr,it}.xmb`, plus
+`string-table-downloadable.xmb`, and matching
+`common/game-options-{en,de,es,fr,it}.xmb`. `data\ml-sounds\<code>\` holds
+61 sound bundles per language. `tools\assets.py dump` decodes the English and
+Spanish tables strictly. Each is a flat list of 1,494 entries, each a
+`stringid` name hash and a wide-string (UTF-16) text; both languages use the
+same 1,494 IDs. The text carries in-line markup that a translation must keep:
+`^c0`-`^c2` colour changes, `^f(...^)` flashing spans, tabs and newlines, and
+C format specifiers (`%s`, `%d`, `%2.0f`, `%3.1d`, `%2.2d`).
+
+**Observed.** The shipped Spanish table uses `á é í ó ú ñ ¿ ¡ ª` and their
+capitals; one shared entry, apparently a font test, contains each accented
+Latin-1 capital once. **Hypothesis:** the game's fonts cover Latin-1; glyphs
+outside it are unverified. The font resources have not been located: texture
+names are `stringid` hashes, and no candidate font name matched.
+
+How the executable chooses among the tables is in
+[FINDINGS](./FINDINGS.md#2026-12-11-console-language-selection). Replacing
+text, or adding a language the disc does not ship, would need a BXML encoder
+or a runtime string hook; neither exists.
+
 ### Out of scope
 
 Sound (`.xwb`, `.mem`, `sounds-*.xmb`), string tables, options, game flags,
