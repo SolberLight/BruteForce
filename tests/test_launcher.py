@@ -548,7 +548,19 @@ def test_recomplauncher_settings_match_the_launcher():
     assert all(path.startswith("{data}/saves/") for path in manifest["saves"])
     assert json.loads(config["new"]["version"]) == launcher.SETTINGS_VERSION
     written = {}
+    bound = {}
     for setting in manifest["settings"]:
+        if "bindings" in setting:
+            separator = setting["bindings"]["separator"]
+            assert separator == launcher.KEY_SEPARATOR
+            for action in setting["bindings"]["actions"]:
+                name = action["key"].removeprefix("settings/")
+                assert name in launcher.BINDING_DEFAULTS, name
+                # Controller actions take controller buttons; keyboard ones do not.
+                assert action.get("pad", False) == name.startswith("pad_"), name
+                assert json.loads(setting["defaults"][action["key"]]) == launcher.BINDING_DEFAULTS[name]
+                bound[name] = setting["bindings"]["max"]
+            continue
         for choice in setting["choices"]:
             for key, value in choice["set"].items():
                 written.setdefault(key, set()).add(json.loads(value))
@@ -557,13 +569,15 @@ def test_recomplauncher_settings_match_the_launcher():
             assert json.loads(value) in dict(launcher.BY_KEY[name].choices), key
     for setting in manifest["settings"]:
         for key, value in setting.get("defaults", {}).items():
-            if any(key in choice["set"] for choice in setting["choices"]):
+            if any(key in choice["set"] for choice in setting.get("choices", ())):
                 assert json.loads(value) == launcher.BY_KEY[key.removeprefix("settings/")].default
     for key, values in written.items():
         assert key.startswith("settings/")
         setting = launcher.BY_KEY[key.removeprefix("settings/")]
         assert values == set(dict(setting.choices)), key
     assert {key.removeprefix("settings/") for key in written} == set(launcher.BY_KEY) - {"config"}
+    assert set(bound) == set(launcher.BINDING_DEFAULTS)
+    assert all(m == (launcher.KEYS_PER_CONTROL if k.startswith("key_") else 1) for k, m in bound.items())
     code = str(launcher.PLAY_START_FAILED), str(launcher.PLAY_SETTINGS_INVALID)
     assert set(code) <= set(manifest["exit_codes"])
 
@@ -596,3 +610,144 @@ def test_headless_data_option_sets_the_data_folder_for_play_only(tmp_path, monke
     assert calls[1][2] is None
     with pytest.raises(SystemExit):
         launcher.main(["--prepare", "--data", str(tmp_path)])
+
+
+def test_default_controls_pass_no_input_variables():
+    env, warnings = launcher.controls_environment(launcher.validate_settings({}))
+    assert (env, warnings) == ({}, [])
+    # Inherited bindings for the controls the tab lists give way to it; the
+    # framework's other keyboard settings and unrelated variables stay.
+    inherited = {
+        "RECOMP_KEY_A": "space", "recomp_key_left_stick_up": "up", "RECOMP_PAD_MAP_B": "south",
+        "RECOMP_KEY_WALK": "alt", "RECOMP_KEY_TRACE": "1", "UNRELATED": "keep",
+    }
+    env = launcher.game_environment({}, inherited)
+    assert not any(launcher._managed_input_variable(key) for key in env)
+    assert (env["RECOMP_KEY_WALK"], env["RECOMP_KEY_TRACE"], env["UNRELATED"]) == ("alt", "1", "keep")
+
+
+def test_controls_environment_reads_launcher_and_recomplauncher_names():
+    settings = launcher.validate_settings({
+        "key_a": "Space|Mouse Left",        # RecompLauncher's names
+        "key_b": "",                         # unbound
+        "key_start": "Enter",                # the default, under another name
+        "key_left_stick_up": "W",            # one key fewer than the default
+        "key_x": "C|Wheel Up",               # a key the game cannot read
+        "pad_a": "B", "pad_b": "Cross",      # swapped; Cross is A
+        "pad_start": "",                     # unbound
+        "pad_black": "Left Stick Up",
+        "pad_y": "Space",                    # a key in a controller action
+        "pad_left_stick": "right", "pad_right_stick": "none",
+    })
+    env, warnings = launcher.controls_environment(settings)
+    assert env == {
+        "RECOMP_KEY_A": "space, mouse1",
+        "RECOMP_KEY_B": "none",
+        "RECOMP_KEY_LEFT_STICK_UP": "w",
+        "RECOMP_KEY_X": "c",
+        "RECOMP_PAD_MAP_A": "east", "RECOMP_PAD_MAP_B": "south",
+        "RECOMP_PAD_MAP_START": "none", "RECOMP_PAD_MAP_BLACK": "left_stick_up",
+        "RECOMP_PAD_MAP_LEFT_STICK": "right", "RECOMP_PAD_MAP_RIGHT_STICK": "none",
+    }
+    assert len(warnings) == 2
+    assert "'Wheel Up'" in warnings[0] and "'Space'" in warnings[1]
+    # Five keys: the framework keeps four.
+    env, warnings = launcher.controls_environment(
+        launcher.validate_settings({"key_y": "V|B|N|M|K"}))
+    assert env["RECOMP_KEY_Y"] == "v, b, n, m" and "first 4" in warnings[0]
+
+
+def test_key_names_round_trip():
+    for key in launcher.FRAMEWORK_KEYS:
+        assert launcher.framework_key(launcher.display_key(key)) == key, key
+    assert set(launcher.KEY_FROM_VK.values()) | set(launcher.KEY_FROM_TK_BUTTON.values()) <= launcher.FRAMEWORK_KEYS
+    for control in launcher.CONTROLS:
+        assert all(launcher.framework_key(name) for name in launcher.split_keys(control.keys))
+        if control.pad:
+            assert launcher.pad_source(control.pad) not in (None, "none")
+            assert launcher.pad_label(control.pad) == control.pad
+    assert launcher.framework_key("Page Up") == "pageup"
+    assert launcher.framework_key("Mouse 4") == "mouse4"
+    assert launcher.framework_key("Wheel Up") is None
+    assert launcher.pad_source("Not used") == launcher.pad_source("") == "none"
+    assert launcher.pad_source("Triangle") == "north"
+    assert launcher.pad_label("cross") == "A"
+
+
+@pytest.mark.parametrize("values", [
+    {"key_a": 5}, {"pad_a": None}, {"key_a": "x" * 201}, {"key_unknown": "Z"},
+    {"pad_left_stick": "up"},
+])
+def test_invalid_control_settings_are_rejected(values):
+    with pytest.raises(launcher.LauncherError):
+        launcher.validate_settings(values)
+
+
+def test_controls_tab_moves_keys_and_saves_them(tmp_path, monkeypatch):
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"Tk display is unavailable: {exc}")
+    root.withdraw()
+    calls = []
+
+    class Process:
+        returncode = None
+
+        def poll(self):
+            return self.returncode
+
+    monkeypatch.setattr(
+        launcher, "start_game",
+        lambda settings: (calls.append(settings.copy()) or Process(), tmp_path / "game.log"),
+    )
+    app = launcher.Launcher(root, tmp_path / "settings.json", launcher.DEFAULTS)
+    try:
+        controls = {c.name: c for c in launcher.CONTROLS}
+        assert app.key_labels["key_left_stick_up"].get() == "W, Numpad8"
+        assert app.pad_variables["pad_black"].get() == "LB"
+        assert len(app.key_buttons) == len(launcher.CONTROLS)
+        assert len(app.pad_boxes) == sum(1 for c in launcher.CONTROLS if c.pad)
+        tab = app.key_buttons["key_a"].master.master.master.master
+        assert [w["text"] for w in tab.grid_slaves(row=0)] == [launcher.TAB_NOTES["Controls"]]
+
+        # W moves from left stick up to A.
+        app.assign_keys(controls["a"], ["W", "Space"])
+        assert app.key_labels["key_a"].get() == "W, Space"
+        assert app.key_values["key_left_stick_up"] == "Numpad8"
+        assert "Taken from Left stick up" in app.status["text"]
+
+        # The dialog: the first press replaces, then adds up to four.
+        dialog = launcher.KeyDialog(root, controls["b"], app.key_values["key_b"])
+        dialog.press("space")
+        dialog.press("mouse1")
+        dialog.press("mouse1")                 # already there
+        dialog.press(None)                     # a key the game cannot read
+        assert "can't read" in dialog.note["text"]
+        for key in ("f1", "f2", "f3"):
+            dialog.press(key)
+        assert dialog.keys == ["Space", "Mouse Left", "F1", "F2"]
+        dialog.ok()
+        app.assign_keys(controls["b"], dialog.result)
+        assert app.key_values["key_a"] == "W"  # Space moved on to B
+
+        app.pad_variables["pad_a"].set("B")
+        app.pad_variables["pad_start"].set(launcher.PAD_NONE_LABEL)
+        app.variables["pad_left_stick"].set("Right stick")
+        app.play()
+        deadline = time.monotonic() + 5
+        while not calls and time.monotonic() < deadline:
+            root.update()
+            time.sleep(0.01)
+        saved = launcher.load_settings(tmp_path / "settings.json")
+        assert saved == calls[0]
+        assert (saved["key_a"], saved["key_b"], saved["pad_a"], saved["pad_start"]) == (
+            "W", "Space|Mouse Left|F1|F2", "B", "")
+        assert saved["pad_left_stick"] == "right"
+
+        app.reset_controls()
+        assert app.current_settings() == {**saved, **launcher.BINDING_DEFAULTS,
+                                          "pad_left_stick": "left", "pad_right_stick": "right"}
+    finally:
+        app.process = None
+        app.close()

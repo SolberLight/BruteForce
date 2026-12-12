@@ -10,6 +10,32 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-12 launcher controls reach the game
+
+One bounded retail run checked that the launchers' Controls settings reach
+the runtime. North American retail generation `20261211-182357-1ba3179b`,
+Release, toolkit tree `92daff11db35662e302646441bbc91e1dc541edc` (#405 and
+patch 0055), audio off, no controller attached, started through
+`launcher.start_game` with `RECOMP_KEY_TRACE=1` and stopped after 40 seconds
+(exit 1 is the termination). Settings: A on Space and Mouse Left, left stick
+up on Up, X on C and Wheel Up, controller A and B swapped, left stick from
+the right stick.
+
+Observations:
+
+- The log's header listed one controls warning: the mouse wheel is not a key
+  the game can read. The launcher passed `RECOMP_KEY_X=c`.
+- The keyboard pad printed the bindings in effect: `a = space, mouse1`,
+  `x = C`, `left_stick_up = up`, and `dpad_up = none`, since a key named for
+  one control leaves the control the default map gave it (#405). The other
+  controls kept their defaults.
+- No `[PAD] remapped` line appeared: the remap is read on the first poll of a
+  connected controller, and none was attached.
+
+Not verified: controller remapping with real hardware, mouse buttons pressed
+in play, and any in-game effect of the bindings. The synthetic coverage is
+in [DEVELOPMENT](DEVELOPMENT.md#tests) and [UPSTREAM](UPSTREAM.md) item 57.
+
 ## 2026-12-12 the title reads only the 60 Hz video flag
 
 This is a static review, made to decide whether the launcher should offer the

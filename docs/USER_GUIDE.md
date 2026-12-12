@@ -130,6 +130,24 @@ and Italian use the same path but have not been run (see
 [FINDINGS](FINDINGS.md#2026-12-11-console-language-selection)). Settings
 files saved before this option start in English.
 
+The Controls tab sets the keys and controller buttons for each Xbox control.
+The keyboard and a controller both play as player 1, together. **Change...**
+opens a box that takes up to four key presses or mouse clicks (left, right or
+middle) for one control; the first press replaces its keys, and a key given
+to one control is taken off any other that had it. The Controller column
+picks the button of your controller for each of the sixteen Xbox buttons
+(Black and White default to the left and right shoulder buttons), and the
+last two rows choose which of your sticks moves each of the game's sticks.
+**Reset controls** puts back the defaults below; **Restore defaults** resets
+them with everything else. The launcher passes only the controls you change,
+as `RECOMP_KEY_<CONTROL>` (keyboard, xboxrecomp #405) and
+`RECOMP_PAD_MAP_<CONTROL>` (controller, framework patch 0055), and replaces
+any of these variables already set in the environment. A key name the game
+cannot read, such as the mouse wheel, is listed at the top of the game's log
+and skipped. Mouse aiming is not available. A retail run confirmed the
+keyboard bindings reach the game; controller remapping has been checked only
+by the synthetic fixture, not with a controller attached.
+
 The Display tab selects windowed or borderless fullscreen, initial window
 size, point or linear presentation filtering, and presentation VSync.
 Alt+Enter or F11 toggles fullscreen during play. Window sizing and display
@@ -329,7 +347,9 @@ RecompLauncher passes its own `recompdata` folder as the
 [data folder](#data-folder), so a launcher install keeps its settings, saves,
 caches and logs with the game. It shows the launcher settings on the game's
 page by editing that folder's `settings.json`, without the build
-configuration, and backs up `saves\UDATA\4d53001e` and `saves\TDATA\4d53001e`.
+configuration; its Controls group has a Keyboard & Mouse list and a
+Controller list, where you press a chip and then the new key or controller
+button, and backs up `saves\UDATA\4d53001e` and `saves\TDATA\4d53001e`.
 Its ReShade looks are turned off because the game starts through a script.
 
 Pushing a `v*` tag runs `.github/workflows/release.yml`, which drafts a
@@ -353,9 +373,19 @@ Set `RECOMP_KEYBOARD=0` before running to disable keyboard input. The strict
 interrupt gate described below is required; an explicitly disabled gate or
 disabled IRQ safe points are not supported.
 
-The keyboard mapping uses arrows for the D-pad, Enter for Start, Z/X/C/V for
-Xbox A/B/X/Y, WASD for the left stick, and IJKL for the right stick. Input
-comes from the focused game window. Keyboard tests injected window messages
+The default keyboard mapping uses arrows for the D-pad, Enter for Start,
+Z/X/C/V for Xbox A/B/X/Y, E and Q for Black and White, 1 and 3 for the
+triggers, Shift and Ctrl for the stick clicks, WASD (or the keypad's 8/4/2/6)
+for the left stick, and IJKL for the right stick. Input comes from the
+focused game window. To change it outside the launcher, set
+`RECOMP_KEY_<CONTROL>` to up to four comma-separated keys, for example
+`$env:RECOMP_KEY_A = "space, mouse1"`; `none` unbinds a control, and a key
+named this way leaves the control it had by default. A controller's buttons
+move with `RECOMP_PAD_MAP_<CONTROL>` and a positional name, for example
+`$env:RECOMP_PAD_MAP_A = "east"` (the right face button), and its sticks
+with `RECOMP_PAD_MAP_LEFT_STICK` and `RECOMP_PAD_MAP_RIGHT_STICK` (`left`,
+`right` or `none`). `RECOMP_KEY_TRACE=1` prints the keyboard bindings in
+effect. Keyboard tests injected window messages
 rather than using a physical keyboard; physical controllers and other campaign
 scenes have not been verified. In one probe, the tutorial reported approximately
 3.7 flips per second, not a measurement of distinct world-frame FPS.

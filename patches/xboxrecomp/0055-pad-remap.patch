@@ -1,0 +1,673 @@
+diff --git a/docs/runtime/environment-variables.md b/docs/runtime/environment-variables.md
+index d7a8c3a..42d02b5 100644
+--- a/docs/runtime/environment-variables.md
++++ b/docs/runtime/environment-variables.md
+@@ -180,6 +180,7 @@ See [xbox_input](../../src/input/README.md).
+ | `RECOMP_MKB` | off | Keyboard-and-mouse layer; tuned by `RECOMP_MKB_SENS`, `_DZ`, `_ACC`, `_FULL`, `_INVERT_Y`, `_SWAP_STICKS` or an `RECOMP_MKB_INI` file. | `mkb_input.c` |
+ | `RECOMP_KEY_TRACE` | off | Prints the first 40 key-downs. | `keyboard_sdl.c`, `fb_present.c` |
+ | `RECOMP_KEY_<CONTROL>` | the map | Rebinds one control of the keyboard pad: `RECOMP_KEY_A=space, mouse1`. Controls: `DPAD_UP` ... `RIGHT_THUMB`, `A` `B` `X` `Y` `BLACK` `WHITE`, `LEFT_TRIGGER`, `RIGHT_TRIGGER`, `LEFT_STICK_UP` ... `RIGHT_STICK_RIGHT`; `none` unbinds. A key named here leaves the control the map gave it. Also `RECOMP_KEY_WALK` (keys that hold the left stick at `RECOMP_KEY_WALK_SCALE`, default 0.5, of full throw) and `RECOMP_KEY_DIAGONAL` (`full` or `round`). | `keyboard.c` |
++| `RECOMP_PAD_MAP_<CONTROL>` | the pad's own | Remaps a host controller's buttons: `RECOMP_PAD_MAP_A=east`. Controls: `DPAD_UP` ... `RIGHT_THUMB`, `A` `B` `X` `Y` `BLACK` `WHITE`, `LEFT_TRIGGER`, `RIGHT_TRIGGER`; sources are `input_map`'s positional names (`south`, `east`, `left_shoulder`, `left_trigger`, `left_stick_up` ...) or `none`. `RECOMP_PAD_MAP_LEFT_STICK` and `_RIGHT_STICK` take `left`, `right` or `none`. Every port; sticks pass through unchanged. | `pad_remap.c` |
+ | `RECOMP_INPUT_DIAG` | off | Reports whether the input chain is wired. | `usb_gamepad.c` |
+ | `RECOMP_RUMBLE` | on | `0` turns rumble off. | `ohci.c` |
+ | `RECOMP_USB` | off | Enables the USB controller model. | `ohci.c` |
+diff --git a/src/input/CMakeLists.txt b/src/input/CMakeLists.txt
+index ae6228d..53b05c9 100644
+--- a/src/input/CMakeLists.txt
++++ b/src/input/CMakeLists.txt
+@@ -3,6 +3,7 @@
+ add_library(xbox_input STATIC
+     xinput_device.c
+     keyboard.c          # the key table and the one key map (every host)
++    pad_remap.c         # RECOMP_PAD_MAP_*: the player's pad remapping
+ )
+ 
+ target_include_directories(xbox_input PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+diff --git a/src/input/README.md b/src/input/README.md
+index 42a1ff4..464a25b 100644
+--- a/src/input/README.md
++++ b/src/input/README.md
+@@ -11,6 +11,7 @@ Maps the Xbox controller API to Windows XInput. The original Xbox used `XInputGe
+ | `keyboard.c` | | The key table and the one key map, every host |
+ | `keyboard_sdl.c` | | The SDL window's key and focus events into that table (POSIX) |
+ | `input_map.c` | | Named bindings over that table, pad remapping, deadzones, merging (`xbox_input_map`) |
++| `pad_remap.c` | | `RECOMP_PAD_MAP_*`: the player's controller remapping, on every backend |
+ 
+ ## Quick Start
+ 
+@@ -228,6 +229,31 @@ While the keyboard is a pad the Windows window ignores the keyboard menu
+ menu mode and the keys after it stop reaching the game. Alt+F4 and
+ Alt+Enter still work.
+ 
++## Controller remapping
++
++`RECOMP_PAD_MAP_<CONTROL>=<source>` moves a controller's buttons, as
++`RECOMP_KEY_<CONTROL>` moves keys: `RECOMP_PAD_MAP_A=east` makes the right
++face button A, `RECOMP_PAD_MAP_START=none` unbinds START. The controls are the
++sixteen pad controls (`DPAD_UP` ... `RIGHT_THUMB`, `A` `B` `X` `Y` `BLACK`
++`WHITE`, `LEFT_TRIGGER`, `RIGHT_TRIGGER`); the sources are the mapping rules'
++positional names below (`south`, `east`, `west`, `north`, `left_shoulder`,
++`right_shoulder`, `left_trigger`, `back`, `start`, `left_stick_click`,
++`dpad_up`, `left_stick_up` ... `none`), any case. A source can drive more than
++one control, and a control nobody names keeps its own. A trigger or stick
++direction drives a button from half travel; a button drives a trigger at 255.
++`RECOMP_PAD_MAP_LEFT_STICK` and `_RIGHT_STICK` take `left`, `right` or `none`:
++which physical stick each Xbox stick reads.
++
++It applies to every port's host pad, after the backend has made it the Xbox
++pad it is shaped like (`xbox_InputMap_PadMapDefaults`: the shoulders are Black
++and White) and before the keyboard is merged on port 0, so the keyboard keeps
++its own bindings. Sticks are passed through as read, with no deadzone or
++rescaling, and triggers keep their travel. With no variable set the remap is
++not run, so nothing changes. An unknown source or stick is reported once as
++`[PAD] RECOMP_PAD_MAP_...` on stderr and leaves that control alone; the
++accepted mapping is printed once as `[PAD] remapped: ...`.
++`tests/input_pad_remap` checks it with no controller.
++
+ ## Bindings, remapping and deadzones
+ 
+ `input_map.h` (target `xbox_input_map`) holds the rules a port needs to let a
+diff --git a/src/input/pad_remap.c b/src/input/pad_remap.c
+new file mode 100644
+index 0000000..acb5b66
+--- /dev/null
++++ b/src/input/pad_remap.c
+@@ -0,0 +1,196 @@
++/*
++ * pad_remap.c -- RECOMP_PAD_MAP_*: remap a host pad's controls. See
++ * pad_remap.h.
++ */
++#define _CRT_SECURE_NO_WARNINGS     /* getenv, read once */
++#include "pad_remap.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static void env_name(const char *suffix, char *buf, size_t size)
++{
++    int n = snprintf(buf, size, "RECOMP_PAD_MAP_%s", suffix);
++    for (int i = 15; i < n && (size_t)i < size; i++)
++        if (buf[i] >= 'a' && buf[i] <= 'z')
++            buf[i] = (char)(buf[i] - 'a' + 'A');
++}
++
++/* The value without surrounding blanks, in `buf`. */
++static const char *trimmed(const char *v, char *buf, size_t size)
++{
++    size_t n;
++    while (*v == ' ' || *v == '\t')
++        v++;
++    n = strlen(v);
++    while (n && (v[n - 1] == ' ' || v[n - 1] == '\t' || v[n - 1] == '\r' || v[n - 1] == '\n'))
++        n--;
++    if (n >= size)
++        n = size - 1;
++    memcpy(buf, v, n);
++    buf[n] = 0;
++    return buf;
++}
++
++static int stick_from_name(const char *name)
++{
++    static const char *const names[] = { "left", "right", "none" };
++    for (int i = 0; i < 3; i++) {
++        const char *a = name, *b = names[i];
++        while (*a && *b && (*a | 0x20) == *b)
++            a++, b++;
++        if (!*a && !*b)
++            return i;               /* INPUT_STICK_LEFT, _RIGHT, _NONE */
++    }
++    return -1;
++}
++
++int xbox_InputPadRemapFromEnv(PadRemap *r)
++{
++    char env[64], value[64];
++    int rejected = 0;
++
++    memset(r, 0, sizeof *r);
++    xbox_InputMap_PadMapDefaults(&r->map);
++    /* The backends already give the pad its full range: no deadzone, no
++     * trigger threshold. A control fed by an axis counts as pressed at half
++     * travel. */
++    r->map.deadzone_left = r->map.deadzone_right = 0;
++    r->map.trigger_threshold = 0;
++    r->map.button_threshold = 50;
++
++    for (int c = 0; c < INPUT_PAD_CONTROL_COUNT; c++) {
++        const char *v;
++        int s;
++        env_name(xbox_InputMap_ControlName(c), env, sizeof env);
++        v = getenv(env);
++        if (!v || !*v)
++            continue;
++        s = xbox_InputMap_SourceFromName(trimmed(v, value, sizeof value));
++        if (s < 0) {
++            fprintf(stderr, "  [PAD] %s: no pad control called \"%s\"\n", env, value);
++            rejected++;
++            continue;
++        }
++        r->map.source[c] = (uint8_t)s;
++        r->active = 1;
++    }
++    for (int k = 0; k < 2; k++) {
++        const char *v;
++        int s;
++        env_name(k ? "RIGHT_STICK" : "LEFT_STICK", env, sizeof env);
++        v = getenv(env);
++        if (!v || !*v)
++            continue;
++        s = stick_from_name(trimmed(v, value, sizeof value));
++        if (s < 0) {
++            fprintf(stderr, "  [PAD] %s: \"%s\" is not left, right or none\n", env, value);
++            rejected++;
++            continue;
++        }
++        if (k)
++            r->map.right_stick = (uint8_t)s;
++        else
++            r->map.left_stick = (uint8_t)s;
++        r->active = 1;
++    }
++    return rejected;
++}
++
++/* A stick axis pushed one way, as a 0..32767 source. */
++static int16_t push(int v)
++{
++    if (v <= 0)
++        return 0;
++    return (int16_t)(v > 32767 ? 32767 : v);
++}
++
++void xbox_InputPadRemapApply(const PadRemap *r, XBOX_GAMEPAD *pad)
++{
++    /* The physical control behind each wButtons bit and each face button
++     * and shoulder: the identity layout of xbox_InputMap_PadMapDefaults. */
++    static const uint8_t digital_src[8] = {
++        INPUT_SRC_DPAD_UP, INPUT_SRC_DPAD_DOWN, INPUT_SRC_DPAD_LEFT, INPUT_SRC_DPAD_RIGHT,
++        INPUT_SRC_START, INPUT_SRC_BACK,
++        INPUT_SRC_LEFT_STICK_CLICK, INPUT_SRC_RIGHT_STICK_CLICK,
++    };
++    static const uint8_t analog_src[6] = {
++        INPUT_SRC_SOUTH, INPUT_SRC_EAST, INPUT_SRC_WEST, INPUT_SRC_NORTH,
++        INPUT_SRC_LEFT_SHOULDER, INPUT_SRC_RIGHT_SHOULDER,
++    };
++    InputRaw raw;
++    XBOX_GAMEPAD out;
++    int i;
++
++    /* The pad back to the physical controls it was read from. */
++    memset(&raw, 0, sizeof raw);
++    for (i = 0; i < 8; i++)
++        if (pad->wButtons & (1u << i))
++            raw.src[digital_src[i]] = 32767;
++    for (i = 0; i < 6; i++)
++        raw.src[analog_src[i]] = (int16_t)(pad->bAnalogButtons[XBOX_BUTTON_A + i] * 32767 / 255);
++    /* 0..255 to 0..32767 and back (>> 7 in PadMap) gives every value back. */
++    raw.src[INPUT_SRC_LEFT_TRIGGER] =
++        (int16_t)(pad->bAnalogButtons[XBOX_BUTTON_LTRIGGER] * 32767 / 255);
++    raw.src[INPUT_SRC_RIGHT_TRIGGER] =
++        (int16_t)(pad->bAnalogButtons[XBOX_BUTTON_RTRIGGER] * 32767 / 255);
++    raw.lx = pad->sThumbLX; raw.ly = pad->sThumbLY;
++    raw.rx = pad->sThumbRX; raw.ry = pad->sThumbRY;
++    raw.src[INPUT_SRC_LSTICK_UP]    = push(raw.ly);
++    raw.src[INPUT_SRC_LSTICK_DOWN]  = push(-(int)raw.ly);
++    raw.src[INPUT_SRC_LSTICK_LEFT]  = push(-(int)raw.lx);
++    raw.src[INPUT_SRC_LSTICK_RIGHT] = push(raw.lx);
++    raw.src[INPUT_SRC_RSTICK_UP]    = push(raw.ry);
++    raw.src[INPUT_SRC_RSTICK_DOWN]  = push(-(int)raw.ry);
++    raw.src[INPUT_SRC_RSTICK_LEFT]  = push(-(int)raw.rx);
++    raw.src[INPUT_SRC_RSTICK_RIGHT] = push(raw.rx);
++
++    xbox_InputMap_PadMap(&r->map, &raw, &out);
++
++    /* The sticks as read: PadMap's radial rescale would move the corners
++     * of a square stick range even with no deadzone. */
++    out.sThumbLX = out.sThumbLY = out.sThumbRX = out.sThumbRY = 0;
++    if (r->map.left_stick == INPUT_STICK_LEFT) {
++        out.sThumbLX = raw.lx; out.sThumbLY = raw.ly;
++    } else if (r->map.left_stick == INPUT_STICK_RIGHT) {
++        out.sThumbLX = raw.rx; out.sThumbLY = raw.ry;
++    }
++    if (r->map.right_stick == INPUT_STICK_LEFT) {
++        out.sThumbRX = raw.lx; out.sThumbRY = raw.ly;
++    } else if (r->map.right_stick == INPUT_STICK_RIGHT) {
++        out.sThumbRX = raw.rx; out.sThumbRY = raw.ry;
++    }
++    *pad = out;
++}
++
++static PadRemap s_remap;
++static volatile int s_remap_ready;
++
++const PadRemap *xbox_InputPadRemap(void)
++{
++    /* Read once, on the first poll. A pad is polled from one thread; two
++     * first polls at once would both read the same environment into the
++     * same values. */
++    static const char *const sticks[] = { "left", "right", "none" };
++
++    if (!s_remap_ready) {
++        xbox_InputPadRemapFromEnv(&s_remap);
++        if (s_remap.active) {
++            InputPadMap id;
++            xbox_InputMap_PadMapDefaults(&id);
++            fprintf(stderr, "  [PAD] remapped:");
++            for (int c = 0; c < INPUT_PAD_CONTROL_COUNT; c++)
++                if (s_remap.map.source[c] != id.source[c])
++                    fprintf(stderr, " %s=%s", xbox_InputMap_ControlName(c),
++                            xbox_InputMap_SourceName(s_remap.map.source[c]));
++            if (s_remap.map.left_stick != INPUT_STICK_LEFT)
++                fprintf(stderr, " left_stick=%s", sticks[s_remap.map.left_stick]);
++            if (s_remap.map.right_stick != INPUT_STICK_RIGHT)
++                fprintf(stderr, " right_stick=%s", sticks[s_remap.map.right_stick]);
++            fprintf(stderr, "\n");
++        }
++        s_remap_ready = 1;
++    }
++    return s_remap.active ? &s_remap : NULL;
++}
+diff --git a/src/input/pad_remap.h b/src/input/pad_remap.h
+new file mode 100644
+index 0000000..f8b4d50
+--- /dev/null
++++ b/src/input/pad_remap.h
+@@ -0,0 +1,57 @@
++/*
++ * pad_remap -- the player's choice of which physical pad control drives
++ * which Xbox control (RECOMP_PAD_MAP_*).
++ *
++ * Both host backends (XInput, SDL) first turn a pad into the Xbox pad it is
++ * shaped like: A from the bottom face button, Black and White from the left
++ * and right shoulders, and so on. This takes that pad and moves its controls
++ * around with input_map's pad mapping, so a launcher or settings file can
++ * remap a controller without a rebuild. With no RECOMP_PAD_MAP_* variable
++ * set it is not used, and the pad is exactly what it was.
++ *
++ *   RECOMP_PAD_MAP_<CONTROL>=<source>   the sixteen pad controls (DPAD_UP ...
++ *                                       RIGHT_THUMB, A B X Y BLACK WHITE,
++ *                                       LEFT_TRIGGER, RIGHT_TRIGGER), from a
++ *                                       source in input_map's names: south,
++ *                                       east, west, north, left_shoulder,
++ *                                       left_trigger, left_stick_up ... or
++ *                                       none.
++ *   RECOMP_PAD_MAP_LEFT_STICK=<stick>   left, right or none: which physical
++ *   RECOMP_PAD_MAP_RIGHT_STICK=<stick>  stick the Xbox stick reads.
++ *
++ * Sticks are passed through as the host read them, without a deadzone or
++ * rescaling: the title applies its own. Face buttons and shoulders are 0 or
++ * 255, as both backends already give them; triggers keep their travel.
++ */
++#ifndef XBOX_PAD_REMAP_H
++#define XBOX_PAD_REMAP_H
++
++#include "input_map.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef struct PadRemap {
++    InputPadMap map;
++    int active;     /* a RECOMP_PAD_MAP_* variable was accepted */
++} PadRemap;
++
++/* Read the RECOMP_PAD_MAP_* variables into `r`, starting from the identity
++ * mapping. A variable with an unknown source or stick is reported on stderr
++ * and leaves its control as it was. Returns the number rejected. */
++int xbox_InputPadRemapFromEnv(PadRemap *r);
++
++/* Remap a pad in the identity layout the backends produce. Pure: no state,
++ * no environment. */
++void xbox_InputPadRemapApply(const PadRemap *r, XBOX_GAMEPAD *pad);
++
++/* The process's remap, read from the environment on first use, or NULL when
++ * no variable was accepted. */
++const PadRemap *xbox_InputPadRemap(void);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* XBOX_PAD_REMAP_H */
+diff --git a/src/input/xinput_device.c b/src/input/xinput_device.c
+index 5175387..cb444d5 100644
+--- a/src/input/xinput_device.c
++++ b/src/input/xinput_device.c
+@@ -13,6 +13,7 @@
+ #include "xinput_xbox.h"
+ #include "keyboard.h"
+ #include "mkb_input.h"
++#include "pad_remap.h"
+ #include <stdlib.h>
+ #include <string.h>
+ 
+@@ -48,6 +49,16 @@ static void keyboard_merge(XBOX_INPUT_STATE *pState)
+     pState->dwPacketNumber = kb.dwPacketNumber;
+ }
+ 
++/* RECOMP_PAD_MAP_*: the player's choice of which physical control drives
++ * which Xbox control, on every port's host pad (pad_remap.h). Before the
++ * keyboard is merged: the keyboard has its own bindings. */
++static void pad_remap(XBOX_INPUT_STATE *pState)
++{
++    const PadRemap *remap = xbox_InputPadRemap();
++    if (remap)
++        xbox_InputPadRemapApply(remap, &pState->Gamepad);
++}
++
+ /* ======================================================================== */
+ #if defined(_WIN32)
+ /* ====================  XInput backend  ================================== */
+@@ -122,6 +133,7 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
+     pState->Gamepad.sThumbLY = xi_state.Gamepad.sThumbLY;
+     pState->Gamepad.sThumbRX = xi_state.Gamepad.sThumbRX;
+     pState->Gamepad.sThumbRY = xi_state.Gamepad.sThumbRY;
++    pad_remap(pState);
+ 
+     if (dwPort == 0)
+         keyboard_merge(pState);
+@@ -347,6 +359,7 @@ DWORD xbox_InputGetState(DWORD dwPort, XBOX_INPUT_STATE *pState)
+     pState->Gamepad.sThumbRY =
+         (SHORT)(-1 - SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY));
+     SDL_UnlockJoysticks();
++    pad_remap(pState);
+ 
+     if (dwPort == 0)
+         keyboard_merge(pState);
+diff --git a/tests/input_pad_remap/CMakeLists.txt b/tests/input_pad_remap/CMakeLists.txt
+new file mode 100644
+index 0000000..0c4cca2
+--- /dev/null
++++ b/tests/input_pad_remap/CMakeLists.txt
+@@ -0,0 +1,13 @@
++cmake_minimum_required(VERSION 3.20)
++project(input_pad_remap_test C)
++# RECOMP_PAD_MAP_* (src/input/pad_remap.c) over input_map.c's pad mapping.
++# No controller, window or SDL, so it builds and runs on every host.
++set(CMAKE_C_STANDARD 11)
++enable_testing()
++add_executable(input_pad_remap_test test_main.c
++    ../../src/input/pad_remap.c ../../src/input/input_map.c)
++target_include_directories(input_pad_remap_test PRIVATE ../../src/input ../../src)
++if(NOT MSVC)
++    target_link_libraries(input_pad_remap_test PRIVATE m)   # input_map.c's sqrt
++endif()
++add_test(NAME input_pad_remap COMMAND input_pad_remap_test)
+diff --git a/tests/input_pad_remap/test_main.c b/tests/input_pad_remap/test_main.c
+new file mode 100644
+index 0000000..378abc6
+--- /dev/null
++++ b/tests/input_pad_remap/test_main.c
+@@ -0,0 +1,270 @@
++/* RECOMP_PAD_MAP_*: the pad remap leaves an unmapped pad exactly as the
++ * backends read it, moves the controls it names, and rejects what it cannot
++ * read. No controller, window or SDL: pads are built by hand in the identity
++ * layout both backends produce. */
++#include "pad_remap.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static int failures;
++
++#define CHECK(cond, ...) do {                                         \
++    if (!(cond)) {                                                    \
++        failures++;                                                   \
++        fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__);          \
++        fprintf(stderr, __VA_ARGS__);                                 \
++        fprintf(stderr, "\n");                                        \
++    }                                                                 \
++} while (0)
++
++static void set_env(const char *name, const char *value)
++{
++#ifdef _WIN32
++    _putenv_s(name, value ? value : "");
++#else
++    if (value)
++        setenv(name, value, 1);
++    else
++        unsetenv(name);
++#endif
++}
++
++static const char *const k_vars[] = {
++    "RECOMP_PAD_MAP_DPAD_UP", "RECOMP_PAD_MAP_DPAD_DOWN", "RECOMP_PAD_MAP_DPAD_LEFT",
++    "RECOMP_PAD_MAP_DPAD_RIGHT", "RECOMP_PAD_MAP_START", "RECOMP_PAD_MAP_BACK",
++    "RECOMP_PAD_MAP_LEFT_THUMB", "RECOMP_PAD_MAP_RIGHT_THUMB",
++    "RECOMP_PAD_MAP_A", "RECOMP_PAD_MAP_B", "RECOMP_PAD_MAP_X", "RECOMP_PAD_MAP_Y",
++    "RECOMP_PAD_MAP_BLACK", "RECOMP_PAD_MAP_WHITE",
++    "RECOMP_PAD_MAP_LEFT_TRIGGER", "RECOMP_PAD_MAP_RIGHT_TRIGGER",
++    "RECOMP_PAD_MAP_LEFT_STICK", "RECOMP_PAD_MAP_RIGHT_STICK",
++};
++
++static void clear_env(void)
++{
++    for (size_t i = 0; i < sizeof k_vars / sizeof k_vars[0]; i++)
++        set_env(k_vars[i], NULL);
++}
++
++static int same(const XBOX_GAMEPAD *a, const XBOX_GAMEPAD *b)
++{
++    return a->wButtons == b->wButtons
++        && !memcmp(a->bAnalogButtons, b->bAnalogButtons, sizeof a->bAnalogButtons)
++        && a->sThumbLX == b->sThumbLX && a->sThumbLY == b->sThumbLY
++        && a->sThumbRX == b->sThumbRX && a->sThumbRY == b->sThumbRY;
++}
++
++static PadRemap load(int expect_rejected)
++{
++    PadRemap r;
++    int bad = xbox_InputPadRemapFromEnv(&r);
++    CHECK(bad == expect_rejected, "rejected %d, expected %d", bad, expect_rejected);
++    return r;
++}
++
++static XBOX_GAMEPAD remapped(const PadRemap *r, XBOX_GAMEPAD pad)
++{
++    xbox_InputPadRemapApply(r, &pad);
++    return pad;
++}
++
++/* Every value a backend can produce comes back unchanged through the
++ * identity mapping. */
++static void test_identity(void)
++{
++    static const SHORT axes[] = { -32768, -32767, -16384, -1, 0, 1, 7000, 23170, 32767 };
++    PadRemap r;
++    XBOX_GAMEPAD pad, out;
++
++    clear_env();
++    r = load(0);
++    CHECK(!r.active, "no variable set, but the remap is active");
++
++    for (int b = 0; b < 256; b++) {
++        memset(&pad, 0, sizeof pad);
++        pad.wButtons = (WORD)b;
++        out = remapped(&r, pad);
++        CHECK(same(&out, &pad), "wButtons 0x%02X became 0x%02X", b, out.wButtons);
++    }
++    for (int i = 0; i < 6; i++)
++        for (int v = 0; v <= 255; v += 255) {
++            memset(&pad, 0, sizeof pad);
++            pad.bAnalogButtons[i] = (BYTE)v;
++            out = remapped(&r, pad);
++            CHECK(same(&out, &pad), "analog button %d at %d became %d", i, v,
++                  out.bAnalogButtons[i]);
++        }
++    for (int v = 0; v < 256; v++) {
++        memset(&pad, 0, sizeof pad);
++        pad.bAnalogButtons[XBOX_BUTTON_LTRIGGER] = (BYTE)v;
++        pad.bAnalogButtons[XBOX_BUTTON_RTRIGGER] = (BYTE)(255 - v);
++        out = remapped(&r, pad);
++        CHECK(same(&out, &pad), "triggers %d/%d became %d/%d", v, 255 - v,
++              out.bAnalogButtons[XBOX_BUTTON_LTRIGGER],
++              out.bAnalogButtons[XBOX_BUTTON_RTRIGGER]);
++    }
++    for (size_t x = 0; x < sizeof axes / sizeof axes[0]; x++)
++        for (size_t y = 0; y < sizeof axes / sizeof axes[0]; y++) {
++            memset(&pad, 0, sizeof pad);
++            pad.sThumbLX = axes[x]; pad.sThumbLY = axes[y];
++            pad.sThumbRX = axes[y]; pad.sThumbRY = axes[x];
++            out = remapped(&r, pad);
++            CHECK(same(&out, &pad), "sticks (%d,%d)/(%d,%d) became (%d,%d)/(%d,%d)",
++                  pad.sThumbLX, pad.sThumbLY, pad.sThumbRX, pad.sThumbRY,
++                  out.sThumbLX, out.sThumbLY, out.sThumbRX, out.sThumbRY);
++        }
++}
++
++static void test_swap_face_buttons(void)
++{
++    PadRemap r;
++    XBOX_GAMEPAD pad, out;
++
++    clear_env();
++    set_env("RECOMP_PAD_MAP_A", "east");
++    set_env("RECOMP_PAD_MAP_B", " South ");        /* blanks and case */
++    r = load(0);
++    CHECK(r.active, "A and B set, but the remap is not active");
++
++    memset(&pad, 0, sizeof pad);
++    pad.bAnalogButtons[XBOX_BUTTON_A] = 255;       /* the bottom button */
++    pad.bAnalogButtons[XBOX_BUTTON_LTRIGGER] = 77;
++    pad.sThumbLX = -32768; pad.sThumbRY = 12345;
++    out = remapped(&r, pad);
++    CHECK(out.bAnalogButtons[XBOX_BUTTON_B] == 255 && out.bAnalogButtons[XBOX_BUTTON_A] == 0,
++          "south pressed: A %d, B %d", out.bAnalogButtons[XBOX_BUTTON_A],
++          out.bAnalogButtons[XBOX_BUTTON_B]);
++    /* What was not named stays as it was. */
++    CHECK(out.bAnalogButtons[XBOX_BUTTON_LTRIGGER] == 77, "left trigger %d",
++          out.bAnalogButtons[XBOX_BUTTON_LTRIGGER]);
++    CHECK(out.sThumbLX == -32768 && out.sThumbRY == 12345, "sticks moved");
++
++    memset(&pad, 0, sizeof pad);
++    pad.bAnalogButtons[XBOX_BUTTON_B] = 255;       /* the right button */
++    out = remapped(&r, pad);
++    CHECK(out.bAnalogButtons[XBOX_BUTTON_A] == 255 && out.bAnalogButtons[XBOX_BUTTON_B] == 0,
++          "east pressed: A %d, B %d", out.bAnalogButtons[XBOX_BUTTON_A],
++          out.bAnalogButtons[XBOX_BUTTON_B]);
++}
++
++static void test_triggers_and_axes_as_buttons(void)
++{
++    PadRemap r;
++    XBOX_GAMEPAD pad, out;
++
++    clear_env();
++    set_env("RECOMP_PAD_MAP_BLACK", "left_trigger");
++    set_env("RECOMP_PAD_MAP_LEFT_TRIGGER", "south");
++    set_env("RECOMP_PAD_MAP_X", "left_stick_up");
++    set_env("RECOMP_PAD_MAP_DPAD_DOWN", "right_stick_down");
++    r = load(0);
++
++    memset(&pad, 0, sizeof pad);
++    pad.bAnalogButtons[XBOX_BUTTON_LTRIGGER] = 200;
++    out = remapped(&r, pad);
++    CHECK(out.bAnalogButtons[XBOX_BUTTON_BLACK] == 255, "trigger at 200: Black %d",
++          out.bAnalogButtons[XBOX_BUTTON_BLACK]);
++    CHECK(out.bAnalogButtons[XBOX_BUTTON_LTRIGGER] == 0,
++          "trigger moved to Black, but still reads %d", out.bAnalogButtons[XBOX_BUTTON_LTRIGGER]);
++    pad.bAnalogButtons[XBOX_BUTTON_LTRIGGER] = 100;  /* under half travel */
++    out = remapped(&r, pad);
++    CHECK(out.bAnalogButtons[XBOX_BUTTON_BLACK] == 0, "trigger at 100: Black %d",
++          out.bAnalogButtons[XBOX_BUTTON_BLACK]);
++
++    memset(&pad, 0, sizeof pad);
++    pad.bAnalogButtons[XBOX_BUTTON_A] = 255;
++    out = remapped(&r, pad);
++    CHECK(out.bAnalogButtons[XBOX_BUTTON_LTRIGGER] == 255, "south as left trigger: %d",
++          out.bAnalogButtons[XBOX_BUTTON_LTRIGGER]);
++    /* A is still on south as well: a source can drive two controls. */
++    CHECK(out.bAnalogButtons[XBOX_BUTTON_A] == 255, "A %d", out.bAnalogButtons[XBOX_BUTTON_A]);
++
++    memset(&pad, 0, sizeof pad);
++    pad.sThumbLY = 20000;
++    pad.sThumbRY = -32768;
++    out = remapped(&r, pad);
++    CHECK(out.bAnalogButtons[XBOX_BUTTON_X] == 255, "left stick up: X %d",
++          out.bAnalogButtons[XBOX_BUTTON_X]);
++    CHECK(out.wButtons & XBOX_GAMEPAD_DPAD_DOWN, "right stick down: no D-pad down");
++    CHECK(out.sThumbLY == 20000 && out.sThumbRY == -32768, "sticks changed");
++    pad.sThumbLY = 10000;
++    pad.sThumbRY = 32767;
++    out = remapped(&r, pad);
++    CHECK(out.bAnalogButtons[XBOX_BUTTON_X] == 0, "left stick at 10000: X %d",
++          out.bAnalogButtons[XBOX_BUTTON_X]);
++    CHECK(!(out.wButtons & XBOX_GAMEPAD_DPAD_DOWN), "right stick up: D-pad down");
++}
++
++static void test_sticks(void)
++{
++    PadRemap r;
++    XBOX_GAMEPAD pad, out;
++
++    clear_env();
++    set_env("RECOMP_PAD_MAP_LEFT_STICK", "RIGHT");
++    set_env("RECOMP_PAD_MAP_RIGHT_STICK", "left");
++    r = load(0);
++    memset(&pad, 0, sizeof pad);
++    pad.sThumbLX = -32768; pad.sThumbLY = 32767;
++    pad.sThumbRX = 32767;  pad.sThumbRY = -32768;
++    pad.wButtons = XBOX_GAMEPAD_LEFT_THUMB;
++    out = remapped(&r, pad);
++    CHECK(out.sThumbLX == 32767 && out.sThumbLY == -32768 &&
++          out.sThumbRX == -32768 && out.sThumbRY == 32767,
++          "swapped sticks (%d,%d)/(%d,%d)", out.sThumbLX, out.sThumbLY,
++          out.sThumbRX, out.sThumbRY);
++    CHECK(out.wButtons == XBOX_GAMEPAD_LEFT_THUMB, "stick clicks follow the buttons, not the sticks");
++
++    clear_env();
++    set_env("RECOMP_PAD_MAP_RIGHT_STICK", "none");
++    set_env("RECOMP_PAD_MAP_START", "none");
++    r = load(0);
++    pad.wButtons = XBOX_GAMEPAD_START;
++    out = remapped(&r, pad);
++    CHECK(out.sThumbRX == 0 && out.sThumbRY == 0, "right stick none: (%d,%d)",
++          out.sThumbRX, out.sThumbRY);
++    CHECK(out.sThumbLX == -32768 && out.sThumbLY == 32767, "left stick changed");
++    CHECK(out.wButtons == 0, "START none, but wButtons 0x%02X", out.wButtons);
++}
++
++static void test_rejected(void)
++{
++    PadRemap r;
++    XBOX_GAMEPAD pad, out;
++
++    clear_env();
++    set_env("RECOMP_PAD_MAP_A", "bogus");
++    set_env("RECOMP_PAD_MAP_LEFT_STICK", "up");
++    r = load(2);
++    CHECK(!r.active, "only rejected values, but the remap is active");
++    memset(&pad, 0, sizeof pad);
++    pad.bAnalogButtons[XBOX_BUTTON_A] = 255;
++    pad.sThumbLX = 4321;
++    out = remapped(&r, pad);
++    CHECK(same(&out, &pad), "a rejected value changed the pad");
++
++    /* One good value beside a bad one: the good one applies. */
++    set_env("RECOMP_PAD_MAP_Y", "west");
++    r = load(2);
++    CHECK(r.active, "Y set, but the remap is not active");
++    CHECK(r.map.source[INPUT_A] == INPUT_SRC_SOUTH, "A moved by a rejected value");
++    CHECK(r.map.source[INPUT_Y] == INPUT_SRC_WEST, "Y not moved");
++    clear_env();
++}
++
++int main(void)
++{
++    test_identity();
++    test_swap_face_buttons();
++    test_triggers_and_axes_as_buttons();
++    test_sticks();
++    test_rejected();
++    if (failures) {
++        fprintf(stderr, "%d check(s) failed\n", failures);
++        return 1;
++    }
++    printf("PASS: pad remap identity, face swap, triggers and stick directions as "
++           "buttons, stick routing, rejected values.\n");
++    return 0;
++}

@@ -94,6 +94,13 @@ This is an experimental Windows release for the North American retail game:
   verified to the world with Spanish text and voice bundles, and switching
   language between starts rebuilds the cache once. French, German and Italian
   have not been run.
+- Both launchers have a **Controls** tab (RecompLauncher: a Controls group)
+  for remapping. Keyboard keys and mouse buttons, up to four per control, go
+  to the game through selected upstream PR #405 (`RECOMP_KEY_*`); a retail
+  run confirmed the game applies them. Controller buttons and stick routing
+  go through framework patch 0055 (`RECOMP_PAD_MAP_*`), which is covered by a
+  synthetic fixture but has not been run with a controller attached. Mouse
+  aiming is not offered.
 - Closing the game window no longer risks an access violation in the
   DirectSound thread while audio shuts down; framework patch 0049 detaches
   the APU first. The old exit crashed in four of six local closes; the fix had

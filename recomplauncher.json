@@ -67,6 +67,128 @@
       "defaults": { "settings/language": "\"en\"" }
     },
     {
+      "id": "keyboard", "label": "Keyboard & Mouse", "group": "Controls",
+      "help": "The keys for each Xbox control, up to four each. The keyboard plays alongside a controller as player 1. Mouse aiming and the mouse wheel aren't available.",
+      "bindings": {
+        "separator": "|", "max": 4,
+        "actions": [
+          { "label": "A", "key": "settings/key_a" },
+          { "label": "B", "key": "settings/key_b" },
+          { "label": "X", "key": "settings/key_x" },
+          { "label": "Y", "key": "settings/key_y" },
+          { "label": "Black", "key": "settings/key_black" },
+          { "label": "White", "key": "settings/key_white" },
+          { "label": "Left trigger", "key": "settings/key_left_trigger" },
+          { "label": "Right trigger", "key": "settings/key_right_trigger" },
+          { "label": "Start", "key": "settings/key_start" },
+          { "label": "Back", "key": "settings/key_back" },
+          { "label": "D-pad up", "key": "settings/key_dpad_up" },
+          { "label": "D-pad down", "key": "settings/key_dpad_down" },
+          { "label": "D-pad left", "key": "settings/key_dpad_left" },
+          { "label": "D-pad right", "key": "settings/key_dpad_right" },
+          { "label": "Left stick click", "key": "settings/key_left_thumb" },
+          { "label": "Right stick click", "key": "settings/key_right_thumb" },
+          { "label": "Left stick up", "key": "settings/key_left_stick_up" },
+          { "label": "Left stick down", "key": "settings/key_left_stick_down" },
+          { "label": "Left stick left", "key": "settings/key_left_stick_left" },
+          { "label": "Left stick right", "key": "settings/key_left_stick_right" },
+          { "label": "Right stick up", "key": "settings/key_right_stick_up" },
+          { "label": "Right stick down", "key": "settings/key_right_stick_down" },
+          { "label": "Right stick left", "key": "settings/key_right_stick_left" },
+          { "label": "Right stick right", "key": "settings/key_right_stick_right" }
+        ]
+      },
+      "defaults": {
+        "settings/key_a": "\"Z\"",
+        "settings/key_b": "\"X\"",
+        "settings/key_x": "\"C\"",
+        "settings/key_y": "\"V\"",
+        "settings/key_black": "\"E\"",
+        "settings/key_white": "\"Q\"",
+        "settings/key_left_trigger": "\"1\"",
+        "settings/key_right_trigger": "\"3\"",
+        "settings/key_start": "\"Return\"",
+        "settings/key_back": "\"Backspace\"",
+        "settings/key_dpad_up": "\"Up\"",
+        "settings/key_dpad_down": "\"Down\"",
+        "settings/key_dpad_left": "\"Left\"",
+        "settings/key_dpad_right": "\"Right\"",
+        "settings/key_left_thumb": "\"Shift\"",
+        "settings/key_right_thumb": "\"Ctrl\"",
+        "settings/key_left_stick_up": "\"W|Numpad8\"",
+        "settings/key_left_stick_down": "\"S|Numpad2\"",
+        "settings/key_left_stick_left": "\"A|Numpad4\"",
+        "settings/key_left_stick_right": "\"D|Numpad6\"",
+        "settings/key_right_stick_up": "\"I\"",
+        "settings/key_right_stick_down": "\"K\"",
+        "settings/key_right_stick_left": "\"J\"",
+        "settings/key_right_stick_right": "\"L\""
+      }
+    },
+    {
+      "id": "controller", "label": "Controller", "group": "Controls",
+      "help": "Which button of your controller presses each Xbox button. Black and White are the shoulder buttons. Press a controller button for each one.",
+      "bindings": {
+        "separator": "|", "max": 1,
+        "actions": [
+          { "label": "A", "key": "settings/pad_a", "pad": true },
+          { "label": "B", "key": "settings/pad_b", "pad": true },
+          { "label": "X", "key": "settings/pad_x", "pad": true },
+          { "label": "Y", "key": "settings/pad_y", "pad": true },
+          { "label": "Black", "key": "settings/pad_black", "pad": true },
+          { "label": "White", "key": "settings/pad_white", "pad": true },
+          { "label": "Left trigger", "key": "settings/pad_left_trigger", "pad": true },
+          { "label": "Right trigger", "key": "settings/pad_right_trigger", "pad": true },
+          { "label": "Start", "key": "settings/pad_start", "pad": true },
+          { "label": "Back", "key": "settings/pad_back", "pad": true },
+          { "label": "D-pad up", "key": "settings/pad_dpad_up", "pad": true },
+          { "label": "D-pad down", "key": "settings/pad_dpad_down", "pad": true },
+          { "label": "D-pad left", "key": "settings/pad_dpad_left", "pad": true },
+          { "label": "D-pad right", "key": "settings/pad_dpad_right", "pad": true },
+          { "label": "Left stick click", "key": "settings/pad_left_thumb", "pad": true },
+          { "label": "Right stick click", "key": "settings/pad_right_thumb", "pad": true }
+        ]
+      },
+      "defaults": {
+        "settings/pad_a": "\"A\"",
+        "settings/pad_b": "\"B\"",
+        "settings/pad_x": "\"X\"",
+        "settings/pad_y": "\"Y\"",
+        "settings/pad_black": "\"LB\"",
+        "settings/pad_white": "\"RB\"",
+        "settings/pad_left_trigger": "\"LT\"",
+        "settings/pad_right_trigger": "\"RT\"",
+        "settings/pad_start": "\"Start\"",
+        "settings/pad_back": "\"Back\"",
+        "settings/pad_dpad_up": "\"D-Pad Up\"",
+        "settings/pad_dpad_down": "\"D-Pad Down\"",
+        "settings/pad_dpad_left": "\"D-Pad Left\"",
+        "settings/pad_dpad_right": "\"D-Pad Right\"",
+        "settings/pad_left_thumb": "\"LS\"",
+        "settings/pad_right_thumb": "\"RS\""
+      }
+    },
+    {
+      "id": "pad_left_stick", "label": "Controller: game's left stick", "group": "Controls",
+      "help": "Which of your controller's sticks moves the game's left stick.",
+      "choices": [
+        { "label": "Left stick", "set": { "settings/pad_left_stick": "\"left\"" } },
+        { "label": "Right stick", "set": { "settings/pad_left_stick": "\"right\"" } },
+        { "label": "Not used", "set": { "settings/pad_left_stick": "\"none\"" } }
+      ],
+      "defaults": { "settings/pad_left_stick": "\"left\"" }
+    },
+    {
+      "id": "pad_right_stick", "label": "Controller: game's right stick", "group": "Controls",
+      "help": "Which of your controller's sticks moves the game's right stick.",
+      "choices": [
+        { "label": "Right stick", "set": { "settings/pad_right_stick": "\"right\"" } },
+        { "label": "Left stick", "set": { "settings/pad_right_stick": "\"left\"" } },
+        { "label": "Not used", "set": { "settings/pad_right_stick": "\"none\"" } }
+      ],
+      "defaults": { "settings/pad_right_stick": "\"right\"" }
+    },
+    {
       "id": "window", "label": "Window", "group": "Display",
       "help": "Alt+Enter or F11 also switches while you play.",
       "choices": [

@@ -186,6 +186,18 @@ widescreen is not available. Framework patch 0054 (tree
 corrects the EEPROM summary comment that described the video default as
 widescreen and HDTV.
 
+On 2026-12-12 both launchers gained controls remapping. The Brute Force
+launcher has a Controls tab: per-control keys (captured from a key press or
+mouse click, up to four, moved off other controls), a controller button for
+each of the sixteen pad controls, and stick routing; RecompLauncher has
+Keyboard & Mouse and Controller binding lists and the two stick choices. Keys
+reach the game through selected upstream PR #405 and controller buttons
+through framework patch 0055 (tree `92daff11db35662e302646441bbc91e1dc541edc`,
+[UPSTREAM](UPSTREAM.md) item 57). A retail run confirmed the keyboard
+bindings
+([FINDINGS](FINDINGS.md#2026-12-12-launcher-controls-reach-the-game));
+controller remapping is synthetic-tested only.
+
 xboxrecomp v0.18.0 was released on 2026-11-20. The rebase preserves #286's
 RAM-mirror names in the external DSP. Its cached translation fallback remains
 for low image/stack names, which are not aliased, and for all low names when

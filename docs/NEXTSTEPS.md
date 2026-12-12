@@ -4,13 +4,15 @@ The rendering architecture is in [RENDERING.md](RENDERING.md),
 the performance plan is in [PERFPLAN.md](PERFPLAN.md), measured
 results are in [FINDINGS.md](FINDINGS.md), and framework work is
 tracked in [UPSTREAM.md](UPSTREAM.md). The current framework pin is xboxrecomp
-v0.19.0 at `e71693bb389e604cefd2f39dc35cc18b1a8ff5c2` with 48 local patches
-and no separate selected upstream commits. Its reconstructed tree is
-`84405d8b4ed6ad46c633ba8d1c12283b1d7cf929`: the rebase's tree
-`9575e4dbf5a410d0553bb2a40f35268203062118` plus patch 0053, which makes the
-CPU path's clears honour the clear rectangle, and patch 0054, which corrects
-the EEPROM defaults comment (comment only; tree with 0053 alone was
-`85ee9c13ddcf51b14453e795ad62e3e18a988505`). The 2026-12-11 rebase retired
+v0.19.0 at `e71693bb389e604cefd2f39dc35cc18b1a8ff5c2` with 49 local patches
+and one selected upstream commit, open PR #405 (keyboard rebinding). Its
+reconstructed tree is `92daff11db35662e302646441bbc91e1dc541edc`: the
+rebase's tree `9575e4dbf5a410d0553bb2a40f35268203062118` plus patch 0053,
+which makes the CPU path's clears honour the clear rectangle; patch 0054,
+which corrects the EEPROM defaults comment; and, for the launchers' Controls
+tab (2026-12-12), #405 and patch 0055's controller remapping. The tree before
+the controls work was `84405d8b4ed6ad46c633ba8d1c12283b1d7cf929`, and with
+0053 alone `85ee9c13ddcf51b14453e795ad62e3e18a988505`. The 2026-12-11 rebase retired
 0037 (merged #371) and 0046 (replaced by #365's method runs), reduced 0019,
 adopted #368/#369's segment wrap and window handling in 0008, and added 0052
 to adapt the v0.19 fixtures. The experimental tutorial now uses #377's

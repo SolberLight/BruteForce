@@ -38,6 +38,18 @@ SETTINGS = (
         "en",
     ),
     Setting(
+        "pad_left_stick", "Controls", "Controller: game's left stick",
+        "Which of your controller's sticks moves the game's left stick.",
+        (("left", "Left stick (default)"), ("right", "Right stick"), ("none", "Not used")),
+        "left",
+    ),
+    Setting(
+        "pad_right_stick", "Controls", "Controller: game's right stick",
+        "Which of your controller's sticks moves the game's right stick.",
+        (("right", "Right stick (default)"), ("left", "Left stick"), ("none", "Not used")),
+        "right",
+    ),
+    Setting(
         "config", "Display", "Build configuration",
         "Use the configuration of the most recently built executable.",
         (("Release", "Release"), ("Debug", "Debug"), ("RelWithDebInfo", "RelWithDebInfo")),
@@ -144,8 +156,234 @@ BY_KEY = {setting.key: setting for setting in SETTINGS}
 TAB_NOTES = {
     "Game": "The game is 4:3, with black bars in a wider window. It has no "
             "widescreen setting of its own, and widescreen isn't available yet.",
+    "Controls": "The keyboard and a controller both play as player 1. Change gives a "
+                "control up to four keys or mouse buttons, taking them from any other "
+                "control. Mouse aiming is not available.",
 }
+
+# ---- controls ---------------------------------------------------------------
+#
+# The Xbox controller's controls by the framework's names (input_map.c), each
+# with its default keyboard keys and controller input. Keyboard keys reach the
+# game through RECOMP_KEY_<CONTROL> (xboxrecomp #405) and controller inputs
+# through RECOMP_PAD_MAP_<CONTROL> (patch 0055); both are passed only for
+# controls that differ from these defaults, which are the framework's own.
+# Several keys on one control are joined with "|", as RecompLauncher writes
+# them. The stick directions have keys only: a controller's sticks are routed
+# whole by pad_left_stick and pad_right_stick.
+
+@dataclass(frozen=True)
+class Control:
+    name: str
+    label: str
+    keys: str
+    pad: str | None
+
+
+CONTROLS = (
+    Control("a", "A", "Z", "A"),
+    Control("b", "B", "X", "B"),
+    Control("x", "X", "C", "X"),
+    Control("y", "Y", "V", "Y"),
+    Control("black", "Black", "E", "LB"),
+    Control("white", "White", "Q", "RB"),
+    Control("left_trigger", "Left trigger", "1", "LT"),
+    Control("right_trigger", "Right trigger", "3", "RT"),
+    Control("start", "Start", "Return", "Start"),
+    Control("back", "Back", "Backspace", "Back"),
+    Control("dpad_up", "D-pad up", "Up", "D-Pad Up"),
+    Control("dpad_down", "D-pad down", "Down", "D-Pad Down"),
+    Control("dpad_left", "D-pad left", "Left", "D-Pad Left"),
+    Control("dpad_right", "D-pad right", "Right", "D-Pad Right"),
+    Control("left_thumb", "Left stick click", "Shift", "LS"),
+    Control("right_thumb", "Right stick click", "Ctrl", "RS"),
+    Control("left_stick_up", "Left stick up", "W|Numpad8", None),
+    Control("left_stick_down", "Left stick down", "S|Numpad2", None),
+    Control("left_stick_left", "Left stick left", "A|Numpad4", None),
+    Control("left_stick_right", "Left stick right", "D|Numpad6", None),
+    Control("right_stick_up", "Right stick up", "I", None),
+    Control("right_stick_down", "Right stick down", "K", None),
+    Control("right_stick_left", "Right stick left", "J", None),
+    Control("right_stick_right", "Right stick right", "L", None),
+)
+KEYS_PER_CONTROL = 4            # INPUT_BINDINGS_PER_CONTROL
+KEY_SEPARATOR = "|"
+BINDING_DEFAULTS = {f"key_{c.name}": c.keys for c in CONTROLS}
+BINDING_DEFAULTS.update({f"pad_{c.name}": c.pad for c in CONTROLS if c.pad})
+
+
+def _squash(name):
+    return "".join(ch for ch in name.lower() if ch not in " -_")
+
+
+# The framework's key names (input_map.c's k_keys, and the generated ones).
+FRAMEWORK_KEYS = frozenset(
+    [chr(c) for c in range(ord("a"), ord("z") + 1)]
+    + [str(d) for d in range(10)]
+    + [f"f{n}" for n in range(1, 13)]
+    + [f"numpad{n}" for n in range(10)]
+    + """mouse1 mouse2 mouse3 mouse4 mouse5 backspace tab enter shift ctrl alt
+    pause capslock escape space pageup pagedown end home left up right down
+    insert delete numpadmultiply numpadadd numpadsubtract numpaddecimal
+    numpaddivide lshift rshift lctrl rctrl lalt ralt semicolon equals comma
+    minus period slash grave leftbracket backslash rightbracket quote""".split()
+)
+# Other names for those keys, squashed: RecompLauncher's (Return, Mouse Left,
+# Page Up) and common spellings.
+_KEY_ALIASES = {
+    "return": "enter", "esc": "escape", "control": "ctrl", "ctl": "ctrl",
+    "spacebar": "space", "del": "delete", "ins": "insert",
+    "pgup": "pageup", "pgdn": "pagedown",
+    "arrowup": "up", "uparrow": "up", "arrowdown": "down", "downarrow": "down",
+    "arrowleft": "left", "leftarrow": "left", "arrowright": "right", "rightarrow": "right",
+    "mouseleft": "mouse1", "lmb": "mouse1", "leftmouse": "mouse1", "leftclick": "mouse1",
+    "mouseright": "mouse2", "rmb": "mouse2", "rightmouse": "mouse2", "rightclick": "mouse2",
+    "mousemiddle": "mouse3", "mmb": "mouse3", "middlemouse": "mouse3", "middleclick": "mouse3",
+    "mouseback": "mouse4", "xbutton1": "mouse4", "mousex1": "mouse4",
+    "mouseforward": "mouse5", "xbutton2": "mouse5", "mousex2": "mouse5",
+    "leftshift": "lshift", "rightshift": "rshift", "leftctrl": "lctrl", "rightctrl": "rctrl",
+    "leftalt": "lalt", "rightalt": "ralt",
+}
+# How the launcher writes a key: RecompLauncher's name where it has one.
+_KEY_DISPLAY = {
+    "enter": "Return", "pageup": "Page Up", "pagedown": "Page Down", "capslock": "Caps Lock",
+    "mouse1": "Mouse Left", "mouse2": "Mouse Right", "mouse3": "Mouse Middle",
+    "mouse4": "Mouse 4", "mouse5": "Mouse 5",
+    "lshift": "LShift", "rshift": "RShift", "lctrl": "LCtrl", "rctrl": "RCtrl",
+    "lalt": "LAlt", "ralt": "RAlt", "leftbracket": "LeftBracket", "rightbracket": "RightBracket",
+}
+# The Windows virtual-key code each key reports, for capturing a key press
+# (Tk's keycode on Windows) and for the framework's key table.
+KEY_FROM_VK = {
+    **{0x41 + i: chr(ord("a") + i) for i in range(26)},
+    **{0x30 + d: str(d) for d in range(10)},
+    **{0x70 + n: f"f{n + 1}" for n in range(12)},
+    **{0x60 + n: f"numpad{n}" for n in range(10)},
+    0x6A: "numpadmultiply", 0x6B: "numpadadd", 0x6D: "numpadsubtract",
+    0x6E: "numpaddecimal", 0x6F: "numpaddivide",
+    0x08: "backspace", 0x09: "tab", 0x0D: "enter", 0x10: "shift", 0x11: "ctrl", 0x12: "alt",
+    0x13: "pause", 0x14: "capslock", 0x1B: "escape", 0x20: "space",
+    0x21: "pageup", 0x22: "pagedown", 0x23: "end", 0x24: "home",
+    0x25: "left", 0x26: "up", 0x27: "right", 0x28: "down", 0x2D: "insert", 0x2E: "delete",
+    0xA0: "lshift", 0xA1: "rshift", 0xA2: "lctrl", 0xA3: "rctrl", 0xA4: "lalt", 0xA5: "ralt",
+    0xBA: "semicolon", 0xBB: "equals", 0xBC: "comma", 0xBD: "minus", 0xBE: "period",
+    0xBF: "slash", 0xC0: "grave", 0xDB: "leftbracket", 0xDC: "backslash",
+    0xDD: "rightbracket", 0xDE: "quote",
+}
+# Tk's mouse buttons on Windows: 1 left, 2 middle, 3 right.
+KEY_FROM_TK_BUTTON = {1: "mouse1", 2: "mouse3", 3: "mouse2"}
+
+
+def framework_key(name):
+    """The framework's name for a key name the launcher or RecompLauncher wrote, or None."""
+    squashed = _squash(name)
+    squashed = _KEY_ALIASES.get(squashed, squashed)
+    return squashed if squashed in FRAMEWORK_KEYS else None
+
+
+def display_key(key):
+    """How the launcher writes one of the framework's keys."""
+    if key in _KEY_DISPLAY:
+        return _KEY_DISPLAY[key]
+    if len(key) == 1 or key[0] == "f" and key[1:].isdigit():
+        return key.upper()
+    return key[0].upper() + key[1:]
+
+
+def split_keys(text):
+    return [part.strip() for part in text.split(KEY_SEPARATOR) if part.strip()]
+
+
+# Controller inputs, as RecompLauncher names them, to the framework's positional
+# sources (input_map.c): A is the bottom face button, LB the left shoulder.
+PAD_SOURCES = {
+    "A": "south", "B": "east", "X": "west", "Y": "north",
+    "LB": "left_shoulder", "RB": "right_shoulder", "LT": "left_trigger", "RT": "right_trigger",
+    "LS": "left_stick_click", "RS": "right_stick_click", "Back": "back", "Start": "start",
+    "D-Pad Up": "dpad_up", "D-Pad Down": "dpad_down",
+    "D-Pad Left": "dpad_left", "D-Pad Right": "dpad_right",
+    "Left Stick Up": "left_stick_up", "Left Stick Down": "left_stick_down",
+    "Left Stick Left": "left_stick_left", "Left Stick Right": "left_stick_right",
+    "Right Stick Up": "right_stick_up", "Right Stick Down": "right_stick_down",
+    "Right Stick Left": "right_stick_left", "Right Stick Right": "right_stick_right",
+}
+PAD_NONE_LABEL = "Not used"
+_PAD_ALIASES = {
+    **{_squash(name): name for name in PAD_SOURCES},
+    "cross": "A", "circle": "B", "square": "X", "triangle": "Y",
+    "l1": "LB", "r1": "RB", "l2": "LT", "r2": "RT", "l3": "LS", "r3": "RS",
+    "select": "Back", "view": "Back", "share": "Back", "create": "Back",
+    "options": "Start", "menu": "Start",
+}
+
+
+def pad_source(name):
+    """The framework source for a controller input name, "none" for an empty
+    one, or None for a name that is not a controller input."""
+    if not name.strip() or _squash(name) in (_squash(PAD_NONE_LABEL), "none"):
+        return "none"
+    canonical = _PAD_ALIASES.get(_squash(name))
+    return PAD_SOURCES[canonical] if canonical else None
+
+
+def controls_environment(settings):
+    """The RECOMP_KEY_* and RECOMP_PAD_MAP_* variables for the controls that
+    differ from the defaults, and a warning for each name that was not used."""
+    env, warnings = {}, []
+    for control in CONTROLS:
+        names = split_keys(settings[f"key_{control.name}"])
+        keys = []
+        for name in names:
+            key = framework_key(name)
+            if key is None:
+                warnings.append(f"{control.label}: the key {name!r} is not one the game can read")
+            elif key not in keys:
+                keys.append(key)
+        if len(keys) > KEYS_PER_CONTROL:
+            warnings.append(f"{control.label}: only the first {KEYS_PER_CONTROL} keys are used")
+            keys = keys[:KEYS_PER_CONTROL]
+        default = [framework_key(name) for name in split_keys(control.keys)]
+        if keys != default or len(names) != len(keys):
+            env[f"RECOMP_KEY_{control.name.upper()}"] = ", ".join(keys) or "none"
+        if control.pad:
+            value = settings[f"pad_{control.name}"]
+            source = pad_source(value)
+            if source is None:
+                warnings.append(
+                    f"{control.label}: {value!r} is not a controller input; it keeps {control.pad}"
+                )
+            elif source != PAD_SOURCES[control.pad]:
+                env[f"RECOMP_PAD_MAP_{control.name.upper()}"] = source
+    for stick in ("left", "right"):
+        if settings[f"pad_{stick}_stick"] != BY_KEY[f"pad_{stick}_stick"].default:
+            env[f"RECOMP_PAD_MAP_{stick.upper()}_STICK"] = settings[f"pad_{stick}_stick"]
+    return env, warnings
+
+
+def describe_keys(text):
+    return ", ".join(split_keys(text)) or "Not set"
+
+
+def pad_label(value):
+    """The controller input as the Controls tab shows it."""
+    if pad_source(value) == "none":
+        return PAD_NONE_LABEL
+    return _PAD_ALIASES.get(_squash(value), value)
+
+
+def pad_value(label):
+    return "" if label == PAD_NONE_LABEL else label
+
+
+def _managed_input_variable(key):
+    key = key.upper()
+    if key.startswith("RECOMP_PAD_MAP_"):
+        return True
+    return key.startswith("RECOMP_KEY_") and key[11:].lower() in {c.name for c in CONTROLS}
+
+
 DEFAULTS = {setting.key: setting.default for setting in SETTINGS}
+DEFAULTS.update(BINDING_DEFAULTS)
 
 
 class LauncherError(ValueError):
@@ -162,11 +400,18 @@ def settings_path(env=None):
 def validate_settings(values):
     if not isinstance(values, dict):
         raise LauncherError("Settings must be a JSON object")
-    unknown = set(values) - set(BY_KEY)
+    unknown = set(values) - set(BY_KEY) - set(BINDING_DEFAULTS)
     if unknown:
         raise LauncherError(f"Unknown settings: {', '.join(sorted(unknown))}")
     result = DEFAULTS.copy()
     for key, value in values.items():
+        if key in BINDING_DEFAULTS:
+            # Free text, as RecompLauncher writes it; a name the game cannot
+            # read is reported in the log when the game starts.
+            if not isinstance(value, str) or len(value) > 200:
+                raise LauncherError(f"Invalid value for {key}: {value!r}")
+            result[key] = value
+            continue
         if not isinstance(value, str) or value not in dict(BY_KEY[key].choices):
             raise LauncherError(f"Invalid value for {key}: {value!r}")
         result[key] = value
@@ -239,6 +484,12 @@ def game_environment(values, base_env=None):
         for key in tuple(env):
             if key.upper() == "RECOMP_GPU_OUTPUT":
                 del env[key]
+    # The Controls tab decides every control it lists: a variable inherited
+    # from the environment for one of them would apply over the defaults.
+    for key in tuple(env):
+        if _managed_input_variable(key):
+            del env[key]
+    env.update(controls_environment(settings)[0])
     if settings["program_near_zero"] != "inherit":
         if settings["program_near_zero"] in ("1", "hud") and env.get(
             "RECOMP_CLIP_NEAR_Z", ""
@@ -264,6 +515,8 @@ def start_game(values, base_env=None, log_path=None):
         log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open(log_mode, encoding="utf-8") as log:
         log.write("Brute Force launcher: game stdout and stderr\n")
+        for warning in controls_environment(settings)[1]:
+            log.write(f"Brute Force launcher: controls: {warning}\n")
         log.flush()
         process = subprocess.Popen(
             command, cwd=boot_dir, env=env, stdin=subprocess.DEVNULL,
@@ -271,6 +524,85 @@ def start_game(values, base_env=None, log_path=None):
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     return process, log_path
+
+
+class KeyDialog:
+    """Asks for a control's keys: up to four key presses or mouse clicks in
+    the box. The first press replaces the keys the control had."""
+
+    def __init__(self, parent, control, current):
+        self.result = None
+        self.keys = [name for name in split_keys(current)]
+        self.fresh = True
+        self.window = window = tk.Toplevel(parent)
+        window.title(f"Keys for {control.label}")
+        window.transient(parent)
+        window.resizable(False, False)
+        body = ttk.Frame(window, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(
+            body, wraplength=360,
+            text=f"Press up to {KEYS_PER_CONTROL} keys for {control.label}, or click a mouse "
+                 "button inside the box. The first press replaces the current keys.",
+        ).pack(anchor="w")
+        self.shown = tk.StringVar(value=describe_keys(current))
+        self.box = tk.Label(
+            body, textvariable=self.shown, relief="sunken", width=40, height=3,
+            takefocus=1, background="white",
+        )
+        self.box.pack(fill="x", pady=8)
+        self.note = ttk.Label(body, text="")
+        self.note.pack(anchor="w")
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(8, 0))
+        # Buttons take no focus, so Space and Return reach the box as keys.
+        ttk.Button(buttons, text="Clear", command=self.clear, takefocus=0).pack(side="left")
+        ttk.Button(buttons, text="Cancel", command=self.cancel, takefocus=0).pack(side="right")
+        ttk.Button(buttons, text="OK", command=self.ok, takefocus=0).pack(side="right", padx=8)
+        self.box.bind("<KeyPress>", self.on_key)
+        self.box.bind("<ButtonPress>", self.on_button)
+        window.protocol("WM_DELETE_WINDOW", self.cancel)
+        self.box.focus_set()
+        try:
+            window.grab_set()
+        except tk.TclError:
+            pass                        # not viewable yet (a test); the dialog still works
+
+    def on_key(self, event):
+        self.press(KEY_FROM_VK.get(event.keycode))
+        return "break"                  # not Tab traversal, not Alt menus
+
+    def on_button(self, event):
+        self.box.focus_set()
+        self.press(KEY_FROM_TK_BUTTON.get(event.num))
+        return "break"
+
+    def press(self, key):
+        if key is None:
+            self.note.configure(text="The game can't read that key.")
+            return
+        if self.fresh:
+            self.keys, self.fresh = [], False
+        name = display_key(key)
+        if any(framework_key(k) == key for k in self.keys):
+            return
+        if len(self.keys) >= KEYS_PER_CONTROL:
+            self.note.configure(text=f"At most {KEYS_PER_CONTROL} keys; press Clear to start again.")
+            return
+        self.keys.append(name)
+        self.note.configure(text="")
+        self.shown.set(describe_keys(KEY_SEPARATOR.join(self.keys)))
+
+    def clear(self):
+        self.keys, self.fresh = [], False
+        self.shown.set(describe_keys(""))
+
+    def ok(self):
+        self.result = list(self.keys)
+        self.window.destroy()
+
+    def cancel(self):
+        self.window.destroy()
 
 
 class Launcher:
@@ -283,6 +615,11 @@ class Launcher:
         self.log_path = None
         self.variables = {}
         self.boxes = {}
+        self.key_values = {}        # key_<control>: its keys as saved ("W|Numpad8")
+        self.key_labels = {}        # key_<control>: the keys as shown
+        self.key_buttons = {}
+        self.pad_variables = {}     # pad_<control>: the controller input shown
+        self.pad_boxes = {}
         settings = validate_settings(values)
 
         root.title("Brute Force Launcher")
@@ -303,7 +640,7 @@ class Launcher:
         notebook.pack(fill="both", expand=True, padx=12, pady=8)
         frames = {}
         rows = {}
-        for tab in ("Game", "Display", "Audio", "Graphics", "Experimental"):
+        for tab in ("Game", "Controls", "Display", "Audio", "Graphics", "Experimental"):
             frame = ttk.Frame(notebook, padding=12)
             frame.columnconfigure(0, weight=1)
             notebook.add(frame, text=tab)
@@ -321,6 +658,8 @@ class Launcher:
             labels = dict(setting.choices)
             variable = tk.StringVar(value=labels[settings[setting.key]])
             self.variables[setting.key] = variable
+            if setting.tab == "Controls":
+                continue                # rows of the bindings table (build_controls)
             ttk.Label(frame, text=setting.label).grid(row=row, column=0, sticky="w", pady=(5, 0))
             box = ttk.Combobox(
                 frame, textvariable=variable, values=list(labels.values()),
@@ -333,9 +672,11 @@ class Launcher:
             self.boxes[setting.key] = box
             rows[setting.tab] += 2
         self.boxes["renderer"].bind("<<ComboboxSelected>>", self.refresh)
+        self.build_controls(frames["Controls"], rows["Controls"], settings)
 
+        # Footer and status are packed before the notebook, so a tall tab
+        # cannot push the Play button out of the window.
         footer = ttk.Frame(root, padding=(12, 4, 12, 12))
-        footer.pack(fill="x")
         ttk.Button(footer, text="Restore defaults", command=self.defaults).pack(side="left")
         ttk.Button(footer, text="Save settings", command=self.save).pack(side="left", padx=8)
         self.log_button = ttk.Button(footer, text="Open last log", command=self.open_log, state="disabled")
@@ -343,8 +684,113 @@ class Launcher:
         self.play_button = ttk.Button(footer, text="Play", command=self.play)
         self.play_button.pack(side="right")
         self.status = ttk.Label(root, text="Settings are saved when you press Play.", padding=(12, 0, 12, 6))
-        self.status.pack(fill="x")
+        self.status.pack(fill="x", side="bottom", before=notebook)
+        footer.pack(fill="x", side="bottom", before=notebook)
         self.refresh()
+
+    def build_controls(self, frame, row, settings):
+        """The bindings table: each control's keys and controller input."""
+        frame.rowconfigure(row, weight=1)
+        outer = ttk.Frame(frame)
+        outer.grid(row=row, column=0, columnspan=2, sticky="nsew", pady=(8, 0))
+        outer.columnconfigure(0, weight=1)
+        outer.rowconfigure(0, weight=1)
+        canvas = tk.Canvas(outer, highlightthickness=0, height=200)
+        bar = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        table = ttk.Frame(canvas)
+        table.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=table, anchor="nw")
+        canvas.configure(yscrollcommand=bar.set)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        bar.grid(row=0, column=1, sticky="ns")
+
+        def wheel(event):
+            canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+        canvas.bind("<Enter>", lambda _e: canvas.bind_all("<MouseWheel>", wheel))
+        canvas.bind("<Leave>", lambda _e: canvas.unbind_all("<MouseWheel>"))
+
+        for column, text in enumerate(("Xbox control", "Keyboard and mouse", "", "Controller")):
+            ttk.Label(table, text=text, font=("Segoe UI", 9, "bold")).grid(
+                row=0, column=column, sticky="w", padx=(0, 12), pady=(0, 4)
+            )
+        pad_labels = [PAD_NONE_LABEL, *PAD_SOURCES]
+        for index, control in enumerate(CONTROLS, start=1):
+            ttk.Label(table, text=control.label).grid(row=index, column=0, sticky="w", padx=(0, 12))
+            key = f"key_{control.name}"
+            self.key_values[key] = settings[key]
+            self.key_labels[key] = tk.StringVar(value=describe_keys(settings[key]))
+            ttk.Label(table, textvariable=self.key_labels[key], width=22).grid(
+                row=index, column=1, sticky="w", padx=(0, 6)
+            )
+            button = ttk.Button(table, text="Change...", command=lambda c=control: self.change_keys(c))
+            button.grid(row=index, column=2, sticky="w", padx=(0, 12), pady=1)
+            self.key_buttons[key] = button
+            if control.pad:
+                pad = f"pad_{control.name}"
+                self.pad_variables[pad] = tk.StringVar(value=pad_label(settings[pad]))
+                box = ttk.Combobox(
+                    table, textvariable=self.pad_variables[pad], values=pad_labels,
+                    state="readonly", width=18,
+                )
+                box.grid(row=index, column=3, sticky="w")
+                self.pad_boxes[pad] = box
+        # The sticks of a controller are routed whole, at the end of the table.
+        for index, setting in enumerate(
+                (s for s in SETTINGS if s.tab == "Controls"), start=len(CONTROLS) + 1):
+            ttk.Label(table, text=setting.label.removeprefix("Controller: ").capitalize()).grid(
+                row=index, column=0, columnspan=3, sticky="w", pady=(6 if index == len(CONTROLS) + 1 else 0, 0)
+            )
+            box = ttk.Combobox(
+                table, textvariable=self.variables[setting.key],
+                values=[label for _, label in setting.choices], state="readonly", width=18,
+            )
+            box.grid(row=index, column=3, sticky="w", pady=(6 if index == len(CONTROLS) + 1 else 0, 0))
+            self.boxes[setting.key] = box
+        table.update_idletasks()
+        canvas.configure(width=table.winfo_reqwidth())
+        ttk.Button(frame, text="Reset controls", command=self.reset_controls).grid(
+            row=row + 1, column=0, sticky="w", pady=(8, 0)
+        )
+
+    def change_keys(self, control):
+        dialog = KeyDialog(self.root, control, self.key_values[f"key_{control.name}"])
+        self.root.wait_window(dialog.window)
+        if dialog.result is not None:
+            self.assign_keys(control, dialog.result)
+
+    def assign_keys(self, control, names):
+        """Give a control these keys, taking them off any other control."""
+        chosen = {framework_key(name) for name in names} - {None}
+        taken = []
+        for other in CONTROLS:
+            if other is control:
+                continue
+            key = f"key_{other.name}"
+            before = split_keys(self.key_values[key])
+            kept = [name for name in before if framework_key(name) not in chosen]
+            if kept != before:
+                taken.append(other.label)
+                self.set_keys(other, kept)
+        self.set_keys(control, names)
+        message = f"{control.label}: {describe_keys(KEY_SEPARATOR.join(names))}."
+        if taken:
+            message += f" Taken from {', '.join(taken)}."
+        self.status.configure(text=message)
+
+    def set_keys(self, control, names):
+        key = f"key_{control.name}"
+        self.key_values[key] = KEY_SEPARATOR.join(names)
+        self.key_labels[key].set(describe_keys(self.key_values[key]))
+
+    def reset_controls(self, announce=True):
+        for control in CONTROLS:
+            self.set_keys(control, split_keys(control.keys))
+            if control.pad:
+                self.pad_variables[f"pad_{control.name}"].set(pad_label(control.pad))
+        for stick in ("pad_left_stick", "pad_right_stick"):
+            self.variables[stick].set(dict(BY_KEY[stick].choices)[BY_KEY[stick].default])
+        if announce:
+            self.status.configure(text="Controls reset; save them or press Play.")
 
     def current_settings(self):
         result = {}
@@ -354,6 +800,9 @@ class Launcher:
             if label not in values:
                 raise LauncherError(f"Invalid selection for {setting.label}: {label!r}")
             result[setting.key] = values[label]
+        result.update(self.key_values)
+        for pad, variable in self.pad_variables.items():
+            result[pad] = pad_value(variable.get())
         return validate_settings(result)
 
     def refresh(self, _event=None):
@@ -365,6 +814,7 @@ class Launcher:
     def defaults(self):
         for setting in SETTINGS:
             self.variables[setting.key].set(dict(setting.choices)[setting.default])
+        self.reset_controls(announce=False)
         self.refresh()
         self.status.configure(text="Defaults restored; save them or press Play.")
 

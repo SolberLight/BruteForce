@@ -98,6 +98,12 @@ before pressing Play.
   stretched. Widescreen (Hor+) rendering is not available yet. The game
   has no widescreen setting of its own, so there is no aspect-ratio choice
   in the launcher; the Game tab notes this.
+- **Controls** (Controls tab): the keys, up to four per control, and the
+  controller button for each Xbox control, and which of your controller's
+  sticks moves each of the game's. The keyboard and a controller play
+  together as player 1. RecompLauncher shows the same choices as Keyboard &
+  Mouse and Controller lists. Mouse aiming is not available, and controller
+  remapping has not yet been tried with a controller attached.
 - **Window and display** (Display tab): windowed or borderless fullscreen,
   window size, sharp (point) or smooth (linear) scaling, and VSync.
   Alt+Enter or F11 toggles fullscreen while playing. These change how the

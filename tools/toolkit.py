@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLKIT_DIR = ROOT / ".deps" / "xboxrecomp"
 TOOLKIT_URL = "https://github.com/sp00nznet/xboxrecomp.git"
 TOOLKIT_BASE = "e71693bb389e604cefd2f39dc35cc18b1a8ff5c2"
-TOOLKIT_TREE = "84405d8b4ed6ad46c633ba8d1c12283b1d7cf929"
+TOOLKIT_TREE = "92daff11db35662e302646441bbc91e1dc541edc"
 LOCAL_PATCHES = (
     ROOT / "patches" / "xboxrecomp" / "0002-model-wbinvd.patch",
     ROOT / "patches" / "xboxrecomp" / "0003-synchronize-semaphore-target.patch",
@@ -63,10 +63,14 @@ LOCAL_PATCHES = (
     ROOT / "patches" / "xboxrecomp" / "0052-adapt-v019-fixtures.patch",
     ROOT / "patches" / "xboxrecomp" / "0053-cpu-clear-rect.patch",
     ROOT / "patches" / "xboxrecomp" / "0054-eeprom-defaults-comment.patch",
+    ROOT / "patches" / "xboxrecomp" / "0055-pad-remap.patch",
 )
 
 # v0.19.0 includes #371 and #365, which retired local patches 0037 and 0046.
-PATCH_COMMITS = ()
+PATCH_COMMITS = (
+    # #405: keyboard rebinding (RECOMP_KEY_*), port layouts, walk key.
+    "1b44320ed6456d0e8229522f8663c38a14a89663",
+)
 
 
 class ToolkitError(Exception):

@@ -1,5 +1,5 @@
 diff --git a/docs/runtime/environment-variables.md b/docs/runtime/environment-variables.md
-index 0ea48b3..d0ec950 100644
+index 6ee8991..6a6207b 100644
 --- a/docs/runtime/environment-variables.md
 +++ b/docs/runtime/environment-variables.md
 @@ -125,6 +125,7 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
@@ -144,7 +144,7 @@ index 0000000..121763b
 +
 +#endif
 diff --git a/src/video/fb_present.c b/src/video/fb_present.c
-index 73ab6e9..4d93080 100644
+index adb053c..85ddb56 100644
 --- a/src/video/fb_present.c
 +++ b/src/video/fb_present.c
 @@ -40,6 +40,7 @@
@@ -163,9 +163,9 @@ index 73ab6e9..4d93080 100644
  static uint32_t      s_fb_va, s_fb_pitch, s_fb_width = 640, s_fb_height = 480;
  static uint32_t     *s_rgb;           /* converted 32-bit copy for GDI */
  
-@@ -427,8 +429,15 @@ static LRESULT CALLBACK fb_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
-     if (m == WM_SYSKEYDOWN && w == VK_RETURN)
-         return 0;                       /* auto-repeat of Alt+Enter */
+@@ -438,8 +440,15 @@ static LRESULT CALLBACK fb_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
+             return 0;
+     }
      switch (m) {
 +    case WM_ACTIVATE:
 +    case WM_ACTIVATEAPP:
@@ -179,7 +179,7 @@ index 73ab6e9..4d93080 100644
          /* Closing the window ends the run. Only stopping this thread left
           * every other one running -- audio played on, and the process had
           * to be ended from Task Manager. The guest has no exit path of its
-@@ -759,6 +768,7 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+@@ -770,6 +779,7 @@ static DWORD WINAPI fb_thread(LPVOID unused)
      const char *capture_path = getenv("RECOMP_PRESENTER_CAPTURE");
  
      (void)unused;
@@ -187,7 +187,7 @@ index 73ab6e9..4d93080 100644
  
      {
          WNDCLASSA wc;
-@@ -846,8 +856,9 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+@@ -857,8 +867,9 @@ static DWORD WINAPI fb_thread(LPVOID unused)
              TranslateMessage(&msg);
              DispatchMessageA(&msg);
          }
@@ -198,7 +198,7 @@ index 73ab6e9..4d93080 100644
          if (s_capture.active) {
              AcquireSRWLockShared(&s_fb_config_lock);
              capture_va = s_fb_va;
-@@ -935,6 +946,7 @@ static DWORD WINAPI fb_thread(LPVOID unused)
+@@ -946,6 +957,7 @@ static DWORD WINAPI fb_thread(LPVOID unused)
              Sleep(16);                  /* D3D11's Present waited for vsync */
      }
  

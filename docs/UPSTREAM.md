@@ -588,6 +588,16 @@ local proposal.
 | [#299](https://github.com/sp00nznet/xboxrecomp/pull/299) | Describe generated `RECOMP_UNIMPL` runtime calls accurately. | Merged in v0.17.0 | No local patch was needed. |
 | [#300](https://github.com/sp00nznet/xboxrecomp/pull/300) | Synchronize Windows framebuffer publication and snapshots. | Merged in v0.17.0 | Local patch 0005 was removed. |
 
+## Selected upstream pull requests
+
+[toolkit.py](../tools/toolkit.py) cherry-picks these open pull requests onto
+the v0.19.0 base before the local patches. Each is used as filed; this
+project has not commented on or amended it.
+
+| PR | Purpose | Pinned commit | Status checked 2026-12-12 |
+| --- | --- | --- | --- |
+| [#405](https://github.com/sp00nznet/xboxrecomp/pull/405) (moff3tt) | Keyboard rebinding: `RECOMP_KEY_<CONTROL>`, port layouts, a walk key, round diagonals; the Win32 window ignores `SC_KEYMENU` while the keyboard is a pad. | `1b44320ed6456d0e8229522f8663c38a14a89663` | Open, mergeable, one commit on v0.19.0. Selected 2026-12-12 for the launchers' Controls tab. Its `input_keyboard` checks and the frozen `input_keyboard_map` resolver pass on the combined tree. Patch 0039's `fb_present.c` hunk had its context refreshed to apply after it (same added lines). A retail smoke with `RECOMP_KEY_TRACE=1` printed the launcher's bindings, including a key moved off its default control. |
+
 ## Previously selected, now in the v0.18 base
 
 These are existing upstream pull requests, not new proposals. Their commits
@@ -3073,6 +3083,51 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     line. Request explicit user approval before any issue, pull request or
     comment.
     *Status:* local framework patch; fixture passes. Not filed.
+
+57. **Remap a host controller's buttons (`RECOMP_PAD_MAP_*`).**
+    *Problem:* merged #203 added pad-remapping rules to `input_map.c`
+    (`xbox_InputMap_PadMap`), but no backend uses them: XInput and SDL turn a
+    pad into the Xbox pad it is shaped like, with no way for a player or
+    launcher to move a button. #405 (selected above) makes the keyboard
+    rebindable; a controller has no equivalent.
+    *Evidence:* `xinput_device.c` on v0.19.0 copies XInput's and SDL's
+    controls straight into `XBOX_GAMEPAD`; `PadMap` and `PadMapDefaults` have
+    no caller outside `tests/input_map`. Requested by the user for both
+    launchers' Controls tabs (2026-12-12).
+    *Change:* [0055-pad-remap.patch](../patches/xboxrecomp/0055-pad-remap.patch)
+    adds `src/input/pad_remap.c`. `RECOMP_PAD_MAP_<CONTROL>=<source>` for the
+    sixteen pad controls takes `input_map`'s positional source names
+    (`south`, `east`, `left_shoulder`, `left_trigger`, `left_stick_up` ... or
+    `none`); `RECOMP_PAD_MAP_LEFT_STICK` and `_RIGHT_STICK` take `left`,
+    `right` or `none`. Both backends apply it to every port's pad after their
+    identity translation and before the port-0 keyboard merge. It runs
+    `PadMap` for buttons and triggers with no deadzone and no trigger
+    threshold, but copies the sticks as read: `ApplyStick` rescales radially
+    even at a 0% deadzone, which moves the corners of a square stick range.
+    Unset, it is not called. An unknown name is reported once on stderr and
+    leaves its control alone. Generic, opt-in, no title knowledge; documented
+    in `src/input/README.md` and the environment-variable table.
+    *Tests:* new `tests/input_pad_remap` (Windows MSVC, also clean at `/W4
+    /WX`): with nothing set the remap is inactive, and the identity mapping
+    returns every `wButtons` byte, both face-button values, all 256 values of
+    each trigger and an 81-point stick grid including -32768 unchanged; A/B
+    swap with blanks and case; a trigger and a stick direction as buttons at
+    half travel; a button as a trigger; stick swap and `none`; rejected
+    values. Replacing the stick passthrough with `PadMap`'s rescale fails the
+    grid. `input_keyboard`, `input_keyboard_map` and `input_map` still pass;
+    `xbox_input` builds without warnings. Not covered: SDL (POSIX) and a real
+    controller. The retail smoke had no controller attached, so no
+    `[PAD] remapped` line was produced.
+    *Overlap:* checked 2026-12-12. Open and merged PRs mentioning input,
+    bindings, remapping, keyboard, mouse or controllers: #405 (keyboard only,
+    selected), #406 (MKB fixes), #203 (the mapping rules this uses), #305 and
+    #191 (SDL backends). None wires `PadMap` into a backend. No upstream
+    interaction was performed.
+    *Before filing:* decide whether upstream wants per-port maps and whether
+    `PadMap` should gain a no-rescale stick mode instead of the passthrough;
+    run the fixture on POSIX and check a real controller. Request explicit
+    user approval before any issue, pull request or comment.
+    *Status:* local framework patch; synthetic validation passes. Not filed.
 
 ### Open upstream work to select or coordinate with
 

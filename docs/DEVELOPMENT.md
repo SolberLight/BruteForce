@@ -249,6 +249,21 @@ and is left untouched; `NtClose` accepts the link handle; and each call pops
 its stdcall arguments. The previous query answered `\Device\CdRom0` for every
 link, so the recorded-target check fails without the patch.
 
+`input_pad_remap` (patch 0055) checks `RECOMP_PAD_MAP_*` with no controller.
+With nothing set the remap is inactive, and the identity mapping returns
+every `wButtons` byte, both face-button values, every trigger value and an
+81-point stick grid (including -32768) unchanged. It then covers an A/B swap,
+a trigger and a stick direction as buttons at half travel, a button as a
+trigger, swapped and unused sticks, and rejected names. Using the mapping
+rules' radial stick rescale instead of passing the sticks through fails the
+grid. `input_keyboard` includes selected PR #405's rebinding checks
+(`RECOMP_KEY_*`, layouts, walk, round diagonals), and `input_keyboard_map`
+compares the default key map with a frozen copy of the original resolver.
+The launchers' side is in `tests\test_launcher.py`: the controls environment
+for launcher and RecompLauncher key and button names, name round trips, the
+Controls tab's key moves and saving, and the manifest's Keyboard & Mouse and
+Controller bindings against the launcher's defaults.
+
 `nv2a_clear_rect` (patch 0053) drives the executor's CPU path with no back
 end. A clear with no rectangle sent still covers the whole clip. Letterbox
 bars cleared to colour 0 and depth 0 change colour and depth only inside each
@@ -305,6 +320,10 @@ rebuilt without game data:
 ```powershell
 $fixtures = @(
   "display_awake",
+  "input_pad_remap",
+  "input_keyboard",
+  "input_keyboard_map",
+  "input_map",
   "kernel_eeprom_settings",
   "kernel_zero_delay",
   "kernel_symlink_query",
