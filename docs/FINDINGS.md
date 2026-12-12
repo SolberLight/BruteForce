@@ -10,6 +10,49 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-02 per-flip colour readback cost, Vulkan and D3D11
+
+Measured to answer the readback-frequency question in
+[sp00nznet/xboxrecomp#380](https://github.com/sp00nznet/xboxrecomp/issues/380)
+and [#306](https://github.com/sp00nznet/xboxrecomp/issues/306). Executable
+`a8a997fedf69c0cca28718e751125874df16d7987467770f3f35e7112c1dff4d`, toolkit
+tree `3344142772e2fddaa43ad94026897c579330c771`, 12 raster threads, NVIDIA
+GeForce RTX 5070 for both APIs, 640x480 (Vulkan scale 1.000). Scripted
+`--scene movement`, legacy readiness, no profiler, alternating
+Vulkan/D3D11 for three runs each. Common switches:
+`RECOMP_GPU_ZPASS=async RECOMP_AUDIO=0 BRUTEFORCE_PERF_COUNTERS=1`; Vulkan
+adds `RECOMP_VULKAN_PRESENT=1`. Only counter intervals wholly inside each
+run's movement window are counted. Results are local under
+`analysis/bench/readback-306-20261202`.
+
+| Run | Contained flips | Readback ms/flip | Share of wall time |
+| --- | ---: | ---: | ---: |
+| Vulkan 1 | 600 | 7.619 | 22.08% |
+| D3D11 2 | 1,435 | 0.677 | about 3% |
+| Vulkan 3 | 1,200 | 12.529 | 39.26% |
+| D3D11 4 | 1,507 | 0.639 | about 3% |
+| Vulkan 5 | 900 | 8.801 | 26.19% |
+| D3D11 6 | 1,586 | 0.601 | about 3% |
+
+**Observation:** every Vulkan flip performed exactly one 1,228,800-byte
+readback. Vulkan's timed readback scope flushes recording, waits for the
+frame's submission, copies, converts and writes guest memory through checked
+writes, then snapshots the shadow. Nested submission waits (which also
+include waits outside readback) were 4.978, 10.102 and 6.176 ms/flip, so at
+least 2.4-2.6 ms/flip is non-wait readback work. The D3D11 figure comes from
+its periodic line rounded to 0.01 ms per interval and includes its
+coherent-surface fast path. Movement flip rates were 28.8-31.1 flips/s on
+Vulkan and 48.8-52.7 flips/s on D3D11 (flips, not distinct world frames; the
+campaign is unreviewed and exited with the benchmark's inconclusive status).
+
+**Hypothesis, not measured:** most Vulkan readback time is CPU/GPU
+serialization at the frame boundary rather than transfer cost, so on-demand
+or deferred readback would shift rather than remove much of it. Readback
+stays mandatory here for correctness (CPU/PVIDEO colour-surface writes, the
+pushbuffer-overlapping `0x80000000` range, unresolved colour-DMA base); this
+is attribution under instrumentation, not a production rate or permission to
+skip synchronization.
+
 ## 2026-11-29 player report: variable frame rate and exit crash
 
 A player reported frame rates that swung between 6 and 60 fps and attached a

@@ -835,7 +835,11 @@ for live backend switching is outside this workstream.
 
 1. **Complete: adopt the upstream contract baseline.** See
    [COMPLETED](COMPLETED.md#f-vulkan-default-renderer-migration). Production `auto` remains gated on F8-F9.
-2. **Shape extensions for official `Nv2aBackend` (pending).** Do not upstream local
+2. **Shape extensions for official `Nv2aBackend` (pending; order proposed in
+   [#306](https://github.com/sp00nznet/xboxrecomp/issues/306#issuecomment-7368063429)
+   on 2026-12-02: shared version/size/capability header once Q1 is answered,
+   then durable failure, then stages 1-3 and combiners; close #306 after
+   Q1/Q2, #380 and the first two PRs).** Do not upstream local
    patch 0016 as one wholesale seam. Separate version/capabilities, durable
    failure, texture stages and combiners, vertex programs, visibility and
    other required state into optional, synthetic-test changes. Keep a narrow

@@ -85,6 +85,17 @@ mandatory-readback decision (F7). Coordinate through #306 rather than filing
 the local seam separately. #184's author intends to close the index after
 their next push.
 
+With the user's approval, a comment was posted to #306 on 2026-12-02
+([issuecomment-7368063429](https://github.com/sp00nznet/xboxrecomp/issues/306#issuecomment-7368063429));
+status: awaiting maintainer answers to Q1/Q2 and #380. It supplies the
+[per-flip readback measurement](./FINDINGS.md#2026-12-02-per-flip-colour-readback-cost-vulkan-and-d3d11)
+for #380 and proposes keeping per-flip readback as the safe default, with
+on-demand readback as a declared opt-in. It notes that local 0016 also chose a
+separate optional table and offers patch 0048's provider as the
+host-registered presentation route for rtaranu's Q2. It also proposes a shared
+version/size/capability header as the next PR, then durable failure, and
+closing #306 once Q1/Q2 and #380 are answered and those are filed.
+
 **Decision:** do not rebase or cherry-pick now. Re-run this probe when
 v0.19 is cut; regeneration and retail comparison are then mandatory if any
 lifter or discovery PR is included.
@@ -356,7 +367,7 @@ guidance and not a duplicate of the ownership or configuration contracts below.
 | Readiness | Candidate | Why an issue rather than a PR | Status or next action |
 | --- | --- | --- | --- |
 | Resolved | Item 38, `XC_VIDEO` layout and policy | v0.17.0 corrects the high-word encoding identified by retail XAPI wrappers and independent EEPROM documentation. The compatibility default and configuration surface were separate policy decisions. | [#301](https://github.com/sp00nznet/xboxrecomp/issues/301) closed on 2026-11-06. Merged #320, included in v0.18, adds exact-value widescreen and 480p opt-ins while preserving the 4:3 480i/60 default. |
-| Direction recorded | Renderer backend ownership and contract | Items 12, 15, 24-28, 31, 36, 39 and 40 intersect one versioning, capability, ownership, failure, synchronization and presentation boundary. Separate issues would fragment that decision. | [#306](https://github.com/sp00nznet/xboxrecomp/issues/306) keeps `Nv2aBackend`, grows it in small synthetic-test PRs, keeps full renderers downstream for now, and keeps presentation host-owned. Merged #319, included in v0.18, is the first fake-backend fixture. Add requirements or reproducers there only with approval. |
+| Direction recorded | Renderer backend ownership and contract | Items 12, 15, 24-28, 31, 36, 39 and 40 intersect one versioning, capability, ownership, failure, synchronization and presentation boundary. Separate issues would fragment that decision. | [#306](https://github.com/sp00nznet/xboxrecomp/issues/306) keeps `Nv2aBackend`, grows it in small synthetic-test PRs, keeps full renderers downstream for now, and keeps presentation host-owned. Merged #319, included in v0.18, is the first fake-backend fixture. The 2026-12-02 comment posted readback data, the 0048 provider and the next-PR order; next, after the maintainer answers Q1, is a shared version/size/capability header PR. Add requirements or reproducers there only with approval. |
 | Ready with approval | Item 6a, `MmQueryStatistics` uses host free memory | Current `main` caps host `ullAvailPhys` to half of the Xbox's fixed 64 MiB total, so a modern host normally reports 8,192 available pages regardless of guest allocations. The defect is concrete, but the correct accounting must cover image, stack, heap, contiguous, extended and exported allocator paths and devkit memory. No exact issue or PR exists; #261/#269/#286 concern physical-page identity rather than this API contract. | File a requirements-first issue with the current-code reproducer and local fixture limitations. Keep patch 0007 out of the issue as a proposed solution until exported allocators and reset/concurrency are covered. |
 | Coordinate in #306 | Item 36, CPU writes to GPU-owned colour surfaces | The failure and project workaround are concrete, but a generic ownership/write-notification contract crosses #184's renderer work and #285's readback seam. | Distill the existing CPU-write/GPU-overlay fixture into a backend-neutral reproducer, then add its required ordering cases to #306 with approval. |
 | Coordinate in #306 | Item 39, aspect-aware output sizing | #184 carries title-facing aspect and Hor+ heuristics, but not the presenter's requested-picture-size contract. A standalone issue would split the same API discussion. | With approval, ask in #306 whether the backend should request a ratio or validated dimensions; file separately only if maintainers request it. |
