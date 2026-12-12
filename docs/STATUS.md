@@ -129,8 +129,11 @@ This is an experimental Windows release for the North American retail game:
   README; releases are source zips because the game is built on the player's
   PC. Settings, saves, caches and logs share one
   [data folder](USER_GUIDE.md#data-folder). Releases carry the manifest; the
-  current one is `v0.1.3`, which carries the exit-crash fix and the new
-  graphics defaults above. A player's report shows RecompLauncher starting
+  current one is `v0.1.5` (2026-12-12), which adds the language setting,
+  key and controller remapping with game-action names, mouse aim, the D3D11
+  glow and CPU briefing fixes, and the 4K and mipmap defaults, on
+  xboxrecomp v0.19.0. `v0.1.4` was drafted but never published; its changes
+  are in `v0.1.5`. A player's report shows RecompLauncher starting
   `v0.1.0`'s setup step. That setup stopped at the Python check when Python
   was installed without being on PATH; `v0.1.2` fixes this. A later player's
   log shows a RecompLauncher-installed game started with Play and running into

@@ -612,6 +612,17 @@ long-session acceptance remain open.
   fixture covers held, concurrent and post-detach accesses. Shipped in
   release `v0.1.3` on 2026-11-29, with asynchronous visibility reports and
   the shader cache as launcher defaults.
+- Release `v0.1.5` (2026-12-12) is the first published since `v0.1.3`. It
+  carries the xboxrecomp v0.19.0 rebase, the language setting (patches 0050
+  and 0051), the Controls tab and RecompLauncher binding lists with game
+  actions, mouse aim with direct look (patches 0056 to 0058 and the title's
+  look hook), the D3D11 glow fix, patch 0053's CPU clear rectangle, and the
+  4K and mipmap launcher defaults. The `v0.1.4` tag (`8eac1dd`) was drafted
+  by the release workflow but never published; like `v0.1.1`, its draft is
+  left unpublished. Settings files saved by `v0.1.3` keep their saved
+  resolution; the new options take their defaults. The release updates the
+  `.recomp.json` notes and tags. Both JSON files validate against their
+  published schemas (recomp.fyi v1 and recomplauncher.com).
 - Xboxrecomp v0.17.0 includes former selected PR #264 commit
   `eb7b1f5833205a24fcc0eda6eb4ed2df4f2bc2e3` for the observed 2,048-sample
   sequencer restart hold, and merged #261 is current-base behavior. Open #266

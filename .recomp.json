@@ -36,5 +36,12 @@
       "format": "RecompLauncher"
     }
   ],
-  "notes": "Tutorial gameplay is running on the supported North American retail release; full-game correctness and networking are not yet established. Releases are source packages that RecompLauncher can set up: the game is built on the player's PC from their own disc, with Python 3.10+, Git, CMake and Visual Studio 2022 Build Tools."
+  "tags": [
+    "Direct3D 11",
+    "up to 4K",
+    "language selection",
+    "mouse aim",
+    "key and controller remapping"
+  ],
+  "notes": "Tutorial gameplay is running on the supported North American retail release; full-game correctness and networking are not yet established. The Direct3D 11 renderer draws at up to 4K with mipmaps, and a CPU renderer is kept as the reference. The launchers choose the game's language (English, Spanish, French, German or Italian; Spanish has been played into the tutorial), remap keys and controller buttons, and offer mouse aim that turns the player by the mouse's own movement. Releases are source packages that RecompLauncher can set up: the game is built on the player's PC from their own disc, with Python 3.10+, Git, CMake and Visual Studio 2022 Build Tools."
 }

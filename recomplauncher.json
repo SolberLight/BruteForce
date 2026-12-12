@@ -68,7 +68,7 @@
     },
     {
       "id": "keyboard", "label": "Keyboard & Mouse", "group": "Controls",
-      "help": "The keys for each Xbox control, up to four each; each is named with what it does in the game's default layout. The keyboard and mouse play alongside a controller as player 1. Mouse buttons can be bound here; the mouse wheel can't. Mouse aim is its own setting below.",
+      "help": "The keys for each Xbox control, up to four each; each is named with what it does in the game's default layout. The keyboard and mouse play alongside a controller as player 1. Mouse buttons can be bound here; the mouse wheel can't. Mouse aim is its own setting below; with it on, the left mouse button also fires and the right button zooms.",
       "bindings": {
         "separator": "|", "max": 4,
         "actions": [

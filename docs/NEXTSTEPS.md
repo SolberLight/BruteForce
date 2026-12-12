@@ -639,8 +639,10 @@ separate synchronization, presenter, pushbuffer and toolkit suite passed 61.
 These are synthetic results, not a title comparison.
 
 - RecompLauncher support shipped in release `v0.1.0`, `v0.1.2` fixed its
-  Python detection, and `v0.1.3` (2026-11-29) shipped the window-close exit
-  fix and the asynchronous-visibility and shader-cache defaults; see
+  Python detection, `v0.1.3` (2026-11-29) shipped the window-close exit
+  fix and the asynchronous-visibility and shader-cache defaults, and
+  `v0.1.5` (2026-12-12) shipped language selection, remapping, mouse aim
+  and the rendering fixes on xboxrecomp v0.19.0; see
   [COMPLETED](COMPLETED.md#d-pipeline-and-compatibility). Remaining: install
   the latest release through RecompLauncher's developer tools ("Add a build") and
   confirm setup, the settings page and Play, then submit the project to the
