@@ -96,7 +96,7 @@ and [packed-alias investigation](./FINDINGS.md#packed-depthstencil-aliases-and-s
 | Renderer selection and tutorial startup | [main.c](../src/main.c), [build.py](../tools/build.py), [launcher.py](../tools/launcher.py) |
 | Staged pushbuffer walking and PGRAPH handling | [patch 0008](../patches/xboxrecomp/0008-experimental-pgraph-and-staged-walker.patch), [recomp_manual.c](../src/recomp_manual.c) |
 | Bounded PFB acknowledgement, idle waiting and guarded PUT segments | [patch 0045](../patches/xboxrecomp/0045-bounded-nv2a-segments-and-waits.patch), [recomp_manual.c](../src/recomp_manual.c) |
-| Default-off exact index-word run dispatch | [patch 0046](../patches/xboxrecomp/0046-index-word-runs.patch), [bench.py](../tools/bench.py) |
+| Method runs (upstream #365; local patch 0046 retired) | [patch 0008](../patches/xboxrecomp/0008-experimental-pgraph-and-staged-walker.patch), [patch 0025](../patches/xboxrecomp/0025-gpu-audit.patch) |
 | Default-off zero-delay guest-poll backoff | [patch 0047](../patches/xboxrecomp/0047-zero-delay-sleep.patch), [main.c](../src/main.c), [build.py](../tools/build.py) |
 | Host-owned framebuffer presentation provider | [patch 0048](../patches/xboxrecomp/0048-present-provider.patch) |
 | Extended backend interface and vertex-program batches | [patch 0016](../patches/xboxrecomp/0016-extended-render-backend.patch), [patch 0017](../patches/xboxrecomp/0017-gpu-vertex-programs.patch) |
@@ -120,21 +120,22 @@ tracked patches and the toolkit pin are the reproducible references.
 ## Command execution and backend contract
 
 The experimental tutorial configuration enables the staged pushbuffer
-walker, PGRAPH interrupts, vblank, USB, the pushbuffer executor and a
-framebuffer window. The walker handles the submitted method stream and its
+walker, software-method traps (the framework's `RECOMP_PGRAPH_TRAP=1` since
+the v0.19 rebase), vblank, USB, the pushbuffer executor and a framebuffer
+window. The walker handles the submitted method stream and its
 JUMP and CALL/RETURN control flow; the executor maintains NV2A state and
 dispatches clear, draw, report and flip operations.
 
-`RECOMP_PB_INDEX_RUNS=1` is a default-off host dispatch optimization, not a
-new synchronization mode. Both selected walkers may group only contiguous
-pieces of non-incrementing, subchannel-zero `ARRAY_ELEMENT16/32` packets.
-They stop at packet, PUT, segment and physical-memory-wrap boundaries; CALL,
-RETURN and later methods remain ordered by the walker. The executor leaves
-its initialization word scalar, expands 16-bit words low half first, and
-preserves the final method register and index-buffer capacity behavior of
-repeated scalar calls. GPU audit deliberately forces scalar method dispatch
-so per-word values and counts remain exact. The option never advances GET
-past a pending boundary, consumes no extra segment, and does not acknowledge
+Since the v0.19 rebase the framework's method runs (upstream #365) replace
+the local `RECOMP_PB_INDEX_RUNS` option. The runs are always on, a host
+dispatch optimization rather than a synchronization mode. Each walker
+offers up to 128 words of a non-incrementing, subchannel-zero packet,
+within the current PUT or segment and the segment walker's word limit. The
+executor takes `ARRAY_ELEMENT16/32` and `INLINE_ARRAY` words, leaves its
+initialization word to the dispatcher, and keeps the final method register
+and buffer capacity behavior of repeated scalar calls. While
+`RECOMP_GPU_AUDIT=1` is set, runs are declined so per-word values and counts
+remain exact. Runs never advance GET past a pending boundary or acknowledge
 PGRAPH/PFB work, release a semaphore or alter flip holds.
 
 The base backend interface supplies clears, screen-space draws and flips.

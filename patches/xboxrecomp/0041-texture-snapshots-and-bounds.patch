@@ -17,11 +17,11 @@ index 493fa59..e5a6605 100644
   * of the semaphore the title reads GPU progress from (for XDK D3D, the
   * pointer at device+0x30). The executor writes each release there once it
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 749817e..aac85aa 100644
+index f65c395..0961d08 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
-@@ -1437,10 +1437,24 @@ static uint32_t linear_twin(uint32_t fmt)
- }
+@@ -1440,10 +1440,24 @@ static uint32_t linear_twin(uint32_t fmt)
+ static int zbuf_word(uint32_t addr, uint32_t x, uint32_t y, uint32_t *word);
  
  /* Sample texel (u, v) of stage texture `t`; `face` offsets a cube map. */
 -static int sample_tex(const Texture *t, uint32_t face_offset,
@@ -48,7 +48,7 @@ index 749817e..aac85aa 100644
      const uint8_t *p;
      uint32_t fmt, base = t->offset + face_offset;
  
-@@ -1508,10 +1522,10 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
+@@ -1518,10 +1532,10 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
  
      /* 32-bit, alpha-red-green-blue in the dword. */
      case 0x12:                                      /* LIN_A8R8G8B8 */
@@ -61,7 +61,7 @@ index 749817e..aac85aa 100644
          return 1;
  
      /* 8-bit palette index, swizzled. Burnout 3 draws its logo and frontend
-@@ -1530,12 +1544,12 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
+@@ -1540,12 +1554,12 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
      /* 32-bit, other channel orders. The name gives the byte order from the
       * top of the dword down, so each is a permutation of the same four. */
      case 0x3F: {                                    /* LIN_A8B8G8R8 */
@@ -76,7 +76,7 @@ index 749817e..aac85aa 100644
          *argb = ((t & 0xFFu) << 24)                 /* A, from the bottom */
                | (((t >>  8) & 0xFFu) << 16)         /* R */
                | (((t >> 16) & 0xFFu) <<  8)         /* G */
-@@ -1543,14 +1557,14 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
+@@ -1553,14 +1567,14 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
          return 1;
      }
      case 0x41: {                                    /* LIN_R8G8B8A8 */
@@ -93,7 +93,7 @@ index 749817e..aac85aa 100644
          *argb = ((t & 0x8000u) ? 0xFF000000u : 0u)
                | (expand((t >> 10) & 0x1F, 5) << 16)
                | (expand((t >>  5) & 0x1F, 5) <<  8)
-@@ -1558,7 +1572,7 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
+@@ -1568,7 +1582,7 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
          return 1;
      }
      case 0x1C: {                                    /* LIN_X1R5G5B5 */
@@ -102,7 +102,7 @@ index 749817e..aac85aa 100644
          *argb = 0xFF000000u
                | (expand((t >> 10) & 0x1F, 5) << 16)
                | (expand((t >>  5) & 0x1F, 5) <<  8)
-@@ -1566,7 +1580,7 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
+@@ -1576,7 +1590,7 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
          return 1;
      }
      case 0x11: {                                    /* LIN_R5G6B5 */
@@ -111,7 +111,7 @@ index 749817e..aac85aa 100644
          *argb = 0xFF000000u
                | (expand((t >> 11) & 0x1F, 5) << 16)
                | (expand((t >>  5) & 0x3F, 6) <<  8)
-@@ -1574,7 +1588,7 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
+@@ -1584,7 +1598,7 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
          return 1;
      }
      case 0x1D: {                                    /* LIN_A4R4G4B4 */
@@ -120,7 +120,7 @@ index 749817e..aac85aa 100644
          *argb = (expand((t >> 12) & 0x0F, 4) << 24)
                | (expand((t >>  8) & 0x0F, 4) << 16)
                | (expand((t >>  4) & 0x0F, 4) <<  8)
-@@ -1628,6 +1642,78 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
+@@ -1641,6 +1655,78 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
      }
  }
  
@@ -200,7 +200,7 @@ index 749817e..aac85aa 100644
  {
      return sample_tex(&s_gpu.texs[0], 0, u, v, argb);
 diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
-index 0b10fc7..c073d47 100644
+index 6907011..0966189 100644
 --- a/src/kernel/xbox_memory_layout.c
 +++ b/src/kernel/xbox_memory_layout.c
 @@ -54,6 +54,38 @@ static void *g_memory_base = NULL;
@@ -242,7 +242,7 @@ index 0b10fc7..c073d47 100644
  /* Actual mapped RAM for this run; see the header. Default retail 64 MB. */
  size_t g_xbox_total_ram = XBOX_TOTAL_RAM;
  size_t g_xbox_map_size = 0;   /* 0 = same as RAM */
-@@ -3692,6 +3724,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3965,6 +3997,7 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
          win_settle_placeholders();
  #endif
      xbox_WatchInit();
@@ -250,7 +250,7 @@ index 0b10fc7..c073d47 100644
      fprintf(stderr, "xbox_MemoryLayoutInit: complete\n");
      return TRUE;
  }
-@@ -3727,6 +3760,7 @@ void xbox_ProtectMirrorsForDebug(void)
+@@ -4000,6 +4033,7 @@ void xbox_ProtectMirrorsForDebug(void)
  
  void xbox_MemoryLayoutShutdown(void)
  {
@@ -258,7 +258,7 @@ index 0b10fc7..c073d47 100644
      if (g_kernel_memory) {
          VirtualFree(g_kernel_memory, 0, MEM_RELEASE);
          g_kernel_memory = NULL;
-@@ -3894,7 +3928,11 @@ static int g_heap_alloc_count = 0;
+@@ -4167,7 +4201,11 @@ static int g_heap_alloc_count = 0;
  #define XBOX_HEAP_MAX_BLOCKS 65536
  /* `named`: MmGetPhysicalAddress was given an address inside this live block
   * (xbox_PhysNoteRamName); cleared whenever the block is handed out or freed. */
@@ -271,7 +271,7 @@ index 0b10fc7..c073d47 100644
      g_heap_blocks[XBOX_HEAP_MAX_BLOCKS];
  static int g_heap_block_count = 0;
  
-@@ -3932,6 +3970,7 @@ static int heap_insert_free(int at, uint32_t addr, uint32_t size)
+@@ -4205,6 +4243,7 @@ static int heap_insert_free(int at, uint32_t addr, uint32_t size)
      g_heap_blocks[at].addr = addr;
      g_heap_blocks[at].size = size;
      g_heap_blocks[at].free = 1; g_heap_blocks[at].named = 0;
@@ -279,7 +279,7 @@ index 0b10fc7..c073d47 100644
      /* The empty slots after a reused one kept addresses from inside the block
       * that was carved, which can be below `addr` now. Left there they break
       * the address order heap_block_at searches by: DOAX's replayed movie ring
-@@ -3966,6 +4005,7 @@ static uint32_t heap_carve_block(int i, uint32_t size, uint32_t alignment)
+@@ -4239,6 +4278,7 @@ static uint32_t heap_carve_block(int i, uint32_t size, uint32_t alignment)
      g_heap_blocks[i].addr = start;
      g_heap_blocks[i].size = size;
      g_heap_blocks[i].free = 0; g_heap_blocks[i].named = 0;
@@ -287,7 +287,7 @@ index 0b10fc7..c073d47 100644
      if (back && !heap_insert_free(i + 1, start + size, back))
          g_heap_blocks[i].size += back;   /* table full: keep it attached */
      memset((void *)((uintptr_t)start + g_memory_offset), 0, size);
-@@ -4168,6 +4208,7 @@ void xbox_FreeThreadStack(uint32_t stack_top)
+@@ -4455,6 +4495,7 @@ void xbox_FreeThreadStack(uint32_t stack_top)
  static uint8_t  g_contig_used[CONTIG_PAGES] = { CONTIG_RESERVED };
                                                 /* 1 = page belongs to a block */
  static uint32_t g_contig_len[CONTIG_PAGES];    /* pages, at a block's first page */
@@ -295,7 +295,7 @@ index 0b10fc7..c073d47 100644
  static uint32_t g_contig_pages_in_use;
  static uint32_t g_contig_high = CONTIG_PAGE;   /* high-water mark, bytes */
  static uint32_t g_contig_first_free = 1;       /* no free page below this */
-@@ -4217,6 +4258,7 @@ static void contig_take(uint32_t first, uint32_t n)
+@@ -4504,6 +4545,7 @@ static void contig_take(uint32_t first, uint32_t n)
  
      memset(&g_contig_used[first], 1, n);
      g_contig_len[first] = n;
@@ -303,7 +303,7 @@ index 0b10fc7..c073d47 100644
      g_contig_pages_in_use += n;
      if (g_contig_pages_in_use > g_contig_peak_pages)
          g_contig_peak_pages = g_contig_pages_in_use;
-@@ -4412,10 +4454,13 @@ int xbox_ContiguousFree(uint32_t va)
+@@ -4699,10 +4741,13 @@ int xbox_ContiguousFree(uint32_t va)
  /* Bytes from va to the end of the block containing it, or 0 if va is not in
   * an allocated block -- the same convention as xbox_HeapBlockSize, and for
   * the same caller, MmQueryAllocationSize. */
@@ -318,7 +318,7 @@ index 0b10fc7..c073d47 100644
      if (va < XBOX_CONTIG_BASE
              || (uint64_t)va >= (uint64_t)XBOX_CONTIG_BASE + XBOX_CONTIG_SIZE)
          return 0;
-@@ -4427,9 +4472,19 @@ uint32_t xbox_ContiguousBlockSize(uint32_t va)
+@@ -4714,9 +4759,19 @@ uint32_t xbox_ContiguousBlockSize(uint32_t va)
              first--;
          result = XBOX_CONTIG_BASE + (first + g_contig_len[first]) * CONTIG_PAGE
                 - va;
@@ -339,7 +339,7 @@ index 0b10fc7..c073d47 100644
  }
  
  /* High-water mark of the window: everything below it was, at some point,
-@@ -4708,6 +4763,7 @@ static uint32_t heap_alloc_locked(uint32_t size, uint32_t alignment)
+@@ -4995,6 +5050,7 @@ static uint32_t heap_alloc_locked(uint32_t size, uint32_t alignment)
                      return result;
              }
              g_heap_blocks[i].free = 0; g_heap_blocks[i].named = 0;
@@ -347,7 +347,7 @@ index 0b10fc7..c073d47 100644
              result = g_heap_blocks[i].addr;
              memset((void *)((uintptr_t)result + g_memory_offset), 0, size);
              return result;
-@@ -4762,6 +4818,7 @@ static uint32_t heap_alloc_locked(uint32_t size, uint32_t alignment)
+@@ -5049,6 +5105,7 @@ static uint32_t heap_alloc_locked(uint32_t size, uint32_t alignment)
          g_heap_blocks[g_heap_block_count].addr = result;
          g_heap_blocks[g_heap_block_count].size = size;
          g_heap_blocks[g_heap_block_count].free = 0; g_heap_blocks[g_heap_block_count].named = 0;
@@ -355,7 +355,7 @@ index 0b10fc7..c073d47 100644
          g_heap_block_count++;
      }
  
-@@ -4792,11 +4849,14 @@ static uint32_t heap_alloc_locked(uint32_t size, uint32_t alignment)
+@@ -5079,11 +5136,14 @@ static uint32_t heap_alloc_locked(uint32_t size, uint32_t alignment)
   * forward is asking about the block that contains it. Returns 0 for an address
   * this heap never handed out, which is what "not one of mine" has to look like.
   */
@@ -371,7 +371,7 @@ index 0b10fc7..c073d47 100644
      if (!xbox_va)
          return 0;
      AcquireSRWLockShared(&g_heap_lock);
-@@ -4806,11 +4866,117 @@ uint32_t xbox_HeapBlockSize(uint32_t xbox_va)
+@@ -5093,11 +5153,117 @@ uint32_t xbox_HeapBlockSize(uint32_t xbox_va)
          if (xbox_va >= g_heap_blocks[i].addr &&
              xbox_va <  g_heap_blocks[i].addr + g_heap_blocks[i].size) {
              r = g_heap_blocks[i].size - (xbox_va - g_heap_blocks[i].addr);
@@ -491,10 +491,10 @@ index 0b10fc7..c073d47 100644
  
  void xbox_HeapFree(uint32_t xbox_va)
 diff --git a/src/kernel/xbox_memory_layout.h b/src/kernel/xbox_memory_layout.h
-index 6c21259..30f8c5b 100644
+index e45a471..095f13b 100644
 --- a/src/kernel/xbox_memory_layout.h
 +++ b/src/kernel/xbox_memory_layout.h
-@@ -210,6 +210,18 @@ void xbox_ContiguousClaim(uint32_t va, uint32_t size);
+@@ -220,6 +220,18 @@ void xbox_ContiguousClaim(uint32_t va, uint32_t size);
  int xbox_ContiguousFree(uint32_t va);
  /* Bytes from va to the end of its block, 0 if va is not allocated. */
  uint32_t xbox_ContiguousBlockSize(uint32_t va);
@@ -696,10 +696,10 @@ index c79aeff..f8a37ef 100644
      printf("\n%d failure(s)\n", failures);
      return failures ? 1 : 0;
 diff --git a/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c b/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
-index f4b9e29..df98630 100644
+index 203f63d..1d22355 100644
 --- a/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
 +++ b/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
-@@ -169,6 +169,48 @@ static void p8_decoder_tests(void)
+@@ -184,6 +184,48 @@ static void p8_decoder_tests(void)
  #endif
  }
  
@@ -748,7 +748,7 @@ index f4b9e29..df98630 100644
  int main(void)
  {
      uint32_t i;
-@@ -370,6 +412,7 @@ int main(void)
+@@ -579,6 +621,7 @@ int main(void)
      CHECK(s_be.thread_mismatches == 0 && s_be.dropped_events == 0);
  
      p8_decoder_tests();

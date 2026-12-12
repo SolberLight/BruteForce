@@ -38,10 +38,10 @@ index ce05198..0dfb33a 100644
   * address is below the mirrors' start), in which case the caller carries on
   * with its own path. Otherwise they return 1 with *status set. */
 diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
-index 3e70ef2..bbada63 100644
+index d8f96e0..2352ffe 100644
 --- a/src/kernel/kernel_bridge.c
 +++ b/src/kernel/kernel_bridge.c
-@@ -1950,7 +1950,7 @@ static void bridge_KeQuerySystemTime(void)
+@@ -1979,7 +1979,7 @@ static void bridge_KeQuerySystemTime(void)
  static void bridge_MmQueryStatistics(void)
  {
      uint32_t stats_ptr = STACK_ARG(0);
@@ -51,7 +51,7 @@ index 3e70ef2..bbada63 100644
  
  /* ── NtCreateEvent (ordinal 189) ─────────────────────────── */
 diff --git a/src/kernel/kernel_memory.c b/src/kernel/kernel_memory.c
-index e66e3de..43897a1 100644
+index 61f352c..4075a85 100644
 --- a/src/kernel/kernel_memory.c
 +++ b/src/kernel/kernel_memory.c
 @@ -127,24 +127,13 @@ VOID __stdcall xbox_MmFreeSystemMemory(PVOID BaseAddress, ULONG NumberOfBytes)
@@ -82,10 +82,10 @@ index e66e3de..43897a1 100644
      return STATUS_SUCCESS;
  }
 diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
-index 7ade793..f2f1f6b 100644
+index 36739a1..6c4ce11 100644
 --- a/src/kernel/xbox_memory_layout.c
 +++ b/src/kernel/xbox_memory_layout.c
-@@ -1696,6 +1696,7 @@ uint32_t g_xbox_image_hi = 0;
+@@ -1970,6 +1970,7 @@ uint32_t g_xbox_image_hi = 0;
  uint32_t g_xbox_region_base = XBOX_REGION_MIN;
  uint32_t g_xbox_stack_base  = XBOX_REGION_MIN + XBOX_REGION_STACK_OFF;
  uint32_t g_xbox_stack_size  = 8u * 1024 * 1024;
@@ -93,7 +93,7 @@ index 7ade793..f2f1f6b 100644
  uint32_t g_xbox_code_lo = 0;
  uint32_t g_xbox_code_hi = 0;
  
-@@ -2942,6 +2943,12 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3220,6 +3221,12 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
          g_xbox_region_base = region;
          g_xbox_stack_base  = stack_base;
          g_xbox_stack_size  = stack_size;
@@ -106,7 +106,7 @@ index 7ade793..f2f1f6b 100644
          xbox_heap_reset_base();
  
          fprintf(stderr, "  Toolkit region: 0x%08X (image ends 0x%08X)%s\n",
-@@ -4709,6 +4716,72 @@ void xbox_HeapFree(uint32_t xbox_va)
+@@ -5090,6 +5097,72 @@ void xbox_HeapFree(uint32_t xbox_va)
      ReleaseSRWLockExclusive(&g_heap_lock);
  }
  
@@ -180,10 +180,10 @@ index 7ade793..f2f1f6b 100644
  {
      return g_mapping_handle;
 diff --git a/src/kernel/xbox_memory_layout.h b/src/kernel/xbox_memory_layout.h
-index da4c155..31a9453 100644
+index 60f52db..c9c176c 100644
 --- a/src/kernel/xbox_memory_layout.h
 +++ b/src/kernel/xbox_memory_layout.h
-@@ -223,6 +223,10 @@ const volatile uint8_t *xbox_PhysRamNameMap(void);
+@@ -242,6 +242,10 @@ const volatile uint8_t *xbox_PhysRamNameMap(void);
  int xbox_PhysRamNamedAt(uint32_t pa);
  uint32_t xbox_ContiguousInUseBytes(void);
  

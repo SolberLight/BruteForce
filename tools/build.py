@@ -689,9 +689,16 @@ def prepare_game_run(config="Release", graphics=False, experimental_tutorial=Fal
         env.update({
             "RECOMP_USB": "1",
             "RECOMP_PB_WALK": "staged",
-            "RECOMP_PGRAPH_IRQ": "1",
             "RECOMP_VBLANK": "1",
         })
+        # The framework's software-method trap by default; an explicit
+        # RECOMP_PGRAPH_IRQ=1 selects the legacy local trap instead (the two
+        # are exclusive).
+        if env.get("RECOMP_PGRAPH_IRQ", "")[:1] == "1":
+            env["RECOMP_PGRAPH_TRAP"] = "0"
+        else:
+            env.pop("RECOMP_PGRAPH_IRQ", None)
+            env["RECOMP_PGRAPH_TRAP"] = "1"
         env.setdefault("RECOMP_KEYBOARD", "1")
     if experimental_audio:
         env["RECOMP_AUDIO"] = "1"

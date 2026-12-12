@@ -1,5 +1,5 @@
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 784f41f..18bc6e9 100644
+index 5a1830c..cef89e5 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -728,9 +728,26 @@ static uint32_t surface_bpp(void)
@@ -115,7 +115,7 @@ index 784f41f..18bc6e9 100644
      if (seq == 1)
          fprintf(stderr, "  [GPU] framebuffer dump: %s (%ux%u from 0x%08X %ubpp)\n",
                  path, w, h, s_gpu.color_offset, bpp);
-@@ -2277,7 +2340,7 @@ static int batch_is_screen_space(void)
+@@ -2388,7 +2451,7 @@ static int batch_is_screen_space(void)
  #define FB_DUMP_AFTER_DRAW 8
  static int s_drawn_dumps;
  
@@ -124,7 +124,7 @@ index 784f41f..18bc6e9 100644
  
  /* A fixed-function batch without texture coordinates is drawn untextured, as
   * the screen-space path does, whatever stale texture the stage still holds. */
-@@ -4414,7 +4477,7 @@ static void raster_batch(void)
+@@ -4702,7 +4765,7 @@ static void raster_batch(void)
      if (s_gpu.tris_drawn != before && s_drawn_dumps < FB_DUMP_AFTER_DRAW
          && !s_flip_dumping && !flip_dump_only()) {
          s_drawn_dumps++;
@@ -133,7 +133,7 @@ index 784f41f..18bc6e9 100644
      }
  }
  
-@@ -5649,8 +5712,19 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5990,8 +6053,19 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
                      if (f) { fclose(f); on = 1; }
                  }
                  s_flip_dumping = on;
@@ -155,7 +155,7 @@ index 784f41f..18bc6e9 100644
              }
          }
          frame_stats_flip();
-@@ -6027,7 +6101,7 @@ void nv2a_pb_exec_report(void)
+@@ -6376,7 +6450,7 @@ void nv2a_pb_exec_report(void)
      /* One picture per report rather than per clear: a title clears hundreds of
       * times a second and nobody wants that many files. */
      if (!s_flip_dumping && !flip_dump_only())

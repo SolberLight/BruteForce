@@ -18,10 +18,10 @@ index cd7a9df..8a7a6ff 100644
  
  The entire project is built with CMake:
 diff --git a/docs/runtime/environment-variables.md b/docs/runtime/environment-variables.md
-index 02a43b3..f7378e4 100644
+index c2baa9a..0f58027 100644
 --- a/docs/runtime/environment-variables.md
 +++ b/docs/runtime/environment-variables.md
-@@ -85,6 +85,9 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
+@@ -88,6 +88,9 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
  | `RECOMP_PB_EXEC` | off | Executes the title's pushbuffer. | `nv2a_pb_scan.c`, `xbox_memory_layout.c` |
  | `RECOMP_PB_SCAN` | off | Read-only survey of the pushbuffer; ranks what is not implemented. | `nv2a_pb_scan.c`, `xbox_memory_layout.c` |
  | `RECOMP_PB_WALK=dma` | off | Walks the pushbuffer as the DMA engine does, which delivers D3D's software-method interrupt. | `nv2a_pb_scan.c` |
@@ -397,10 +397,10 @@ index e08453a..3660e12 100644
                      fprintf(stderr, "[NV2A-WAIT] PFB flush still busy after %lu ms:"
 diff --git a/src/kernel/nv2a_segments.c b/src/kernel/nv2a_segments.c
 new file mode 100644
-index 0000000..6166566
+index 0000000..282960a
 --- /dev/null
 +++ b/src/kernel/nv2a_segments.c
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,304 @@
 +#include "nv2a_segments.h"
 +#include "nv2a_idle_wait.h"
 +#include "platform/xbox_winnt.h"
@@ -454,10 +454,19 @@ index 0000000..6166566
 +        return TRUE;
 +    if (strcmp(value, "1") != 0)
 +        fail("RECOMP_NV2A_SEGMENTS must be 0 or 1");
-+    if (!getenv("RECOMP_PB_EXEC") || !getenv("RECOMP_PB_WALK") ||
-+        strcmp(getenv("RECOMP_PB_WALK"), "staged") != 0 ||
-+        !getenv("RECOMP_PGRAPH_IRQ") || strcmp(getenv("RECOMP_PGRAPH_IRQ"), "1") != 0)
-+        fail("requires RECOMP_PB_EXEC, RECOMP_PB_WALK=staged and RECOMP_PGRAPH_IRQ=1");
++    /* A software-method trap must be on, so a trap pending while segments
++     * are queued can release PFB (nv2a_segments_pfb_blocked): either the
++     * local RECOMP_PGRAPH_IRQ=1 or the framework's RECOMP_PGRAPH_TRAP=1,
++     * each read as its own switch reads it. */
++    {
++        const char *irq = getenv("RECOMP_PGRAPH_IRQ");
++        const char *trap = getenv("RECOMP_PGRAPH_TRAP");
++        int trap_on = (irq && strcmp(irq, "1") == 0) || (trap && *trap == '1');
++        if (!getenv("RECOMP_PB_EXEC") || !getenv("RECOMP_PB_WALK") ||
++            strcmp(getenv("RECOMP_PB_WALK"), "staged") != 0 || !trap_on)
++            fail("requires RECOMP_PB_EXEC, RECOMP_PB_WALK=staged and a software-method "
++                 "trap (RECOMP_PGRAPH_TRAP=1 or RECOMP_PGRAPH_IRQ=1)");
++    }
 +    InitializeCriticalSection(&s_lock);
 +    s_space = CreateEventA(NULL, FALSE, FALSE, NULL);
 +    if (!s_space)
@@ -836,12 +845,12 @@ index 0000000..cfc4945
 +
 +#endif
 diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
-index 246148c..cbe14ef 100644
+index 5779211..04e8de5 100644
 --- a/src/kernel/xbox_memory_layout.c
 +++ b/src/kernel/xbox_memory_layout.c
-@@ -21,6 +21,9 @@
- #include "kernel_missing.h"
+@@ -22,6 +22,9 @@
  #include "nv2a_flip_hold.h"
+ #include "platform/host_time.h"   /* xbox_HostNowNs */
  #include "nv2a_pfb_flush.h"
 +#include "nv2a_idle_wait.h"
 +#include "nv2a_segments.h"
@@ -849,7 +858,7 @@ index 246148c..cbe14ef 100644
  #include <stdio.h>
  #include <stdlib.h>
  #include <string.h>
-@@ -30,6 +33,10 @@
+@@ -31,6 +34,10 @@
  #endif
  
  extern int nv2a_pb_staged_walk(void);
@@ -858,8 +867,8 @@ index 246148c..cbe14ef 100644
 +extern void nv2a_pb_resync(uint32_t);
 +extern void nv2a_pb_scan_report(void);
  extern void nv2a_pb_scan_staged(uint32_t);
- extern void nv2a_pb_scan_wrapped(uint32_t, uint32_t, uint32_t, uint32_t);
  
+ /* XBE header field offsets (per xboxdevwiki.net/Xbe) */
 @@ -153,6 +160,8 @@ static void *g_contig_memory = NULL;
  #define XBOX_NV2A_BASE 0xFD000000u
  #define XBOX_NV2A_SIZE (16u * 1024u * 1024u)
@@ -889,7 +898,7 @@ index 246148c..cbe14ef 100644
  /* Commit zeroed read-write memory at a fixed host address. Same split as
   * layout_map_view. Replace the placeholder with a reservation, then commit it.
   * Two steps, because MEM_COMMIT together with MEM_REPLACE_PLACEHOLDER is not
-@@ -1442,18 +1464,19 @@ static void framebuffer_probe_tick(void)
+@@ -1444,19 +1466,20 @@ static volatile LONG g_pgraph_trap_on = -1;   /* -1 until the first raise */
   * and a level load, thousands of kickoffs long, looked frozen. Clearing them
   * from inside the walk answers the kickoff within a few hundred commands,
   * without a thread of its own spinning on a host core. */
@@ -897,6 +906,7 @@ index 246148c..cbe14ef 100644
 +static int nv2a_ack_busy_bits(int flip_held)
  {
      volatile uint32_t *regs = (volatile uint32_t *)g_nv2a_memory;
+     int held = -1;  /* xbox_VblankAckHeld(), asked for at most once */
 +    int did_work = 0;
  
      if (!regs)
@@ -905,36 +915,49 @@ index 246148c..cbe14ef 100644
      for (size_t i = 0; i < sizeof(NV2A_ACK) / sizeof(NV2A_ACK[0]); i++) {
          volatile uint32_t *r =
              (volatile uint32_t *)((char *)regs + NV2A_ACK[i].offset);
-         uint32_t mask = NV2A_ACK[i].busy_mask;
+         uint32_t mask = NV2A_ACK[i].busy_mask, vbl = 0, v;
          if (NV2A_ACK[i].offset == NV2A_ACK_PFB_FLUSH) {
 -            nv2a_pfb_flush_ack(r, flip_held);
 +            did_work |= nv2a_pfb_flush_ack(r, flip_held);
              continue;
          }
          /* Once the vblank is delivered its two bits belong to the
-@@ -1476,14 +1499,18 @@ static void nv2a_ack_busy_bits(int flip_held)
+@@ -1505,14 +1528,31 @@ static void nv2a_ack_busy_bits(int flip_held)
          }
          /* Interlocked: the vblank-ack thread and the guest change other
           * bits of the same word meanwhile. */
--        if (*r & mask)
+-        if (v & mask)
 -            InterlockedAnd((volatile LONG *)r, (LONG)~mask);
-+        if (*r & mask) {
++        if (v & mask) {
 +            LONG old = InterlockedAnd((volatile LONG *)r, (LONG)~mask);
 +            did_work |= ((uint32_t)old & mask) != 0;
 +        }
      }
 +    return did_work;
++}
++
++/* A software-method trap is waiting for the title's handler: either the
++ * RECOMP_PGRAPH_IRQ one (kernel_bridge.c) or a RECOMP_PGRAPH_TRAP one, whose
++ * PGRAPH_INTR bits only a trap sets and only the handler clears. Queued
++ * segments then must not hold PFB busy: the guest has to leave its flush poll
++ * to run the handler. */
++static int nv2a_trap_pending(void)
++{
++    if (xbox_Nv2aGraphTrapPending())
++        return 1;
++    return g_pgraph_trap_on > 0 && g_nv2a_memory
++        && *(volatile uint32_t *)((char *)g_nv2a_memory + NV2A_ACK_PGRAPH_INTR) != 0;
  }
  
  void xbox_Nv2aAckBusyBits(void)
  {
 -    nv2a_ack_busy_bits(0);
 +    nv2a_ack_busy_bits(nv2a_pb_exec_flip_poll() ||
-+                       nv2a_segments_pfb_blocked(xbox_Nv2aGraphTrapPending()));
++                       nv2a_segments_pfb_blocked(nv2a_trap_pending()));
  }
  
  int xbox_Nv2aPfbFlushWait(void)
-@@ -1506,6 +1533,26 @@ int xbox_Nv2aPfbFlushWaitEnabled(void)
+@@ -1535,6 +1575,26 @@ int xbox_Nv2aPfbFlushWaitEnabled(void)
      return nv2a_pfb_flush_wait_enabled();
  }
  
@@ -961,7 +984,7 @@ index 246148c..cbe14ef 100644
  /* One word of the NV2A register file (offset from the register base), or NULL
   * before it is mapped. The pushbuffer executor writes what the GPU would when
   * it executes a command: PGRAPH state a title reads back, and DMA_GET. */
-@@ -1513,12 +1560,17 @@ volatile uint32_t *xbox_Nv2aRegPtr(uint32_t offset)
+@@ -1542,6 +1602,10 @@ volatile uint32_t *xbox_Nv2aRegPtr(uint32_t offset)
  {
      if (!g_nv2a_memory || offset + 4 > XBOX_NV2A_SIZE)
          return NULL;
@@ -972,6 +995,7 @@ index 246148c..cbe14ef 100644
      return (volatile uint32_t *)((char *)g_nv2a_memory + offset);
  }
  
+@@ -1792,6 +1856,7 @@ int xbox_Nv2aPgraphWaitAck(uint32_t timeout_ms) { (void)timeout_ms; return 1; }
  static DWORD WINAPI nv2a_ack_thread(LPVOID param)
  {
      volatile uint32_t *regs = (volatile uint32_t *)param;
@@ -979,7 +1003,7 @@ index 246148c..cbe14ef 100644
      while (!InterlockedCompareExchange(&g_nv2a_ack_stop, 0, 0)) {
          /* A flip held for its vblank (nv2a_flip_hold.h): this pass walks
           * nothing, leaves DMA_GET where it is and acknowledges no PFB flush,
-@@ -1531,13 +1583,15 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
+@@ -1804,13 +1869,15 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
           * D3D present kicks off right after its stall, so the stall ends
           * its segment and the two are the same; a segment carrying two
           * flips paces only the last. */
@@ -994,11 +1018,11 @@ index 246148c..cbe14ef 100644
 +        did_work = nv2a_ack_busy_bits(
 +            flip_held ||
 +            (segmented &&
-+             nv2a_segments_pfb_blocked(xbox_Nv2aGraphTrapPending())));
++             nv2a_segments_pfb_blocked(nv2a_trap_pending())));
          for (size_t i = 0; i < sizeof(NV2A_IDLE) / sizeof(NV2A_IDLE[0]); i++) {
              volatile uint32_t *r =
                  (volatile uint32_t *)((char *)regs + NV2A_IDLE[i].offset);
-@@ -1577,7 +1631,25 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
+@@ -1850,7 +1917,25 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
           * RECOMP_PB_EXEC asked for it. Gating the call as well meant
           * RECOMP_PB_EXEC on its own did nothing at all, and the executor
           * only ran when someone happened to also be tracing. */
@@ -1025,7 +1049,7 @@ index 246148c..cbe14ef 100644
              /* Is the title submitting GPU work at all? PUT is where the
               * title's pushbuffer writer has got to; if it never moves, nothing
               * is being drawn and the missing piece is upstream of the GPU. */
-@@ -1588,10 +1660,11 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
+@@ -1861,10 +1946,11 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
              uint32_t put = *(volatile uint32_t *)((char *)regs + NV2A_USER_DMA_PUT);
              if (!flip_held
                      && (put != last_put || (now_ms - last_put_ms) > 2000)) {
@@ -1038,7 +1062,7 @@ index 246148c..cbe14ef 100644
                      static DWORD last_report;
  
                      /* DMA_PUT holds a PHYSICAL address -- Xbox D3D writes
-@@ -1608,7 +1681,6 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
+@@ -1881,7 +1967,6 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                       * The contiguous window IS the physical-address view, so
                       * OR-ing its base is the documented round trip, not a
                       * guess. */
@@ -1046,7 +1070,7 @@ index 246148c..cbe14ef 100644
                      extern int  nv2a_pb_dma_walk(void);
                      extern uint32_t nv2a_pb_scan_segment(uint32_t, uint32_t);
  
-@@ -1748,7 +1820,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
+@@ -2021,7 +2106,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
          *(volatile uint32_t *)((uintptr_t)(XBOX_KERNEL_DATA_BASE + KDATA_TICK_COUNT)
                                 + g_memory_offset) = GetTickCount();
  
@@ -1055,7 +1079,7 @@ index 246148c..cbe14ef 100644
      }
      return 0;
  }
-@@ -1763,6 +1835,12 @@ static void xbox_Nv2aAckStart(void)
+@@ -2036,6 +2121,12 @@ static void xbox_Nv2aAckStart(void)
      if (g_nv2a_ack_thread) {
          fprintf(stderr, "  NV2A busy-bit ack: %zu register(s) acknowledged\n",
                  sizeof(NV2A_ACK) / sizeof(NV2A_ACK[0]));
@@ -1068,7 +1092,7 @@ index 246148c..cbe14ef 100644
      }
  }
  
-@@ -3327,7 +3405,29 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
+@@ -3604,7 +3695,29 @@ BOOL xbox_MemoryLayoutInit(const void *xbe_data, size_t xbe_size)
       */
      {
          uintptr_t nv2a_native = XBOX_NV2A_BASE + g_memory_offset;
@@ -1099,7 +1123,7 @@ index 246148c..cbe14ef 100644
          /* The pushbuffer survey rides on the same poll, so either
           * variable arms it. */
          s_nv2a_trace_kicks = getenv("RECOMP_NV2A_TRACE") != NULL;
-@@ -3757,20 +3857,35 @@ void xbox_ProtectMirrorsForDebug(void)
+@@ -4034,20 +4147,35 @@ void xbox_ProtectMirrorsForDebug(void)
  void xbox_MemoryLayoutShutdown(void)
  {
      advance_layout_generation();
@@ -1141,10 +1165,10 @@ index 246148c..cbe14ef 100644
      for (int m = 0; m < XBOX_NUM_MIRRORS; m++) {
          if (g_mirror_views[m]) {
 diff --git a/src/kernel/xbox_memory_layout.h b/src/kernel/xbox_memory_layout.h
-index 83622b9..a834320 100644
+index 095f13b..8f93f88 100644
 --- a/src/kernel/xbox_memory_layout.h
 +++ b/src/kernel/xbox_memory_layout.h
-@@ -187,6 +187,10 @@ volatile uint32_t *xbox_Nv2aRegPtr(uint32_t offset);
+@@ -197,6 +197,10 @@ int xbox_Nv2aPgraphWaitAck(uint32_t timeout_ms);
   * title-specific hook can retain its original polling loop. */
  int xbox_Nv2aPfbFlushWait(void);
  int xbox_Nv2aPfbFlushWaitEnabled(void);
@@ -1414,7 +1438,7 @@ index a0a604f..a4b0105 100644
              return 2;
 diff --git a/tests/nv2a_segments/CMakeLists.txt b/tests/nv2a_segments/CMakeLists.txt
 new file mode 100644
-index 0000000..c61e411
+index 0000000..e644035
 --- /dev/null
 +++ b/tests/nv2a_segments/CMakeLists.txt
 @@ -0,0 +1,24 @@
@@ -1434,20 +1458,20 @@ index 0000000..c61e411
 +target_include_directories(nv2a_segments_fixture PRIVATE ../../src ../../src/kernel)
 +target_compile_definitions(nv2a_segments_fixture PRIVATE
 +    _CRT_SECURE_NO_WARNINGS NV2A_SEGMENT_QUEUE_CAPACITY=2 NV2A_SEGMENT_WAIT_MS=100)
-+foreach(mode flow bootstrap guard backpressure ordering)
++foreach(mode flow bootstrap guard backpressure ordering trap-framework)
 +    add_test(NAME ${mode} COMMAND nv2a_segments_fixture ${mode})
 +endforeach()
-+foreach(mode timeout invalid reset guard-store)
++foreach(mode timeout invalid reset guard-store no-trap)
 +    add_test(NAME ${mode} COMMAND ${CMAKE_COMMAND}
 +        -DPROGRAM=$<TARGET_FILE:nv2a_segments_fixture> -DMODE=${mode}
 +        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_error.cmake)
 +endforeach()
 diff --git a/tests/nv2a_segments/check_error.cmake b/tests/nv2a_segments/check_error.cmake
 new file mode 100644
-index 0000000..de4d5bf
+index 0000000..565cec8
 --- /dev/null
 +++ b/tests/nv2a_segments/check_error.cmake
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,19 @@
 +execute_process(COMMAND "${PROGRAM}" "${MODE}" RESULT_VARIABLE result
 +                OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 5)
 +if(result STREQUAL "0" OR result MATCHES "timeout")
@@ -1459,6 +1483,8 @@ index 0000000..de4d5bf
 +    set(expected "PUT is outside aligned physical RAM")
 +elseif(MODE STREQUAL "reset")
 +    set(expected "untracked GET write or reset")
++elseif(MODE STREQUAL "no-trap")
++    set(expected "software-method trap")
 +else()
 +    set(expected "untracked guest USER write")
 +endif()
@@ -1467,10 +1493,10 @@ index 0000000..de4d5bf
 +endif()
 diff --git a/tests/nv2a_segments/test_main.c b/tests/nv2a_segments/test_main.c
 new file mode 100644
-index 0000000..e5d8e45
+index 0000000..635b494
 --- /dev/null
 +++ b/tests/nv2a_segments/test_main.c
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,228 @@
 +#include <windows.h>
 +#include <stdint.h>
 +#include <stddef.h>
@@ -1545,6 +1571,16 @@ index 0000000..e5d8e45
 +    _putenv_s("RECOMP_PB_EXEC", "1");
 +    _putenv_s("RECOMP_PB_WALK", "staged");
 +    _putenv_s("RECOMP_PGRAPH_IRQ", "1");
++    _putenv_s("RECOMP_PGRAPH_TRAP", "");
++    /* The framework's trap satisfies the requirement as the local one does:
++     * the whole ordering case, PFB release during a trap included. */
++    if (strcmp(mode, "trap-framework") == 0) {
++        _putenv_s("RECOMP_PGRAPH_IRQ", "");
++        _putenv_s("RECOMP_PGRAPH_TRAP", "1");
++        mode = "ordering";
++    } else if (strcmp(mode, "no-trap") == 0) {
++        _putenv_s("RECOMP_PGRAPH_IRQ", "");
++    }
 +    REQUIRE(nv2a_user_page_create(&page, NULL, map_readonly), "create guarded alias");
 +    put_reg = (volatile uint32_t *)((char *)page.host + 0x40);
 +    get_reg = (volatile uint32_t *)((char *)page.host + 0x44);
@@ -1690,7 +1726,7 @@ index 0000000..e5d8e45
 +    return 0;
 +}
 diff --git a/tools/recomp/__main__.py b/tools/recomp/__main__.py
-index 62df65c..16a63e7 100644
+index d6b85e0..487bcf4 100644
 --- a/tools/recomp/__main__.py
 +++ b/tools/recomp/__main__.py
 @@ -108,10 +108,11 @@ def _load_manual_protection(manual_functions, exclude_manual):
@@ -1706,7 +1742,7 @@ index 62df65c..16a63e7 100644
      return protected, scan_result
  
  
-@@ -294,9 +295,11 @@ def main():
+@@ -316,9 +317,11 @@ def main():
  
      # Reset on every CLI invocation, including one with no manual file.
      from . import translator as translator_module
@@ -1720,10 +1756,10 @@ index 62df65c..16a63e7 100644
      # Boundary repair is destructive: an interior function start disappears
      # once it is coalesced into its owner. Load hand-written entry points before
 diff --git a/tools/recomp/lifter.py b/tools/recomp/lifter.py
-index 01c7d77..5947a5c 100644
+index bbe2ded..74968bf 100644
 --- a/tools/recomp/lifter.py
 +++ b/tools/recomp/lifter.py
-@@ -1458,6 +1458,7 @@ class Lifter:
+@@ -1485,6 +1485,7 @@ class Lifter:
          self._fp_top = 0  # FPU stack top index
          self.func_start = 0  # Set per-function by translator
          self.func_end = 0
@@ -1731,7 +1767,7 @@ index 01c7d77..5947a5c 100644
          self.needs_cf = False  # Set per-function by translator (has adc/sbb)
          # Set per-function by translator: the call, ret and jump addresses
          # where the flags must be in g_eflags, and the calls whose returned
-@@ -2033,6 +2034,11 @@ class Lifter:
+@@ -2107,6 +2108,11 @@ class Lifter:
          if nops := len(ops) < 2:
              return [f"/* mov: bad operands */"]
          src = _fmt_operand_read(ops[1])
@@ -1876,10 +1912,10 @@ index 0000000..13affb6
 +                            capture_output=True, text=True, timeout=5)
 +    assert result.returncode == 0, result.stderr
 diff --git a/tools/recomp/translator.py b/tools/recomp/translator.py
-index 7b5cb3d..b15f5d4 100644
+index b4664f6..8ba0b25 100644
 --- a/tools/recomp/translator.py
 +++ b/tools/recomp/translator.py
-@@ -212,6 +212,7 @@ def write_if_changed(path, text):
+@@ -214,6 +214,7 @@ def write_if_changed(path, text):
  
  # Hooked starts are protected before boundary repair by the CLI.
  ENTRY_HOOKS = set()
@@ -1887,7 +1923,7 @@ index 7b5cb3d..b15f5d4 100644
  
  
  def _is_safe_icall(line):
-@@ -2905,6 +2906,8 @@ class FunctionTranslator:
+@@ -2970,6 +2971,8 @@ class FunctionTranslator:
          name = _func_ident(start, func_info.get("name", f"sub_{start:08X}"))
          size = end - start
          instructions, blocks = self.decode_function(start, end)
@@ -1896,7 +1932,7 @@ index 7b5cb3d..b15f5d4 100644
          # Classify the actual immediately following guest instruction;
          # generated ADD snapshots must not hide caller cleanup.
          self.lifter.caller_cleanup_sites = {
-@@ -3067,6 +3070,8 @@ class FunctionTranslator:
+@@ -3132,6 +3135,8 @@ class FunctionTranslator:
          if func_addr in ENTRY_HOOKS:
              lines.append(f"    extern void sub_{func_addr:08X}_enter(void);")
              lines.append(f"    sub_{func_addr:08X}_enter();")

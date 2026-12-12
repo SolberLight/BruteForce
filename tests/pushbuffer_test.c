@@ -10,8 +10,7 @@ static struct { uint32_t method, value; } seen[64];
 static unsigned seen_count;
 static volatile uint32_t dma_get = 0x12345678u;
 static volatile uint32_t dma_subroutine;
-static unsigned index_run_calls, index_run_words;
-static int index_runs_enabled = 1;
+static unsigned run_calls, run_words;
 
 ptrdiff_t xbox_GetMemoryOffset(void)
 {
@@ -46,17 +45,17 @@ int nv2a_pb_exec_constant_word(uint32_t method, uint32_t value)
     return 0;
 }
 
-int nv2a_pb_exec_index_runs_enabled(void)
-{
-    return index_runs_enabled;
-}
-
-int nv2a_pb_exec_index_run(uint32_t method, const uint32_t *params, uint32_t count)
+/* The framework's method-run short path (xboxrecomp #365): the walk offers it
+ * a non-incrementing run of two or more words on the 3D subchannel, and it
+ * takes the index and inline-array methods. Each word is still recorded. */
+int nv2a_pb_exec_run(uint32_t method, const uint32_t *params, uint32_t count)
 {
     uint32_t i;
 
-    ++index_run_calls;
-    index_run_words += count;
+    if (method != 0x1800u && method != 0x1808u && method != 0x1818u)
+        return 0;
+    ++run_calls;
+    run_words += count;
     for (i = 0; i < count; i++)
         nv2a_pb_exec_method(0, method, params[i]);
     return 1;
@@ -72,8 +71,7 @@ volatile uint32_t *xbox_Nv2aRegPtr(uint32_t offset)
     return NULL;
 }
 uint32_t nv2a_pb_scan_segment(uint32_t start, uint32_t end);
-void nv2a_pb_scan_wrapped(uint32_t start, uint32_t end,
-                          uint32_t put, uint32_t fallback);
+int nv2a_pb_scan_wrap(uint32_t start, uint32_t put);
 void nv2a_pb_resync(uint32_t get);
 void nv2a_pb_scan_staged(uint32_t put);
 
@@ -197,8 +195,7 @@ int main(int argc, char **argv)
     put(0x1818, 0x1001u);
     put(0x1000, (1u << 18) | 0x0304u);
     put(0x1004, 105);
-    nv2a_pb_scan_wrapped(0x80001800u, 0x80002000u,
-                         0x80001008u, 0x80001000u);
+    REQUIRE(nv2a_pb_scan_wrap(0x80001800u, 0x80001008u) == 1, "ring wrap found its jump");
     REQUIRE(seen_count == 16 && observed(11, 0x0100, 101) &&
             observed(12, 0x0104, 102) && observed(13, 0x0108, 103) &&
             observed(14, 0x0300, 104) && observed(15, 0x0304, 105),
@@ -208,10 +205,14 @@ int main(int argc, char **argv)
     put(0x1B04, 106);
     put(0x1008, (1u << 18) | 0x030Cu);
     put(0x100C, 107);
-    nv2a_pb_scan_wrapped(0x80001B00u, 0x80001B08u,
-                         0x80001010u, 0x80001008u);
-    REQUIRE(seen_count == 18 && observed(16, 0x0308, 106) &&
-            observed(17, 0x030C, 107), "a missing ring jump is reported before fallback");
+    /* No JUMP after the last PUT: the words there are stale (a reset or a new
+     * device), so nothing runs, and the caller falls back to the lowest PUT
+     * (xboxrecomp #369). */
+    REQUIRE(nv2a_pb_scan_wrap(0x80001B00u, 0x80001010u) == 0 && seen_count == 16,
+            "a missing ring jump runs nothing past the last PUT");
+    scan(0x1008, 0x1010);
+    REQUIRE(seen_count == 17 && observed(16, 0x030C, 107),
+            "the fallback runs from the lowest PUT");
 
     put(0x2000, (1u << 18) | 0x0400u);
     put(0x2004, 201);
@@ -224,8 +225,8 @@ int main(int argc, char **argv)
     put(0x3008, 0x2011u);
     nv2a_pb_resync(0x2000);
     nv2a_pb_scan_staged(0x2018);
-    REQUIRE(seen_count == 21 && observed(18, 0x0400, 201) &&
-            observed(19, 0x0404, 202) && observed(20, 0x0408, 203),
+    REQUIRE(seen_count == 20 && observed(17, 0x0400, 201) &&
+            observed(18, 0x0404, 202) && observed(19, 0x0408, 203),
             "jump to an external pushbuffer and back without executing skipped data");
     REQUIRE(dma_get == 0x12345678u, "staged walk does not publish GET mid-scan");
 
@@ -237,8 +238,8 @@ int main(int argc, char **argv)
     put(0x3108, 0x00020000u);
     nv2a_pb_resync(0x2100);
     nv2a_pb_scan_staged(0x210C);
-    REQUIRE(seen_count == 23 && observed(21, 0x040C, 204) &&
-            observed(22, 0x0410, 205), "staged CALL returns to the parent stream");
+    REQUIRE(seen_count == 22 && observed(20, 0x040C, 204) &&
+            observed(21, 0x0410, 205), "staged CALL returns to the parent stream");
 
     put(0x2200, (2u << 18) | 0x0414u);
     put(0x2204, 206);
@@ -248,8 +249,8 @@ int main(int argc, char **argv)
     nv2a_pb_resync(0x2200);
     nv2a_pb_scan_staged(0x2208);
     nv2a_pb_scan_staged(0x2214);
-    REQUIRE(seen_count == 26 && observed(23, 0x0414, 206) &&
-            observed(24, 0x0418, 0x04000002u) && observed(25, 0x041C, 208),
+    REQUIRE(seen_count == 25 && observed(22, 0x0414, 206) &&
+            observed(23, 0x0418, 0x04000002u) && observed(24, 0x041C, 208),
             "staged split packet preserves parameters across PUT updates");
 
     put(0x23F0, (1u << 18) | 0x0420u);
@@ -259,8 +260,8 @@ int main(int argc, char **argv)
     put(0x2304, 210);
     nv2a_pb_resync(0x23F0);
     nv2a_pb_scan_staged(0x2308);
-    REQUIRE(seen_count == 28 && observed(26, 0x0420, 209) &&
-            observed(27, 0x0424, 210), "staged walk follows a ring-wrap jump");
+    REQUIRE(seen_count == 27 && observed(25, 0x0420, 209) &&
+            observed(26, 0x0424, 210), "staged walk follows a ring-wrap jump");
 
     put(0x2400, 0x3402u);
     put(0x2404, 0x3502u);
@@ -274,8 +275,8 @@ int main(int argc, char **argv)
     put(0x3508, 0x00020000u);
     nv2a_pb_resync(0x2400);
     nv2a_pb_scan_staged(0x2410);
-    REQUIRE(seen_count == 31 && observed(28, 0x0100, 0x63u) &&
-            observed(29, 0x0428, 212) && observed(30, 0x042C, 213),
+    REQUIRE(seen_count == 30 && observed(27, 0x0100, 0x63u) &&
+            observed(28, 0x0428, 212) && observed(29, 0x042C, 213),
             "guest clearing subroutine state permits a subsequent CALL");
     REQUIRE(dma_subroutine == 0x2408u,
             "CALL and RETURN publish the hardware subroutine register");
@@ -288,13 +289,13 @@ int main(int argc, char **argv)
     put(0x3608, 0x00020000u);
     nv2a_pb_resync(0x2500);
     nv2a_pb_scan_staged(0x2518);
-    REQUIRE(seen_count == 33 && observed(31, 0x0100, 0x67u) &&
-            observed(32, 0x0430, 214) && dma_subroutine == 0x2510u,
+    REQUIRE(seen_count == 32 && observed(30, 0x0100, 0x67u) &&
+            observed(31, 0x0430, 214) && dma_subroutine == 0x2510u,
             "RETURN uses a guest-updated subroutine address");
 
     {
-        unsigned seen_before = seen_count, calls_before = index_run_calls;
-        unsigned words_before = index_run_words;
+        unsigned seen_before = seen_count, calls_before = run_calls;
+        unsigned words_before = run_words;
 
         put(0x3700, 0x40000000u | (4u << 18) | 0x1800u);
         put(0x3704, 0x00020001u);
@@ -308,14 +309,14 @@ int main(int argc, char **argv)
                 observed(seen_before + 1, 0x1800, 0x00040003u) &&
                 observed(seen_before + 2, 0x1800, 0x00060005u) &&
                 observed(seen_before + 3, 0x1800, 0x00080007u),
-                "segment index runs preserve split packet words");
-        REQUIRE(index_run_calls == calls_before + 2 &&
-                index_run_words == words_before + 4,
-                "segment index runs retain packet split boundaries");
+                "segment method runs preserve split packet words");
+        REQUIRE(run_calls == calls_before + 2 &&
+                run_words == words_before + 4,
+                "segment method runs retain packet split boundaries");
     }
 
     {
-        unsigned seen_before = seen_count, calls_before = index_run_calls;
+        unsigned seen_before = seen_count, calls_before = run_calls;
 
         put(0x3720, 0x40000000u | (2u << 18) | (1u << 13) | 0x1808u);
         put(0x3724, 301);
@@ -324,7 +325,7 @@ int main(int argc, char **argv)
         put(0x3730, 303);
         put(0x3734, 304);
         scan(0x3720, 0x3738);
-        REQUIRE(index_run_calls == calls_before &&
+        REQUIRE(run_calls == calls_before &&
                 seen_count == seen_before + 4 &&
                 observed(seen_before + 0, 0x1808, 301) &&
                 observed(seen_before + 1, 0x1808, 302) &&
@@ -334,8 +335,8 @@ int main(int argc, char **argv)
     }
 
     {
-        unsigned seen_before = seen_count, calls_before = index_run_calls;
-        unsigned words_before = index_run_words;
+        unsigned seen_before = seen_count, calls_before = run_calls;
+        unsigned words_before = run_words;
 
         put(0x3800, 0x40000000u | (3u << 18) | 0x1808u);
         put(0x3804, 401);
@@ -347,10 +348,10 @@ int main(int argc, char **argv)
                 observed(seen_before + 0, 0x1808, 401) &&
                 observed(seen_before + 1, 0x1808, 402) &&
                 observed(seen_before + 2, 0x1808, 403),
-                "staged index run preserves all words");
-        REQUIRE(index_run_calls == calls_before + 1 &&
-                index_run_words == words_before + 3,
-                "staged walker batches the contiguous index run");
+                "staged method run preserves all words");
+        REQUIRE(run_calls == calls_before + 1 &&
+                run_words == words_before + 3,
+                "staged walker batches the contiguous method run");
     }
 
     REQUIRE(VirtualFree(memory, 0, MEM_RELEASE), "free synthetic physical memory");

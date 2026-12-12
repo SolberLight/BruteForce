@@ -323,11 +323,22 @@ static int rejection_and_offscreen(const char *xbe)
     REQUIRE(surface && vb, "allocate rejection fixture buffers");
     method(0x0200, 16u << 16);
     method(0x0204, 16u << 16);
-    method(0x0208, 0);                            /* unsupported surface format */
-    method(0x020C, 1);                            /* fallback pitch/width yields zero bpp */
+    method(0x0208, 0x108);
+    method(0x020C, 64);
     method(0x0210, surface - XBOX_CONTIG_BASE);
     method(0x1720, vb - XBOX_CONTIG_BASE);
     method(0x1760, 0x1042);
+    /* A collinear screen triangle, before the composite matrix is set: after
+     * it, inline vertices are transformed too (xboxrecomp #359). */
+    method(0x17FC, 5);
+    for (i = 0; i < 3; i++) {
+        method_float(0x1500, (float)(i * 8));
+        method_float(0x1504, (float)(i * 8));
+        method_float(0x1508, 1);
+    }
+    method(0x17FC, 0);
+    method(0x0208, 0);                            /* unsupported surface format */
+    method(0x020C, 1);                            /* fallback pitch/width yields zero bpp */
     set_matrix();
     memcpy(guest(vb), inside, sizeof inside);
     array_draw(5, 3);
@@ -335,13 +346,6 @@ static int rejection_and_offscreen(const char *xbe)
     method(0x020C, 64);
     memcpy(guest(vb), outside, sizeof outside);
     array_draw(5, 3);                             /* counted once, not once per counter */
-    method(0x17FC, 5);
-    for (i = 0; i < 3; i++) {
-        method_float(0x1500, (float)(i * 8));
-        method_float(0x1504, (float)(i * 8));
-        method_float(0x1508, 1);
-    }
-    method(0x17FC, 0);                            /* collinear screen triangle */
     puts("GPU audit rejection fixture passed");
     return 1;
 }

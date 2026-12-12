@@ -1,8 +1,8 @@
 diff --git a/src/kernel/kernel.h b/src/kernel/kernel.h
-index 0030a67..d9c95c8 100644
+index 1259d2e..57153b9 100644
 --- a/src/kernel/kernel.h
 +++ b/src/kernel/kernel.h
-@@ -922,6 +922,8 @@ enum {
+@@ -929,6 +929,8 @@ enum {
   * hold-off, keyed on the gate when it is on and on the raised-IRQL count
   * (xbox_IrqlBlocksInterrupts) when it is off. */
  int     xbox_IrqSafePointsOn(void);
@@ -12,7 +12,7 @@ index 0030a67..d9c95c8 100644
   * calls it on g_esp (a worker stack the caller set up) at the device IRQL. */
  void    xbox_IrqSetHandler(int line, void (*run)(void));
 diff --git a/src/kernel/kernel_hal.c b/src/kernel/kernel_hal.c
-index 45d548c..9cc7142 100644
+index 38aeeaf..32df263 100644
 --- a/src/kernel/kernel_hal.c
 +++ b/src/kernel/kernel_hal.c
 @@ -434,6 +434,12 @@ int xbox_IrqSafePointsOn(void)
@@ -29,7 +29,7 @@ index 45d548c..9cc7142 100644
  {
      irq_config_once();
 diff --git a/src/usb/ohci.c b/src/usb/ohci.c
-index 5462e9a..33e76e3 100644
+index 94c6b17..d39b823 100644
 --- a/src/usb/ohci.c
 +++ b/src/usb/ohci.c
 @@ -1,10 +1,7 @@
@@ -64,7 +64,7 @@ index 5462e9a..33e76e3 100644
  
  static uint32_t *reg_of(OhciController *hc, uint32_t off)
  {
-@@ -1046,14 +1053,8 @@ static void ohci_reset(OhciController *hc, uint32_t base, int index)
+@@ -1055,14 +1062,8 @@ static void ohci_reset(OhciController *hc, uint32_t base, int index)
   * hardware does -- an interrupt arrives when the controller decides, not when
   * the driver next reads a register.
   *
@@ -80,7 +80,7 @@ index 5462e9a..33e76e3 100644
  {
      /* This thread calls recompiled code, so it needs what any thread running
       * recompiled code needs: its own TIB. The guest register set is already
-@@ -1063,7 +1064,7 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
+@@ -1072,7 +1073,7 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
       * dereferences null before it executes a line of its own body. That is
       * what killed the process here, two interrupts in, with no fault report
       * because the fault was in the runtime rather than in the title. */
@@ -89,7 +89,7 @@ index 5462e9a..33e76e3 100644
      int plugged = 0;
      uint32_t last_status = 0;
      unsigned repeats = 0;
-@@ -1072,32 +1073,22 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
+@@ -1081,32 +1082,22 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
      unsigned last_ack = 0;
      unsigned first_port = 0, settle = 0;
  
@@ -126,7 +126,7 @@ index 5462e9a..33e76e3 100644
              continue;
          }
          if (!(enable & INTR_MIE))
-@@ -1123,7 +1114,8 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
+@@ -1132,7 +1123,8 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
              s_plugged_pads = 1;
              first_port = port;
              fprintf(stderr, "  [OHCI0] operational after %u ms; device "
@@ -136,7 +136,7 @@ index 5462e9a..33e76e3 100644
              fflush(stderr);
          }
  
-@@ -1133,7 +1125,7 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
+@@ -1142,7 +1134,7 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
           * RECOMP_USB_PADS sets how many (1-4). */
          if (plugged && s_plugged_pads < s_npads
              && usb_gamepad_configured(s_plugged_pads - 1)) {
@@ -145,7 +145,7 @@ index 5462e9a..33e76e3 100644
                  unsigned port = (first_port + (unsigned)s_plugged_pads) % s_ndp;
                  hc->reg[(HcRhPortStatus1 + port * 4) / 4] |= PORT_CCS | PORT_CSC;
                  hc->reg[HcInterruptStatus / 4] |= INTR_RHSC;
-@@ -1155,10 +1147,8 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
+@@ -1164,10 +1156,8 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
           * a frame ever starting, enumeration stops one transfer past
           * SET_ADDRESS with the driver waiting for time to pass.
           *
@@ -158,7 +158,7 @@ index 5462e9a..33e76e3 100644
          {
              uint32_t hcca = hc->reg[HcHCCA / 4];
  
-@@ -1316,7 +1306,7 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
+@@ -1325,7 +1315,7 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
                  fflush(stderr);
                  if (gated)
                      xbox_DispatchGateLeave();
@@ -167,7 +167,7 @@ index 5462e9a..33e76e3 100644
              }
          } else {
              last_status = status;
-@@ -1330,21 +1320,56 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
+@@ -1339,21 +1329,56 @@ static DWORD WINAPI ohci_thread(LPVOID unused)
      return 0;
  }
  
@@ -231,7 +231,7 @@ index 5462e9a..33e76e3 100644
      s_trace   = getenv("RECOMP_USB_TRACE") != NULL;
      {
          const char *hcspec = getenv("RECOMP_USB_HC");
-@@ -1366,15 +1391,31 @@ void xbox_OhciInit(void)
+@@ -1375,15 +1400,31 @@ void xbox_OhciInit(void)
      /* No decoder for this host's instructions, so a trapped access could not
       * be answered. Leave the aperture as plain memory -- the title then sees
       * no controller, exactly as with RECOMP_USB unset -- and say so. */
@@ -265,7 +265,7 @@ index 5462e9a..33e76e3 100644
  
      /* The registers have to fault to be answered. The MCPX aperture is mapped
       * as plain committed memory, so both blocks are made inaccessible here and
-@@ -1386,46 +1427,98 @@ void xbox_OhciInit(void)
+@@ -1395,46 +1436,98 @@ void xbox_OhciInit(void)
       * A failed protect switches the model off rather than leaving it half on:
       * a controller whose registers read as zero out of RAM is exactly the
       * situation this exists to end, and it would look identical. */
@@ -391,7 +391,7 @@ index 5462e9a..33e76e3 100644
          return NULL;
      for (i = 0; i < 2; i++)
          if (va >= s_hc[i].base && va < s_hc[i].base + XBOX_OHCI_SIZE)
-@@ -1511,7 +1604,7 @@ void xbox_OhciReport(void)
+@@ -1520,7 +1613,7 @@ void xbox_OhciReport(void)
  {
      int i;
  

@@ -582,14 +582,24 @@ static BOOL CALLBACK register_fence_event(PINIT_ONCE once, PVOID parameter, PVOI
     return TRUE;
 }
 
-static void register_fence_interrupt(uint32_t device_va)
+/* The title's graphics interrupt signals the fence event it built itself, so
+ * either software trap registers it: the framework's RECOMP_PGRAPH_TRAP=1, the
+ * default for the experimental tutorial, or the legacy RECOMP_PGRAPH_IRQ=1,
+ * which only the staged walker drives. */
+static int env_is_one(const char *name)
+{
+    const char *value = getenv(name);
+    return value && *value == '1';              /* as the framework reads them */
+}
+
+static void register_fence_interrupt(uint32_t device_va, int legacy_trap)
 {
     static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
     volatile uint32_t *field;
     uint32_t interrupt, miniport;
     const char *walk = getenv("RECOMP_PB_WALK");
 
-    if (!walk || strcmp(walk, "staged") != 0) {
+    if (legacy_trap && (!walk || strcmp(walk, "staged") != 0)) {
         fprintf(stderr, "[GPU] RECOMP_PGRAPH_IRQ=1 requires RECOMP_PB_WALK=staged\n");
         abort();
     }
@@ -654,11 +664,10 @@ void sub_00371AB0_enter(void)
     nv2a_pb_set_semaphore_target(semaphore_va);
     if (previous == 0)
         fprintf(stderr, "[GPU] Registered guest semaphore 0x%08X\n", semaphore_va);
-    {
-        const char *irq = getenv("RECOMP_PGRAPH_IRQ");
-        if (irq && *irq == '1')
-            register_fence_interrupt(device_va);
-    }
+    if (env_is_one("RECOMP_PGRAPH_IRQ"))
+        register_fence_interrupt(device_va, 1);
+    else if (env_is_one("RECOMP_PGRAPH_TRAP"))
+        register_fence_interrupt(device_va, 0);
 }
 
 static volatile uint32_t *pfb_device_global;

@@ -168,12 +168,11 @@ G4 and the existing Phase 5 exit remain open.
 Retained complete A1 evidence now establishes material index-word dispatch
 volume: 73,787,237 `ARRAY_ELEMENT16` words plus 115,904
 `ARRAY_ELEMENT32` words expand to 147,690,378 indices, exactly matching the
-requested and buffered totals. Patch 0046 adds default-off
-`RECOMP_PB_INDEX_RUNS=1` across both selected walkers. Exact executor state,
-CALL, physical-wrap, packet/segment split and audit-scalar cases pass
-synthetically. This is not a rendered-output comparison or Brute Force timing
-result, so promotion remains open and separate from the texture-index
-campaign.
+requested and buffered totals. Patch 0046's default-off
+`RECOMP_PB_INDEX_RUNS=1` was retired in the v0.19 rebase in favour of
+upstream #365's always-on method runs, which the GPU audit declines. No
+off variant remains, so index-word batching can no longer be measured as
+an isolated A/B; its effect, if any, is part of the v0.19 baseline.
 
 Patch 0045 now supplies bounded event acknowledgement, an independent idle
 wait, and guarded segment-at-a-time PUT consumption behind separate

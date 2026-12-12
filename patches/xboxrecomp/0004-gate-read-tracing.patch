@@ -1,10 +1,10 @@
 diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
-index 9476517..3e70ef2 100644
+index 2c61727..d8f96e0 100644
 --- a/src/kernel/kernel_bridge.c
 +++ b/src/kernel/kernel_bridge.c
-@@ -4748,30 +4748,26 @@ static void bridge_NtReadFile(void)
-     g_eax = (uint32_t)xbox_NtReadFile(handle, NULL, NULL, NULL, &ios,
-                 XBOX_TO_NATIVE(buffer_va), length, poff);
+@@ -4848,30 +4848,26 @@ static void bridge_NtReadFile(void)
+                                       XboxFilePositionInformation);
+     }
  
 -    /* What a read actually delivered. A decoder that rejects its input cannot
 -     * say whether the bytes were wrong or the read was, and the two look

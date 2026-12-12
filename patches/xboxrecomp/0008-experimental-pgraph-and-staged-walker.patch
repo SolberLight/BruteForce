@@ -1,16 +1,8 @@
 diff --git a/src/kernel/kernel.h b/src/kernel/kernel.h
-index d9c95c8..0e33450 100644
+index 57153b9..72351ab 100644
 --- a/src/kernel/kernel.h
 +++ b/src/kernel/kernel.h
-@@ -908,6 +908,7 @@ enum {
-     XBOX_IRQ_VBLANK,
-     XBOX_IRQ_APU,
-     XBOX_IRQ_OHCI,
-+    XBOX_IRQ_PGRAPH,
-     XBOX_IRQ_LINES
- };
- /* What xbox_IrqPost tells the device model to do. */
-@@ -937,6 +938,12 @@ unsigned long xbox_DispatchGateOwner(void);
+@@ -947,6 +947,12 @@ unsigned long xbox_DispatchGateOwner(void);
   * or RECOMP_IRQ_SAFE_FORCE): one line naming the holder it runs beside (the
   * first 20 per line), and a count in the [IRQ] summary. */
  void    xbox_IrqNoteUngated(int line);
@@ -24,10 +16,10 @@ index d9c95c8..0e33450 100644
  /* DPCs queued by an interrupt (the queue in kernel_bridge.c). On the console
   * one runs when the processor drops below DISPATCH, before the interrupted
 diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
-index bbada63..fb66164 100644
+index 2352ffe..4f5d291 100644
 --- a/src/kernel/kernel_bridge.c
 +++ b/src/kernel/kernel_bridge.c
-@@ -2807,6 +2807,204 @@ static int kernel_call_isr(uint32_t vector)
+@@ -2836,6 +2836,211 @@ static int kernel_call_isr(uint32_t vector)
  #define NV2A_PCRTC_INTR_VBLANK (1u << 0)
  #define NV2A_PCRTC_INTR_EN_0   0x00600140u
  #define NV2A_VECTOR            3u
@@ -69,7 +61,14 @@ index bbada63..fb66164 100644
 +
 +    if (enabled < 0) {
 +        const char *env = getenv("RECOMP_PGRAPH_IRQ");
++        const char *trap = getenv("RECOMP_PGRAPH_TRAP");
 +        enabled = env && *env == '1';
++        if (enabled && trap && *trap == '1') {
++            /* Both would trap the same NO_OPERATION to the same ISR. */
++            fprintf(stderr, "  [PGRAPH] RECOMP_PGRAPH_IRQ=1 and RECOMP_PGRAPH_TRAP=1 "
++                            "are exclusive\n");
++            abort();
++        }
 +    }
 +    if (!enabled)
 +        return 0;
@@ -232,7 +231,7 @@ index bbada63..fb66164 100644
  
  /* Milliseconds on the performance counter, for the vblank schedule, the
   * kernel timers and the vblank ack wait. GetTickCount64 is not good enough
-@@ -3605,7 +3803,8 @@ typedef struct {
+@@ -3686,7 +3891,8 @@ typedef struct {
  } XboxTimer;
  static XboxTimer g_timers[XBOX_MAX_TIMERS];
  static CRITICAL_SECTION g_timer_lock;
@@ -242,15 +241,15 @@ index bbada63..fb66164 100644
  
  /* Whether the timer thread runs the paced loop below (kernel_timer_loop_ns):
   * only for what needs it, the 60 Hz vblank (RECOMP_VBLANK=paced) and the
-@@ -3713,6 +3912,7 @@ static void kernel_timer_loop_ns(void)
-          * drains at a raise runs now rather than at the next edge. */
+@@ -3795,6 +4001,7 @@ static void kernel_timer_loop_ns(void)
          xbox_HostTimerSleepNs(wait);
          kernel_vblank_tick_ns(xbox_HostNowNs(), &vbl_next);
+         kernel_gpu_trap_tick();
 +        kernel_graph_maybe_raise();
          busy = kernel_drain_dpcs(&ran);   /* deferred work, before due timers */
          now_ms = kernel_timer_clock_ms();
          kernel_fire_timers(now_ms, &timer_due);
-@@ -3740,15 +3940,31 @@ static void kernel_timer_loop_ns(void)
+@@ -3822,15 +4029,31 @@ static void kernel_timer_loop_ns(void)
      }
  }
  
@@ -284,7 +283,7 @@ index bbada63..fb66164 100644
          return 0;
      }
      g_esp = XBOX_WORKER_STACK_TOP(slot);
-@@ -3762,10 +3978,13 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
+@@ -3844,10 +4067,13 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
              fprintf(stderr, "  [KERNEL] timer thread has no TIB; "
                              "timer DPCs will not run\n");
              fflush(stderr);
@@ -298,15 +297,15 @@ index bbada63..fb66164 100644
  
      if (!kernel_timer_paced()) {
          /* Neither the 60 Hz vblank nor the gate: the 10 ms tick, the
-@@ -3777,6 +3996,7 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
- 
+@@ -3860,6 +4086,7 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
              Sleep(10);
              kernel_vblank_tick();  /* the GPU's frame clock */
+             kernel_gpu_trap_tick();
 +            kernel_graph_maybe_raise();
              kernel_drain_dpcs(&ran);
              kernel_fire_timers(kernel_timer_clock_ms(), &timer_due);
          }
-@@ -3801,6 +4021,52 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
+@@ -3884,6 +4111,52 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
      return 0;
  }
  
@@ -359,7 +358,7 @@ index bbada63..fb66164 100644
  /* Shared by KeSetTimer and KeSetTimerEx; period is 0 for the former. */
  static void kernel_set_timer(uint32_t timer_va, long long due_100ns,
                               long period_ms, uint32_t dpc_va)
-@@ -3809,11 +4075,7 @@ static void kernel_set_timer(uint32_t timer_va, long long due_100ns,
+@@ -3892,11 +4165,7 @@ static void kernel_set_timer(uint32_t timer_va, long long due_100ns,
      int i, free_slot = -1;
      uint32_t was_set = 0;
  
@@ -372,13 +371,19 @@ index bbada63..fb66164 100644
  
      EnterCriticalSection(&g_timer_lock);
      for (i = 0; i < XBOX_MAX_TIMERS; i++) {
-@@ -7540,16 +7802,20 @@ static void bridge_RtlCaptureStackBackTrace(void)
+@@ -7584,7 +7853,8 @@ static void bridge_RtlCaptureStackBackTrace(void)
  typedef struct { uint32_t guest_va; HANDLE host_handle; uint32_t in_use; } KE_SHADOW_SLOT;
  static KE_SHADOW_SLOT g_ke_shadow[KE_SHADOW_SIZE];
  static CRITICAL_SECTION g_ke_shadow_cs;
 -static int g_ke_shadow_init;
 +static INIT_ONCE g_ke_shadow_once = INIT_ONCE_STATIC_INIT;
 +static volatile LONG g_ke_explicit_title_events;
+ /* One past the highest slot ever used. Slots are taken lowest-first, so the
+  * searches stop here instead of walking all 4096: KeSetEvent and
+  * KeWaitForSingleObject look a VA up on every call, and a title that signals
+@@ -7592,14 +7862,18 @@ static int g_ke_shadow_init;
+  * 64 KB of mostly empty slots. Read and written under g_ke_shadow_cs. */
+ static uint32_t g_ke_shadow_top;
  
 -static void ke_shadow_init(void)
 +static BOOL CALLBACK ke_shadow_initialize(PINIT_ONCE once, PVOID parameter, PVOID *context)
@@ -390,6 +395,7 @@ index bbada63..fb66164 100644
 -    /* Wipe any stale pointers from a prior lifecycle (defensive). */
      memset(g_ke_shadow, 0, sizeof(g_ke_shadow));
 -    g_ke_shadow_init = 1;
++    g_ke_shadow_top = 0;
 +    return TRUE;
 +}
 +
@@ -399,7 +405,7 @@ index bbada63..fb66164 100644
  }
  
  /* Insert a mapping guest_va -> host HANDLE. Replaces any prior mapping for
-@@ -7571,6 +7837,7 @@ static void ke_shadow_insert(uint32_t guest_va, HANDLE host)
+@@ -7621,6 +7895,7 @@ static void ke_shadow_insert(uint32_t guest_va, HANDLE host)
              if (g_ke_shadow[i].host_handle && g_ke_shadow[i].host_handle != host)
                  CloseHandle(g_ke_shadow[i].host_handle);
              g_ke_shadow[i].host_handle = host;
@@ -407,7 +413,7 @@ index bbada63..fb66164 100644
              LeaveCriticalSection(&g_ke_shadow_cs);
              return;
          }
-@@ -7661,22 +7928,55 @@ static void ke_shadow_remove(uint32_t guest_va)
+@@ -7713,22 +7988,55 @@ static void ke_shadow_remove(uint32_t guest_va)
   * once now blocks until the event is set, and on a title whose setter the
   * runtime does not model yet (a GPU interrupt, say) that turns a spin into a
   * hang. Turn it on for a title that waits on events it built itself. */
@@ -471,9 +477,9 @@ index bbada63..fb66164 100644
      hdr = BRIDGE_MEM32(guest_va);
      if (((hdr & 0xFFu) != 0 && (hdr & 0xFFu) != 1) || ((hdr >> 16) & 0xFFu) != 4)
          return NULL;
-@@ -7686,18 +7986,26 @@ static HANDLE ke_guest_event(uint32_t guest_va, int *type)
+@@ -7738,20 +8046,28 @@ static HANDLE ke_guest_event(uint32_t guest_va, int *type)
      EnterCriticalSection(&g_ke_shadow_cs);
-     for (i = 0; i < KE_SHADOW_SIZE; i++) {
+     for (i = 0; i < g_ke_shadow_top; i++) {
          if (g_ke_shadow[i].in_use && g_ke_shadow[i].guest_va == guest_va) {
 -            h = g_ke_shadow[i].in_use == 2 ? g_ke_shadow[i].host_handle : NULL;
 +            if (explicit_registration || g_ke_shadow[i].in_use == 2 ||
@@ -495,12 +501,14 @@ index bbada63..fb66164 100644
 +                g_ke_shadow[i].in_use      = explicit_registration ? 3 : 2;
                  g_ke_shadow[i].guest_va    = guest_va;
                  g_ke_shadow[i].host_handle = h;
+                 if (i >= g_ke_shadow_top)
+                     g_ke_shadow_top = i + 1;
 +                if (explicit_registration)
 +                    InterlockedExchange(&g_ke_explicit_title_events, 1);
              }
              break;
          }
-@@ -7712,6 +8020,21 @@ static HANDLE ke_guest_event(uint32_t guest_va, int *type)
+@@ -7766,6 +8082,21 @@ static HANDLE ke_guest_event(uint32_t guest_va, int *type)
      return h;
  }
  
@@ -523,18 +531,9 @@ index bbada63..fb66164 100644
   * Data Exports (102, 120, 154, 240, 245, 249)
   *
 diff --git a/src/kernel/kernel_hal.c b/src/kernel/kernel_hal.c
-index 9cc7142..7140285 100644
+index 32df263..7140285 100644
 --- a/src/kernel/kernel_hal.c
 +++ b/src/kernel/kernel_hal.c
-@@ -350,7 +350,7 @@ static int s_dpc_on;            /* RECOMP_DPC_ON_RAISE, under the gate */
- static XBOX_THREAD_LOCAL int t_guest_thread;
- static XBOX_THREAD_LOCAL int t_in_dpc;
- static uint64_t s_irq_wait_ns;
--static const char *const s_irq_names[XBOX_IRQ_LINES] = { "vblank", "apu", "ohci" };
-+static const char *const s_irq_names[XBOX_IRQ_LINES] = { "vblank", "apu", "ohci", "pgraph" };
- 
- static struct {
-     volatile LONG posted[XBOX_IRQ_LINES], on_holder[XBOX_IRQ_LINES],
 @@ -814,10 +814,10 @@ void xbox_IrqReport(void)
  
      xbox_IrqStatsGet(&s, 1);
@@ -579,10 +578,10 @@ index 9cc7142..7140285 100644
  }
  
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 7ea9367..cb013aa 100644
+index 31a63e4..8ddb90b 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
-@@ -4475,6 +4475,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4811,6 +4811,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              s_gpu.idx[s_gpu.idx_count++] = param;
          break;
      case NV097_NO_OPERATION:
@@ -590,20 +589,20 @@ index 7ea9367..cb013aa 100644
 +            xbox_Nv2aGraphSoftwareTrap(subch, method, param);
          /* Non-zero, it is one of D3D's software methods, which the GPU traps
           * to D3D's interrupt handler on the console. Only the swap's interval
-          * matters here (nv2a_flip_hold.h); the rest stays a no-op. */
+          * matters here (nv2a_flip_hold.h); the rest stays a no-op.
 diff --git a/src/kernel/nv2a_pb_scan.c b/src/kernel/nv2a_pb_scan.c
-index 5fab4c3..9cb124e 100644
+index a339477..5526ca5 100644
 --- a/src/kernel/nv2a_pb_scan.c
 +++ b/src/kernel/nv2a_pb_scan.c
-@@ -45,6 +45,7 @@ static uint32_t s_tot_calls;
- extern void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param);
+@@ -46,6 +46,7 @@ extern void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
  extern int nv2a_pb_exec_constant_word(uint32_t method, uint32_t param);
+ extern int nv2a_pb_exec_run(uint32_t method, const uint32_t *p, uint32_t n);
  extern void nv2a_pb_exec_report(void);
 +extern void nv2a_pb_exec_walk_begin(void);
  
  /* One word to the executor. SET_TRANSFORM_CONSTANT words, the bulk of a
   * skinning title's stream, take the executor's short path (see
-@@ -202,9 +203,9 @@ void nv2a_pb_scan_report(void)
+@@ -203,9 +204,9 @@ void nv2a_pb_scan_report(void)
   * PUT. Addresses are physical; the contiguous window at XBOX_CONTIG_BASE is
   * the physical view.
   *
@@ -616,7 +615,7 @@ index 5fab4c3..9cb124e 100644
  #define PB_RAM_BYTES (64u * 1024u * 1024u)   /* XBOX_CONTIG_SIZE */
  
  /* A jump or call outside RAM means the walk is reading data as commands. */
-@@ -232,7 +233,7 @@ static int pb_bad_target(uint32_t w, uint32_t at, uint32_t target, uint32_t put)
+@@ -233,7 +234,7 @@ static int pb_bad_target(uint32_t w, uint32_t at, uint32_t target, uint32_t put)
          return 0;
      if (++total <= 16 || total % 100 == 0) {
          fprintf(stderr, "  [PB] bad target #%u 0x%08X from word 0x%08X at 0x%08X"
@@ -625,7 +624,7 @@ index 5fab4c3..9cb124e 100644
          if (total <= 4)
              for (k = 0; k < PB_HIST && k < s_hist_n; k++) {
                  unsigned i = (s_hist_n - 1 - k) % PB_HIST;
-@@ -250,6 +251,7 @@ static int pb_bad_target(uint32_t w, uint32_t at, uint32_t target, uint32_t put)
+@@ -251,6 +252,7 @@ static int pb_bad_target(uint32_t w, uint32_t at, uint32_t target, uint32_t put)
  }
  static uint32_t s_get = 0xFFFFFFFFu, s_ret;
  static int      s_in_call;
@@ -633,7 +632,7 @@ index 5fab4c3..9cb124e 100644
  
  /* A method whose parameters the walk has not all reached: the header said
   * `count` words and PUT came first. The DMA engine stalls at PUT and carries
-@@ -259,6 +261,12 @@ static int      s_in_call;
+@@ -260,6 +262,12 @@ static int      s_in_call;
  static uint32_t s_pend_left, s_pend_i, s_pend_method, s_pend_subch;
  static int      s_pend_noninc;
  
@@ -646,7 +645,7 @@ index 5fab4c3..9cb124e 100644
  /* DMA_GET is the GPU's fetch pointer: nothing at or past it has been read, and
   * XDK D3D relies on exactly that. Its fence wait reads GET and, when the fence
   * is far enough on, patches a "wake me" software method into the pushbuffer at
-@@ -270,6 +278,8 @@ static int      s_pend_noninc;
+@@ -271,6 +279,8 @@ static int      s_pend_noninc;
   * follows. */
  extern volatile uint32_t *xbox_Nv2aRegPtr(uint32_t offset);
  #define NV2A_USER_DMA_GET 0x800044u
@@ -655,7 +654,7 @@ index 5fab4c3..9cb124e 100644
  static uint32_t s_pub = 0xFFFFFFFFu;
  
  /* The title moved GET itself: XDK D3D resets the ring by writing DMA_PUT and
-@@ -298,8 +308,11 @@ static void pb_consume(const uint8_t *mem, uint32_t put, uint32_t *words)
+@@ -324,8 +334,11 @@ static void pb_consume(const uint8_t *mem, uint32_t put, uint32_t *words)
          /* Same walk, two consumers: the survey counts, the executor
           * acts. Keeping them on one decode means they can never
           * disagree about what the stream said. */
@@ -668,7 +667,7 @@ index 5fab4c3..9cb124e 100644
          s_get = (s_get + 4) & PB_PHYS_MASK;
          s_pend_i++;
          s_pend_left--;
-@@ -307,7 +320,7 @@ static void pb_consume(const uint8_t *mem, uint32_t put, uint32_t *words)
+@@ -333,7 +346,7 @@ static void pb_consume(const uint8_t *mem, uint32_t put, uint32_t *words)
      }
  }
  
@@ -677,7 +676,7 @@ index 5fab4c3..9cb124e 100644
  {
      const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
      uint32_t put = put_phys & PB_PHYS_MASK;
-@@ -316,12 +329,24 @@ void nv2a_pb_scan(uint32_t put_phys)
+@@ -342,12 +355,24 @@ void nv2a_pb_scan(uint32_t put_phys)
  
      if (!pb_walk_enabled())
          return;
@@ -703,7 +702,7 @@ index 5fab4c3..9cb124e 100644
  
      pb_consume(mem, put, &words);             /* the method PUT stalled inside */
  
-@@ -350,7 +375,9 @@ void nv2a_pb_scan(uint32_t put_phys)
+@@ -376,7 +401,9 @@ void nv2a_pb_scan(uint32_t put_phys)
              xbox_Nv2aAckBusyBits();
  
          if (s_get >= PB_RAM_BYTES) {
@@ -714,7 +713,7 @@ index 5fab4c3..9cb124e 100644
              break;
          }
          w = *(const uint32_t *)(mem + (0x80000000u | s_get));
-@@ -359,14 +386,16 @@ void nv2a_pb_scan(uint32_t put_phys)
+@@ -385,14 +412,16 @@ void nv2a_pb_scan(uint32_t put_phys)
          s_hist_n++;
  
          if (++words > 0x400000u || unknown > 64) {
@@ -733,7 +732,7 @@ index 5fab4c3..9cb124e 100644
              pb_flow(at, w, target);
              s_get = target;
              jumps++;
-@@ -374,39 +403,68 @@ void nv2a_pb_scan(uint32_t put_phys)
+@@ -400,39 +429,68 @@ void nv2a_pb_scan(uint32_t put_phys)
          }
          if ((w & 3u) == 1u) {                            /* jump */
              target = w & 0xFFFFFFFCu;
@@ -807,7 +806,7 @@ index 5fab4c3..9cb124e 100644
              uint32_t count  = (w >> 18) & 0x7FFu;
              uint32_t subch  = (w >> 13) & 7u;
              uint32_t method =  w & 0x1FFCu;
-@@ -439,6 +497,26 @@ void nv2a_pb_scan(uint32_t put_phys)
+@@ -465,6 +523,26 @@ void nv2a_pb_scan(uint32_t put_phys)
      s_tot_segments++;
  }
  
@@ -834,7 +833,7 @@ index 5fab4c3..9cb124e 100644
  /* RECOMP_PB_WALK=dma selects the DMA-engine walk above. The default is the
   * segment scan below, which is what the executor did before the walk existed.
   *
-@@ -478,14 +556,59 @@ int nv2a_pb_dma_walk(void)
+@@ -504,14 +582,67 @@ int nv2a_pb_dma_walk(void)
  static int s_in_call;
  int nv2a_pb_scan_in_call(void) { return s_in_call; }
  
@@ -851,13 +850,24 @@ index 5fab4c3..9cb124e 100644
 +    while (packet->left && *va < end_va && *words < 0x100000u) {
 +        uint32_t m = packet->noninc ? packet->method
 +                                    : packet->method + packet->index * 4;
-+        note(packet->subch, m);
-+        if (s_exec_enabled)
-+            exec_word(packet->subch, m, *(const uint32_t *)(mem + *va));
-+        *va += 4;
-+        ++*words;
-+        ++packet->index;
-+        --packet->left;
++        uint32_t room = (end_va - *va) / 4;
++        uint32_t limit = 0x100000u - *words;
++        uint32_t n;
++        if (room > limit)
++            room = limit;
++        n = exec_run(packet->subch, m, packet->noninc,
++                     (const uint32_t *)(mem + *va),
++                     packet->left < room ? packet->left : room);
++        if (!n) {
++            n = 1;
++            note(packet->subch, m, 1);
++            if (s_exec_enabled)
++                exec_word(packet->subch, m, *(const uint32_t *)(mem + *va));
++        }
++        *va += 4 * n;
++        *words += n;
++        packet->index += n;
++        packet->left -= n;
 +    }
 +    packet->next = *va;
 +}
@@ -868,6 +878,7 @@ index 5fab4c3..9cb124e 100644
 +                                uint32_t *ring_jump)
  {
      const uint8_t *mem = (const uint8_t *)xbox_GetMemoryOffset();
+     const uint32_t window_end = 0x80000000u + PB_RAM_BYTES;
      uint32_t words = 0;
 +    int returned = 0;
 +
@@ -888,31 +899,34 @@ index 5fab4c3..9cb124e 100644
  
      while (va < end_va && words < 0x100000u) {
 +        uint32_t at = va;
-         uint32_t w = *(const uint32_t *)(mem + va);
+         uint32_t w;
+ 
+         /* The 4 MB bounds are guesses: a pushbuffer near the top of the
+@@ -522,6 +653,9 @@ static uint32_t pb_walk_segment(uint32_t va, uint32_t end_va, int in_call,
+         if (end_va > window_end)
+             end_va = window_end;
+         w = *(const uint32_t *)(mem + va);
 +        s_hist[s_hist_n % PB_HIST].at = at;
 +        s_hist[s_hist_n % PB_HIST].w = w;
 +        s_hist_n++;
          va += 4;
          words++;
  
-@@ -493,65 +616,130 @@ static uint32_t pb_walk_segment(uint32_t va, uint32_t end_va, int in_call,
+@@ -529,74 +663,108 @@ static uint32_t pb_walk_segment(uint32_t va, uint32_t end_va, int in_call,
              uint32_t target = (w & 3u) == 1u ? (w & 0xFFFFFFFCu)
                                               : (w & 0x1FFFFFFCu);
              (*jumps)++;
 -            if (!in_call)
--                break;                        /* the ring: a jump ends it */
--            va = 0x80000000u | (target & 0x0FFFFFFFu);
-+            if (pb_bad_target(w, at, target, end_va & 0x0FFFFFFFu))
-+                break;
++            /* A target past the window (data read as a JUMP) is reported, and
++             * then not followed: the bound at the top of the loop ends it. */
++            pb_bad_target(w, at, target, end_va & 0x0FFFFFFFu);
 +            pb_flow(at, w, target);
 +            if (!in_call) {
-+                *ring_jump = 0x80000000u | target;
-+                break;
++                *ring_jump = 0x80000000u | (target & 0x0FFFFFFFu);
+                 break;                        /* the ring: a jump ends it */
 +            }
-+            va = 0x80000000u | target;
+             va = 0x80000000u | (target & 0x0FFFFFFFu);
              end_va = va + 0x400000u;
-+            if (end_va > 0x80000000u + PB_RAM_BYTES)
-+                end_va = 0x80000000u + PB_RAM_BYTES;
              continue;
          }
          if ((w & 0xFFFF0003u) == 0x00020000u) {  /* RETURN */
@@ -928,12 +942,10 @@ index 5fab4c3..9cb124e 100644
 -                uint32_t sub = 0x80000000u | ((w & 0xFFFFFFFCu) & 0x0FFFFFFFu);
 +                uint32_t target = w & 0xFFFFFFFCu;
 +                uint32_t sub, sub_end;
-+                if (pb_bad_target(w, at, target, end_va & 0x0FFFFFFFu))
-+                    break;
-+                sub = 0x80000000u | target;
++                /* Reported, then skipped by the window bound, as for JUMP. */
++                pb_bad_target(w, at, target, end_va & 0x0FFFFFFFu);
++                sub = 0x80000000u | (target & 0x0FFFFFFFu);
 +                sub_end = sub + 0x400000u;
-+                if (sub_end > 0x80000000u + PB_RAM_BYTES)
-+                    sub_end = 0x80000000u + PB_RAM_BYTES;
                  s_tot_calls++;
 +                pb_flow(at, w, target);
 +                if (getenv("RECOMP_PB_TRACE_CALLS") && s_tot_calls <= 16) {
@@ -962,11 +974,14 @@ index 5fab4c3..9cb124e 100644
 -
 -            for (uint32_t i = 0; i < count && va < end_va; i++) {
 -                uint32_t m = noninc ? method : method + i * 4;
--                note(subch, m);
--                if (s_exec_enabled)
--                    exec_word(subch, m, *(const uint32_t *)(mem + va));
--                va += 4;
--                words++;
+-                uint32_t room = (end_va - va) / 4;
+-                uint32_t n = exec_run(subch, m, noninc, (const uint32_t *)(mem + va),
+-                                      count - i < room ? count - i : room);
+-                if (!n) {
+-                    n = 1;
+-                    note(subch, m, 1);
+-                    if (s_exec_enabled)
+-                        exec_word(subch, m, *(const uint32_t *)(mem + va));
 +            PbSegmentPacket packet = {
 +                (w >> 18) & 0x7FFu, 0, w & 0x1FFCu, (w >> 13) & 7u, 0,
 +                (w & 0xE0000000u) == 0x40000000u
@@ -980,7 +995,10 @@ index 5fab4c3..9cb124e 100644
 +                    if (++incomplete_calls <= 8 || incomplete_calls % 100 == 0)
 +                        fprintf(stderr, "  [PB] incomplete CALL packet #%u at 0x%08X, resync\n",
 +                                incomplete_calls, va);
-+                }
+                 }
+-                va += 4 * n;
+-                words += n;
+-                i += n - 1;
 +                break;
              }
              continue;
@@ -1027,55 +1045,26 @@ index 5fab4c3..9cb124e 100644
      s_tot_jumps += jumps;
      s_tot_segments++;
 +    return ring_jump;
-+}
-+
-+void nv2a_pb_scan_wrapped(uint32_t start_va, uint32_t end_va,
-+                          uint32_t put_va, uint32_t fallback_va)
-+{
-+    uint32_t next = nv2a_pb_scan_segment(start_va, end_va);
-+    if (!next) {
-+        static unsigned missing_jumps;
-+        if (++missing_jumps <= 8 || missing_jumps % 100 == 0)
-+            fprintf(stderr, "  [PB] ring wrap #%u has no observed JUMP; "
-+                            "resync at 0x%08X\n", missing_jumps, fallback_va);
-+        next = fallback_va;
-+    }
-+    if (next > put_va) {
-+        fprintf(stderr, "  [PB] ring wrap target 0x%08X is beyond PUT 0x%08X, resync\n",
-+                next, put_va);
-+        s_segment_packet.left = 0;
-+        return;
-+    }
-+    if (next < put_va)
-+        nv2a_pb_scan_segment(next, put_va);
  }
+ 
+ /* Where the first top-level JUMP from va points, and the address just past
 diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
-index f2f1f6b..465833b 100644
+index 6c4ce11..8002f56 100644
 --- a/src/kernel/xbox_memory_layout.c
 +++ b/src/kernel/xbox_memory_layout.c
-@@ -28,6 +28,10 @@
+@@ -29,6 +29,9 @@
  #include <unistd.h>   /* _exit */
  #endif
  
 +extern int nv2a_pb_staged_walk(void);
 +extern void nv2a_pb_scan_staged(uint32_t);
-+extern void nv2a_pb_scan_wrapped(uint32_t, uint32_t, uint32_t, uint32_t);
 +
  /* XBE header field offsets (per xboxdevwiki.net/Xbe) */
  #define XBE_MAGIC_OFFSET        0x0000
  #define XBE_BASE_ADDR_OFFSET    0x0104
-@@ -1391,6 +1395,8 @@ static void framebuffer_probe_tick(void)
- /* The vblank's two status bits, which the vblank-ack thread owns. */
- #define NV2A_ACK_PMC_INTR_0         0x000100u
- #define NV2A_ACK_PMC_INTR_PCRTC     (1u << 24)
-+#define NV2A_ACK_PMC_INTR_PGRAPH    (1u << 12)
-+#define NV2A_ACK_PGRAPH_INTR        0x400100u
- #define NV2A_ACK_PCRTC_INTR_0       0x600100u
- #define NV2A_ACK_PCRTC_INTR_VBLANK  (1u << 0)
- 
-@@ -1427,6 +1433,12 @@ static void nv2a_ack_busy_bits(int flip_held)
-             else if (NV2A_ACK[i].offset == NV2A_ACK_PCRTC_INTR_0)
-                 mask &= ~NV2A_ACK_PCRTC_INTR_VBLANK;
+@@ -1459,6 +1462,12 @@ static void nv2a_ack_busy_bits(int flip_held)
+             if (NV2A_ACK[i].offset == NV2A_ACK_PMC_INTR_0)
+                 mask &= ~NV2A_ACK_PMC_INTR_PGRAPH;
          }
 +        if (xbox_Nv2aGraphTrapPending()) {
 +            if (NV2A_ACK[i].offset == NV2A_ACK_PMC_INTR_0)
@@ -1085,8 +1074,8 @@ index f2f1f6b..465833b 100644
 +        }
          /* Interlocked: the vblank-ack thread and the guest change other
           * bits of the same word meanwhile. */
-         if (*r & mask)
-@@ -1539,7 +1551,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
+         if (v & mask)
+@@ -1814,7 +1823,7 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                       * guess. */
                      extern void nv2a_pb_resync(uint32_t);
                      extern int  nv2a_pb_dma_walk(void);
@@ -1095,7 +1084,7 @@ index f2f1f6b..465833b 100644
  
                      if (nv2a_pb_dma_walk()) {
                          uint32_t get_now = *(volatile uint32_t *)
-@@ -1554,27 +1566,54 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
+@@ -1829,6 +1838,15 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
                              nv2a_pb_resync(get_now);
                          if (put != last_put)
                              nv2a_pb_scan(put);
@@ -1110,15 +1099,11 @@ index f2f1f6b..465833b 100644
 +                            nv2a_pb_scan_staged(put);
                      } else {
                          /* The segment scan, the default: the bytes between
--                         * the previous PUT and this one. The pushbuffer is a
--                         * ring, so PUT coming back below where it was is a
--                         * wrap, not a rewind; the ring's bounds are learned
--                         * from the lowest and highest PUT seen. */
-+                         * PUTs. At a wrap, scan to the end of the containing
-+                         * allocation and follow its actual JUMP. The largest
-+                         * PUT observed can stop in the middle of a packet,
-+                         * before the commands and JUMP written during wrap. */
-                         static uint32_t put_lo, put_hi;
+                          * the previous PUT and this one. The pushbuffer is a
+@@ -1838,6 +1856,16 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
+                          * taken to start at the lowest PUT seen. */
+                         static uint32_t put_lo;
+                         extern int nv2a_pb_scan_wrap(uint32_t, uint32_t);
 +                        static int trace_get = -1;
 +                        uint32_t get_now = *(volatile uint32_t *)
 +                                           ((char *)regs + NV2A_USER_DMA_GET);
@@ -1130,27 +1115,12 @@ index f2f1f6b..465833b 100644
 +                                            "0x%08X (last PUT 0x%08X, PUT 0x%08X)\n",
 +                                    get_written, get_now, last_put, put);
                          if (!put_lo || put < put_lo) put_lo = put;
-                         if (put > put_hi) put_hi = put;
                          if (last_put && put > last_put) {
                              nv2a_pb_scan_segment(XBOX_CONTIG_BASE | (last_put & 0x0FFFFFFFu),
-                                                  XBOX_CONTIG_BASE | (put      & 0x0FFFFFFFu));
-                         } else if (last_put && put < last_put) {
--                            if (put_hi > last_put)
--                                nv2a_pb_scan_segment(
--                                    XBOX_CONTIG_BASE | (last_put & 0x0FFFFFFFu),
--                                    XBOX_CONTIG_BASE | (put_hi   & 0x0FFFFFFFu));
--                            if (put > put_lo)
--                                nv2a_pb_scan_segment(
--                                    XBOX_CONTIG_BASE | (put_lo & 0x0FFFFFFFu),
--                                    XBOX_CONTIG_BASE | (put    & 0x0FFFFFFFu));
-+                            uint32_t start = XBOX_CONTIG_BASE | (last_put & 0x0FFFFFFFu);
-+                            uint32_t remaining = xbox_ContiguousBlockSize(start);
-+                            uint32_t end = remaining ? start + remaining
-+                                : XBOX_CONTIG_BASE | (put_hi & 0x0FFFFFFFu);
-+                            nv2a_pb_scan_wrapped(start, end,
-+                                XBOX_CONTIG_BASE | (put & 0x0FFFFFFFu),
-+                                XBOX_CONTIG_BASE | (put_lo & 0x0FFFFFFFu));
-+                        }
+@@ -1850,6 +1878,15 @@ static DWORD WINAPI nv2a_ack_thread(LPVOID param)
+                             nv2a_pb_scan_segment(XBOX_CONTIG_BASE | (put_lo & 0x0FFFFFFFu),
+                                                  XBOX_CONTIG_BASE | (put    & 0x0FFFFFFFu));
+                         }
 +                        if (trace_get) {
 +                            uint32_t get_after = *(volatile uint32_t *)
 +                                                 ((char *)regs + NV2A_USER_DMA_GET);
@@ -1159,6 +1129,7 @@ index f2f1f6b..465833b 100644
 +                                                "0x%08X -> 0x%08X (last PUT 0x%08X, "
 +                                                "PUT 0x%08X)\n",
 +                                        get_now, get_after, last_put, put);
-                         }
++                        }
                      }
                      /* Periodic, because what the title submits at init is not
+                      * what it submits once it is drawing a menu, and the

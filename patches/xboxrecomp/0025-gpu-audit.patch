@@ -710,7 +710,7 @@ index 0000000..cedb791
 +
 +#endif
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 64d50db..784f41f 100644
+index 9691633..5a1830c 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -49,6 +49,9 @@
@@ -736,7 +736,7 @@ index 64d50db..784f41f 100644
      nv2a_census_add("unhandled_method", method, 0);
      s_gpu.unhandled_total++;
      if (*slot) {
-@@ -1805,12 +1809,16 @@ static void raster_triangle(const float a[2], const float b[2],
+@@ -1823,12 +1827,16 @@ static void raster_triangle(const float a[2], const float b[2],
      uint32_t taps = 1;
      float tap_start[2] = {0.0f, 0.0f}, tap_step[2] = {0.0f, 0.0f};
  
@@ -755,7 +755,7 @@ index 64d50db..784f41f 100644
      if (software_cull_rejects(area)) {
          s_gpu.tris_culled++;
          return;
-@@ -1825,8 +1833,10 @@ static void raster_triangle(const float a[2], const float b[2],
+@@ -1843,8 +1851,10 @@ static void raster_triangle(const float a[2], const float b[2],
      /* Where this batch writes. The same check the per-pixel path made, made
       * once: a surface address landing on the title's own image is no safer
       * one pixel at a time than 4.9 MB at once. */
@@ -767,7 +767,7 @@ index 64d50db..784f41f 100644
  
      minx = (int)floorf(fminf(a[0], fminf(b[0], c[0])));
      maxx = (int)ceilf (fmaxf(a[0], fmaxf(b[0], c[0])));
-@@ -2288,10 +2298,14 @@ static int xf_near_clip_enabled(void);
+@@ -2399,10 +2409,14 @@ static int xf_near_clip_enabled(void);
  static Nv2aVertex *backend_slot(void)
  {
      if (!s_bverts
@@ -784,7 +784,7 @@ index 64d50db..784f41f 100644
      return &s_bverts[s_bcount];
  }
  
-@@ -2343,6 +2357,7 @@ static void backend_flush(int textured)
+@@ -2454,6 +2468,7 @@ static void backend_flush(int textured)
          batch.texture = &tex;
      }
      s_backend->draw(&surf, &batch);
@@ -792,7 +792,7 @@ index 64d50db..784f41f 100644
      s_gpu.tris_drawn += s_bcount / 3;
      s_bcount = 0;
      note_drawn();
-@@ -2357,10 +2372,14 @@ static float fog_factor(float d);
+@@ -2468,10 +2483,14 @@ static float fog_factor(float d);
  static Nv2aXVertex *xbackend_slot(void)
  {
      if (!s_xverts
@@ -809,7 +809,7 @@ index 64d50db..784f41f 100644
      return &s_xverts[s_xcount];
  }
  
-@@ -2435,6 +2454,7 @@ static void xbackend_flush(void)
+@@ -2546,6 +2565,7 @@ static void xbackend_flush(void)
      xb.vertices = s_xverts;
      xb.count = s_xcount;
      s_xbackend->draw(&surf, &xb);
@@ -817,7 +817,7 @@ index 64d50db..784f41f 100644
      s_gpu.tris_drawn += s_xcount / 3;
      s_xcount = 0;
      note_drawn();
-@@ -2452,8 +2472,10 @@ static void raster_indexed(uint32_t i0, uint32_t i1, uint32_t i2, uint32_t argb)
+@@ -2563,8 +2583,10 @@ static void raster_indexed(uint32_t i0, uint32_t i1, uint32_t i2, uint32_t argb)
  
      if (!fetch_attr(&s_gpu.attr[0], i0, p[0])
       || !fetch_attr(&s_gpu.attr[0], i1, p[1])
@@ -829,10 +829,10 @@ index 64d50db..784f41f 100644
      for (j = 0; j < 3; j++) {                        /* logical -> real pixels */
          p[j][0] *= aa_scale_x();
          p[j][1] *= aa_scale_y();
-@@ -3279,8 +3301,10 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
-     v[0] = va; v[1] = vb; v[2] = vc;
-     a = va->pos; b = vb->pos; c = vc->pos;
+@@ -3549,8 +3571,10 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
      T.a = a; T.b = b; T.c = c;
+     T.zlo = fminf(a[2], fminf(b[2], c[2]));
+     T.zhi = fmaxf(a[2], fmaxf(b[2], c[2]));
 -    if (T.bpp != 4 && T.bpp != 2)
 +    if (T.bpp != 4 && T.bpp != 2) {
 +        GPU_AUDIT(nv2a_gpu_audit_rejection(NV2A_AUDIT_INVALID_SURFACE_FORMAT));
@@ -841,7 +841,7 @@ index 64d50db..784f41f 100644
      if (a[3] <= 0.0f || b[3] <= 0.0f || c[3] <= 0.0f) {
          s_gpu.tris_behind++;
          return;
-@@ -3321,8 +3345,10 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
+@@ -3591,8 +3615,10 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
          if (a[k] > s_gpu.xf_max[k]) s_gpu.xf_max[k] = a[k];
      }
      s_gpu.xf_seeded = 1;
@@ -853,7 +853,7 @@ index 64d50db..784f41f 100644
      if (s_gpu.depth_test || s_gpu.depth_mask)
          T.zb = zbuf_current(1);
      if (tex_size_from_format(s_gpu.texs[0].color)) {
-@@ -3475,8 +3501,10 @@ static void raster_xf_clipped(const Nv2aVshOutput *a, const Nv2aVshOutput *b,
+@@ -3760,8 +3786,10 @@ static void raster_xf_clipped(const Nv2aVshOutput *a, const Nv2aVshOutput *b,
              p0[i].pos[j] = in[i]->pos[j] * in[i]->pos[3];
          for (pl = 0; pl < planes; pl++) {
              float d = xf_clip_dist(&p0[i], pl);
@@ -865,7 +865,7 @@ index 64d50db..784f41f 100644
              if (d < 0.0f)
                  inside = 0;
          }
-@@ -3846,20 +3874,29 @@ static int gpu_vsh_batch(void)
+@@ -4134,20 +4162,29 @@ static int gpu_vsh_batch(void)
      Nv2aXVsBatch vb;
  
      if (!s_xbackend || !s_xbackend->draw_vsh || !backend_draws() || !batch_uses_program()
@@ -899,7 +899,7 @@ index 64d50db..784f41f 100644
      }
      memset(&vb, 0, sizeof vb);
      raw = xvs_streams(&vb, n, mask, &first, &nv);
-@@ -3874,8 +3911,10 @@ static int gpu_vsh_batch(void)
+@@ -4162,8 +4199,10 @@ static int gpu_vsh_batch(void)
          if ((size_t)n * nin * 4 > s_xvs_in_cap) {
              size_t want = (size_t)n * nin * 4;
              float *p = (float *)realloc(s_xvs_in, want * sizeof *p);
@@ -911,7 +911,7 @@ index 64d50db..784f41f 100644
              s_xvs_in = p;
              s_xvs_in_cap = want;
          }
-@@ -3948,8 +3987,10 @@ static int gpu_vsh_batch(void)
+@@ -4236,8 +4275,10 @@ static int gpu_vsh_batch(void)
          break;
      }
  #undef XVS_TRI
@@ -923,7 +923,7 @@ index 64d50db..784f41f 100644
  
      xf_set_viewport();
      current_surface(&surf);
-@@ -3973,9 +4014,12 @@ static int gpu_vsh_batch(void)
+@@ -4261,9 +4302,12 @@ static int gpu_vsh_batch(void)
      vb.fog_param[0] = s_gpu.fog_param[0];
      vb.fog_param[1] = s_gpu.fog_param[1];
      if (!s_xbackend->draw_vsh(&surf, &vb)) {
@@ -936,7 +936,7 @@ index 64d50db..784f41f 100644
      gpu_vsh_verify(nv, mask, nin);
      s_gpu.batches_program++;
      s_gpu.verts_program += n;
-@@ -3990,25 +4034,33 @@ static void raster_batch_program(void)
+@@ -4278,25 +4322,33 @@ static void raster_batch_program(void)
  {
      uint32_t i, n = s_gpu.idx_count;
  
@@ -973,7 +973,7 @@ index 64d50db..784f41f 100644
          s_gpu.batches_ffp++;
          /* RECOMP_FFP_TRACE: the matrix and the first vertices of the first few
           * fixed-function batches, raw and transformed -- the one view that
-@@ -4262,18 +4314,27 @@ static void raster_batch(void)
+@@ -4550,18 +4602,27 @@ static void raster_batch(void)
      if (nv2a_census_active())
          census_draw(s_gpu.idx_count < 3 ? 'x' : batch_uses_program() ? 'P'
                      : batch_is_ffp() ? 'F' : batch_is_screen_space() ? 'S' : 'U');
@@ -1003,7 +1003,7 @@ index 64d50db..784f41f 100644
  
      /* Count why, once per batch: the texture stage cannot change inside one. */
      {
-@@ -4612,12 +4673,18 @@ static void draw_inline_array(void)
+@@ -4907,12 +4968,18 @@ static void draw_inline_array(void)
          off += (bytes + 3u) & ~3u;
      }
      vsize = off;
@@ -1024,7 +1024,7 @@ index 64d50db..784f41f 100644
      for (a = 0; a < NV_VERTEX_ATTRS; a++)
          if (s_gpu.attr[a].size)
              s_gpu.attr[a].stride = vsize;
-@@ -4654,8 +4721,10 @@ static void draw_immediate(void)
+@@ -4949,8 +5016,10 @@ static void draw_immediate(void)
      VertexAttr saved[NV_VERTEX_ATTRS];
      uint32_t i;
  
@@ -1036,7 +1036,7 @@ index 64d50db..784f41f 100644
  
      memcpy(saved, s_gpu.attr, sizeof saved);
      memset(s_gpu.attr, 0, sizeof s_gpu.attr);
-@@ -4692,6 +4761,9 @@ static void imm_emit_vertex(void)
+@@ -4987,6 +5056,9 @@ static void imm_emit_vertex(void)
  {
      uint32_t at = s_gpu.imm_count * IMM_VERTEX_DWORDS;
  
@@ -1046,7 +1046,7 @@ index 64d50db..784f41f 100644
      if (!s_gpu.prim || at + IMM_VERTEX_DWORDS > NV_MAX_INLINE)
          return;
      memcpy(&s_gpu.inline_buf[at], s_gpu.imm_attr, sizeof s_gpu.imm_attr);
-@@ -4851,6 +4923,7 @@ static void tex_stage_method(uint32_t method, uint32_t param)
+@@ -5146,6 +5218,7 @@ static void tex_stage_method(uint32_t method, uint32_t param)
          t->border = param;
          break;
      default:
@@ -1054,7 +1054,7 @@ index 64d50db..784f41f 100644
          break;
      }
      tex_update_valid(t);
-@@ -5035,6 +5108,7 @@ int nv2a_pb_exec_constant_word(uint32_t method, uint32_t param)
+@@ -5338,6 +5411,7 @@ int nv2a_pb_exec_constant_word(uint32_t method, uint32_t param)
      }
      if (!on || !s_exec_inited)
          return 0;
@@ -1062,7 +1062,18 @@ index 64d50db..784f41f 100644
      s_reg[(method & 0x1FFCu) / 4] = param;
      nv2a_vsh_constant_word(param);
      return 1;
-@@ -5042,6 +5116,7 @@ int nv2a_pb_exec_constant_word(uint32_t method, uint32_t param)
+@@ -5350,7 +5424,9 @@ int nv2a_pb_exec_run(uint32_t method, const uint32_t *p, uint32_t n)
+ {
+     uint32_t i;
+ 
+-    if (!s_exec_inited || !n
++    /* The GPU audit counts every method word (nv2a_gpu_audit_method and the
++     * array-input checks in the dispatcher): with it on, runs go word by word. */
++    if (!s_exec_inited || !n || nv2a_gpu_audit_enabled()
+             || (method != NV097_ARRAY_ELEMENT16 && method != 0x1808
+                 && method != NV097_INLINE_ARRAY))
+         return 0;
+@@ -5378,6 +5454,7 @@ int nv2a_pb_exec_run(uint32_t method, const uint32_t *p, uint32_t n)
  
  void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
  {
@@ -1070,7 +1081,7 @@ index 64d50db..784f41f 100644
      /* BACK_END_WRITE_SEMAPHORE_RELEASE. The title's pointer already names the
       * semaphore word; SET_SEMAPHORE_OFFSET is not added (in X-Men Legends it
       * held 0xFF000000 at times, which put the write outside guest memory). */
-@@ -5050,8 +5125,10 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5386,8 +5463,10 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          if (sem_va) {
              uint8_t *mem = (uint8_t *)xbox_GetMemoryOffset();
              *(volatile uint32_t *)(mem + sem_va) = param;
@@ -1081,7 +1092,7 @@ index 64d50db..784f41f 100644
      }
      if (!s_exec_inited) {
          const char *window_clip = getenv("RECOMP_WINDOW_CLIP");
-@@ -5194,7 +5271,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5526,7 +5605,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          return;
      }
      if (subch != 0) {                      /* 3D class lives on subchannel 0 */
@@ -1090,7 +1101,7 @@ index 64d50db..784f41f 100644
          return;
      }
      switch (method) {
-@@ -5214,7 +5291,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5546,7 +5625,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          if (s_gpu.window_clip_enabled)
              s_gpu.window_clip.exclusive = param & 1u;
          else
@@ -1099,7 +1110,7 @@ index 64d50db..784f41f 100644
          break;
      case 0x1D98:                       /* SET_CLEAR_RECT_HORIZONTAL */
          s_gpu.clear_rect_h = param;
-@@ -5242,7 +5319,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5574,7 +5653,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          if (s_gpu.software_cull_enabled)
              s_gpu.cull.enabled = param & 1u;
          else
@@ -1108,7 +1119,7 @@ index 64d50db..784f41f 100644
          break;
      case NV097_SET_CULL_FACE:
          if (s_gpu.software_cull_enabled) {
-@@ -5253,7 +5330,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5585,7 +5664,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              s_gpu.cull.face = param;
              s_gpu.cull.programmed |= 1;
          } else {
@@ -1117,7 +1128,7 @@ index 64d50db..784f41f 100644
          }
          break;
      case NV097_SET_FRONT_FACE:
-@@ -5265,7 +5342,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5597,7 +5676,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              s_gpu.cull.front = param;
              s_gpu.cull.programmed |= 2;
          } else {
@@ -1126,7 +1137,7 @@ index 64d50db..784f41f 100644
          }
          break;
      case NV097_SET_BLEND_EQUATION:
-@@ -5349,6 +5426,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5681,6 +5760,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          break;
      case NV097_CLEAR_SURFACE: {
          int backend_depth_clear = backend_draws() && s_backend->clear;
@@ -1135,7 +1146,7 @@ index 64d50db..784f41f 100644
          if (s_ftrace == 2)
              fprintf(stderr, "[FTRACE] clear %X surf %08X %ux%u colour %08X%c",
                      param, s_gpu.color_offset, s_gpu.clip_w, s_gpu.clip_h,
-@@ -5366,13 +5445,25 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5698,13 +5779,25 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          break;
      }
  
@@ -1162,7 +1173,7 @@ index 64d50db..784f41f 100644
              /* Three ways a batch can have arrived, and only one is in use at
               * a time: vertices completed by SET_VERTEX4F, a payload written
               * with INLINE_ARRAY, or indices into the title's own arrays. */
-@@ -5382,15 +5473,24 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5714,15 +5807,24 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
                  draw_inline_array();
              else
                  draw_primitive();
@@ -1187,7 +1198,7 @@ index 64d50db..784f41f 100644
          if (s_gpu.prim && s_gpu.inline_count < NV_MAX_INLINE)
              s_gpu.inline_buf[s_gpu.inline_count++] = param;
          break;
-@@ -5410,6 +5510,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5742,6 +5844,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
  
          if (!s_gpu.prim)
              break;
@@ -1197,7 +1208,7 @@ index 64d50db..784f41f 100644
          for (i = 0; i < count && s_gpu.idx_count < NV_MAX_INDICES; i++)
              s_gpu.idx[s_gpu.idx_count++] = start + i;
          break;
-@@ -5417,6 +5520,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5749,6 +5854,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
  
      case NV097_ARRAY_ELEMENT16:
          /* Two 16-bit indices per parameter word. */
@@ -1207,7 +1218,7 @@ index 64d50db..784f41f 100644
          if (s_gpu.prim && s_gpu.idx_count + 2 <= NV_MAX_INDICES) {
              s_gpu.idx[s_gpu.idx_count++] = (uint16_t)(param & 0xFFFF);
              s_gpu.idx[s_gpu.idx_count++] = (uint16_t)(param >> 16);
-@@ -5424,6 +5530,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5756,6 +5864,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          break;
  
      case 0x1808:                            /* ARRAY_ELEMENT32: one index */
@@ -1217,8 +1228,8 @@ index 64d50db..784f41f 100644
          if (s_gpu.prim && s_gpu.idx_count < NV_MAX_INDICES)
              s_gpu.idx[s_gpu.idx_count++] = param;
          break;
-@@ -5435,7 +5544,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
-          * matters here (nv2a_flip_hold.h); the rest stays a no-op. */
+@@ -5774,7 +5885,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+             xbox_Nv2aPgraphWaitAck(100);
          if (!nv2a_pb_exec_flip_pacing()) {
              if (!imm_vertex_method(method, param))
 -                note_unhandled(method, param);   /* as before the hold */
@@ -1226,7 +1237,7 @@ index 64d50db..784f41f 100644
              break;
          }
          if (param)
-@@ -5548,6 +5657,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5887,6 +5998,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          if (nv2a_census_active())
              nv2a_census_add("flip_surface", s_gpu.drawn_w << 16 | s_gpu.drawn_h, 0);
          nv2a_census_flip();
@@ -1236,7 +1247,7 @@ index 64d50db..784f41f 100644
          s_gpu.drawn_stale = 1;
          if (s_backend && s_backend->flip)
              s_backend->flip();
-@@ -5624,7 +5736,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5971,7 +6085,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
                  nv2a_window_clip_write(&s_gpu.window_clip, vertical,
                                         (method - first) / 4, param);
              } else {
@@ -1245,7 +1256,7 @@ index 64d50db..784f41f 100644
              }
              break;
          }
-@@ -5708,7 +5820,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -6055,7 +6169,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
                  a->size = 3;
              a->stride = (param >> 8)  & 0xFF;
          } else if (!imm_vertex_method(method, param)) {
@@ -1254,7 +1265,7 @@ index 64d50db..784f41f 100644
          }
          break;
      }
-@@ -5896,6 +6008,7 @@ void nv2a_pb_exec_report(void)
+@@ -6243,6 +6357,7 @@ void nv2a_pb_exec_report(void)
      }
      flip_hold_report();
      nv2a_census_write();
@@ -1263,7 +1274,7 @@ index 64d50db..784f41f 100644
          uint32_t flips, distinct, unknown;
          nv2a_frame_stats_take_report(&s_frame_stats, &flips, &distinct, &unknown);
 diff --git a/tests/nv2a_ffp_backend/CMakeLists.txt b/tests/nv2a_ffp_backend/CMakeLists.txt
-index 1a3cd19..05c389f 100644
+index 2a71639..cfad8f6 100644
 --- a/tests/nv2a_ffp_backend/CMakeLists.txt
 +++ b/tests/nv2a_ffp_backend/CMakeLists.txt
 @@ -7,6 +7,7 @@ set(NV2A_BACKEND_TEST_SOURCES
@@ -1275,10 +1286,10 @@ index 1a3cd19..05c389f 100644
  set(NV2A_BACKEND_FIXTURE nv2a_backend_fixture.c)
  add_executable(nv2a-ffp-backend-test nv2a_ffp_backend_test.c
 diff --git a/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c b/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
-index 487ec13..d2de51a 100644
+index 3f63fad..e150443 100644
 --- a/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
 +++ b/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
-@@ -41,6 +41,8 @@ void xbox_FramebufferWindowStart(void) {}
+@@ -44,6 +44,8 @@ void xbox_FramebufferWindowStart(void) {}
  void xbox_FramebufferWindowFrameStats(uint32_t draws) { (void)draws; }
  void xbox_FramebufferWindowPresent(uint32_t va, uint32_t pitch) { (void)va; (void)pitch; }
  void xbox_Nv2aFrameCounterFlip(void) {}
@@ -1416,7 +1427,7 @@ index 1bc4d1c..8fc844f 100644
  target_include_directories(nv2a-raster-batch-test PRIVATE ../../src/kernel ../../src)
  if(MSVC)
 diff --git a/tests/nv2a_raster_batch/nv2a_raster_batch_test.c b/tests/nv2a_raster_batch/nv2a_raster_batch_test.c
-index 699a975..3035373 100644
+index 56c29de..479bc0f 100644
 --- a/tests/nv2a_raster_batch/nv2a_raster_batch_test.c
 +++ b/tests/nv2a_raster_batch/nv2a_raster_batch_test.c
 @@ -51,6 +51,8 @@ void xbox_FramebufferWindowStart(void) {}

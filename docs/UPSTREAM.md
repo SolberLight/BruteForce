@@ -39,6 +39,118 @@ PR.
 
 ## Current comparison snapshot
 
+### 2026-12-11 rebase onto v0.19.0
+
+The local stack was rebased onto release v0.19.0
+(`e71693bb389e604cefd2f39dc35cc18b1a8ff5c2`; upstream `main` was still at
+that commit when checked on 2026-12-11). Each patch was replayed as a commit
+on v0.18.0, which reproduced the previous tree
+`a4ff697fa73b7b17347f6dc277a8d58bec6afc96` exactly, and then rebased with
+three-way merges. A `git range-diff` against the v0.18 stack was reviewed for
+lines lost without a conflict. The result is 46 patches with expected tree
+`9575e4dbf5a410d0553bb2a40f35268203062118`; a clean clone plus the
+committed patches reproduces it. No upstream changes or communications were
+made.
+
+Dispositions:
+
+- **Retired:** 0037 (identical to merged #371; dropped automatically) and
+  0046 (index-word runs). #365's default-on method runs cover the same
+  walkers and methods plus `INLINE_ARRAY`, so 0046's switch
+  `RECOMP_PB_INDEX_RUNS` no longer exists. Two 0046 properties were kept on
+  #365's path: runs are declined while the GPU audit (0025) is on, because
+  the audit counts every method word, and the segment walker's
+  0x100000-word limit applies to runs (0008).
+- **Reduced:** 0019 keeps only its `RECOMP_PB_TRACE_CALLS` half; #365's
+  `exec_verbose()` replaces the other.
+- **0008, ring wrap and segment control flow:** the default segment scan now
+  uses #369's wrap following (`nv2a_pb_scan_wrap`, falling back to the lowest
+  PUT) and #368's window bound. 0008's allocation-bounded
+  `nv2a_pb_scan_wrapped` was removed. A segment-walk JUMP or CALL target
+  outside the window is logged by 0008's `pb_bad_target` and then skipped,
+  as upstream does, instead of ending the segment. The DMA walker's
+  fail-stops are unchanged.
+- **0008, software-method traps:** #377's `RECOMP_PGRAPH_TRAP=1` and 0008's
+  `RECOMP_PGRAPH_IRQ=1` both remain; enabling both stops with an error,
+  because both would trap the same `NO_OPERATION`. The experimental
+  tutorial now defaults to `RECOMP_PGRAPH_TRAP=1`; an explicit
+  `RECOMP_PGRAPH_IRQ=1` selects the legacy trap. The title registers its
+  fence event under either trap.
+- **0008, kernel:** 0008's once-only Ke shadow initialization and explicit
+  title events were merged with #388's highest-slot bound.
+- **0013:** #374's new `depth_texel` called `wrap_coord`, which 0013 replaces
+  with `nv2a_texture_wrap_coord`. The text merged cleanly but did not link;
+  the call was moved to the shared helper (identical results, plus an
+  in-range fast path).
+- **0034:** retained over #344's six-buffer default; its fixture now expects
+  a 2,304-sample low mark at the 3,072-sample high mark.
+- **0036:** #377's trap-wait spin cleared the PFB flush bit directly. It now
+  goes through `nv2a_pfb_flush_ack`, so a `RECOMP_PFB_FLUSH_WAIT=1` waiter
+  is woken.
+- **0045:** PFB release while a trap is pending (the recorded PGRAPH/PFB
+  deadlock) now also recognizes #377's trap: with `RECOMP_PGRAPH_TRAP` on,
+  only a trap sets `PGRAPH_INTR`. `RECOMP_NV2A_SEGMENTS=1` accepts either
+  trap. New `trap-framework` and `no-trap` fixture modes cover the
+  requirement and the full ordering case under #377's switch. The
+  `nv2a_trap_pending()` helper in `xbox_memory_layout.c` has no direct
+  fixture.
+- **New 0052:** adds the stack's sources (frame statistics, census, GPU
+  audit) and stubs (tagged presentation, the legacy trap) to the v0.19
+  fixtures that compile `nv2a_pb_exec.c`. It also carries 0046's former
+  `nv2a_pb_walk` adaptations: a subroutine register, plus fail-stop modes
+  run through `check_error.cmake`. Finally it adds a `nv2a_pb_constants`
+  audit mode that checks runs are declined under the audit.
+  Earlier patches therefore do not each build every fixture alone; re-cut
+  each candidate before filing, as before.
+
+Framework-level gaps found during the rebase, for the entries below and
+#306/#400:
+
+- #377's acknowledgement wait has its own PFB-flush clear. Any wake-up
+  primitive like #400's must also notify at that site, not only in
+  `nv2a_ack_busy_bits`.
+- #377 clears an unacknowledged trap itself after 100 ms and logs only the
+  first three. That is fail-open synchronization; 0008's trap fail-stops
+  instead.
+- #365's runs bypass per-word executor observers. A downstream audit must
+  decline them, and nothing upstream enforces that.
+- #369's `nv2a_pb_scan_wrap` returns 0 without logging when no JUMP follows
+  the last PUT, so a lost ring wrap is visible only through the fallback
+  scan. The title's pushbuffer fixture now checks the return value instead
+  of 0008's former log line.
+- #359 transforms inline and immediate batches in fixed-function mode once
+  the composite matrix is set, and the composite flag is never cleared.
+  After that, nothing reaches the screen-space path or a back end's base
+  `draw` except batches with no transform at all. Three title fixtures relied
+  on the old route and were reordered or re-expected (below). The change is
+  hardware-correct, and no framework change is proposed.
+
+Validation on the final tree:
+
+- **Framework tools:** 1,104 passed, 2 skipped.
+- **Native fixtures:** 37 groups, 108 CTests, all passed, including the new
+  v0.19 fixtures. The 0045 fixup then re-passed `nv2a_segments` (11 cases),
+  `pgraph_trap` and `nv2a_pfb_flush`.
+- **Project tests:** the full suite passes against a v0.19 build of the
+  synthetic host and fixtures: 879 passed, 152 skipped on WARP. With
+  `BRUTEFORCE_TEST_D3D11_HARDWARE=1`, the D3D11, GPU-audit and window-clip
+  modules give 441 passed. Four title fixtures were adapted to v0.19
+  semantics. The pushbuffer test uses `nv2a_pb_scan_wrap` and its PUT
+  fallback (#369). Three fixtures were adapted to #359:
+  - the D3D11 depth fixture's inline `PROJECT3D` quad now draws on the
+    extended path, and a black clear keeps the refused Z16 frame
+    independent of it;
+  - the probe fixture draws its screen-space triangle before setting the
+    composite matrix;
+  - the GPU-audit rejection fixture draws its collinear screen triangle
+    before setting the composite matrix.
+  The base path's refusal of a `PROJECT3D` depth texture is no longer
+  reachable from these fixtures, and its log assertion was removed.
+
+The regeneration comparison is in
+[FINDINGS](FINDINGS.md#2026-12-11-v019-regeneration). Retail acceptance,
+including runs under the new default trap, is pending.
+
 ### 2026-12-11 recheck: v0.19.0 is the rebase target
 
 A read-only 2026-12-11 recheck found release v0.19.0 ("Out of Turn",
@@ -305,7 +417,7 @@ passed. The Phase 4
 subset comprises 22 CTests, generated-store coverage reports 3 passed, and 67
 title-side synchronization/toolkit cases pass.
 
-Patch [0046](../patches/xboxrecomp/0046-index-word-runs.patch) adds the 43rd
+Patch 0046 (retired in the v0.19 rebase) adds the 43rd
 local patch and produced independently replayed v0.17 tree
 `3e3ae3600802d2bf4446d86fc546322d60849047`.
 The framework tool result remains 995 passed, 2 skipped and 134 subtests; the
@@ -382,7 +494,7 @@ upstream action should be taken without approval.
 
 | Priority | Candidate | Current evidence | Next action |
 | --- | --- | --- | --- |
-| 1 | ~~[0037: report serial raster work accurately](../patches/xboxrecomp/0037-report-serial-raster-worker.patch)~~ | Superseded: [#371](https://github.com/sp00nznet/xboxrecomp/pull/371), by another contributor, is the identical one-line change and merged in v0.19.0. | Do not file. Retire 0037 in the v0.19 rebase. |
+| 1 | ~~0037: report serial raster work accurately~~ | Superseded: [#371](https://github.com/sp00nznet/xboxrecomp/pull/371), by another contributor, is the identical one-line change and merged in v0.19.0. | Do not file. Retired in the v0.19 rebase. |
 | 2 | Correct `HalRequestSoftwareInterrupt` and `HalClearSoftwareInterrupt` fastcall ABI | v0.17.0 declares both exports `__stdcall`, marshals the IRQL from `STACK_ARG(0)`, and reports four callee-popped bytes. Independent nxdk and Cxbx-Reloaded declarations plus JSRF-PC prior art identify the Xbox ABI as fastcall. Exact PR/issue searches were empty. #308 changes DPC exclusion in the same kernel area but not these declarations, bridges, or pop counts. | Independently implement the declaration, `g_ecx`, and zero-pop corrections. Add a bridge fixture with different ECX/stack sentinels, cover canonical and remapped ordinals, credit JSRF-PC commit `a3938ee`, and run the bridge/thunk suites. |
 | 3 | Reject immediate-derived entries that consume incoming arithmetic flags | Current `_pass_imm_ref_targets` can accept a `jcc` immediately after its producer because it calls the callback-body probe without the entry-frame guard. Merged #42 rejects weak immediates inside decoded instructions but does not cover this instruction-boundary case. JSRF-PC's eight-case fixture passed locally; no exact follow-up PR or issue was found. | Credit and extend #42 rather than presenting an unrelated discovery. Port the focused cases, add more legal/illegal entry shapes, run all disassembler tests, regenerate Brute Force both ways, and report every function-boundary delta before filing. |
 | 4 | Firmware-exit half of [0032](../patches/xboxrecomp/0032-run-hooks-before-firmware-exit.patch) | Current `HalReturnToFirmware` and `HalInitiateShutdown` call `ExitProcess` without running the already-merged primary exit hook. The full local patch passes its registry fixture but also adds an independent multi-hook API. | Extract the two call-site changes from the registry API and add a child-process or mocked-exit test that proves the existing hook runs before process termination. Review the multi-hook registry separately. |
@@ -428,14 +540,14 @@ communications were made.
 | 0005 | Retired | Merged as #300 and included in v0.17.0. Merged #285 is related ordering work, not a duplicate. |
 | 0006 | Clean | Merged #252 supplies Linux x86-64 MMIO/OHCI decoding but is not a lifecycle duplicate. The v0.17 rebase preserves that decoder. Split API migration from title-side guards and add cross-platform lifecycle tests. |
 | 0007 | Clean | The framework defect is ready for a requirements issue, but the patch is not ready for a PR: merged #158 provides allocation substrate while the fixture and implementation omit exported system/contiguous allocation paths. Replace the accounting model, then reconcile #261/#269/#286 alias ownership. |
-| 0008 | Clean, but monolithic | Do not submit as one patch. Split staged walking, PGRAPH trap delivery, event shadows and IRQ/timer changes, then coordinate with #209, #222, #231 and #184. |
+| 0008 | Rebased on v0.19; monolithic | Do not submit as one patch. Split staged walking, PGRAPH trap delivery, event shadows and IRQ/timer changes, then coordinate with #209, #222, #231 and #184. On v0.19 the segment walk follows #368/#369 and the trap is exclusive with #377's, which the tutorial now uses by default; retire the local trap if retail runs under #377 hold. |
 | 0009-0010 | Stack-dependent | Fold tests and any demonstrated union/strip corrections into #222; #249 is also relevant to strip winding. Do not file competing clipping/culling implementations. |
 | 0011 | Stack-dependent | No exact PR found. Keep experimental until original-hardware depth/viewport behavior is established. |
 | 0012 | Clean | #258 establishes the upstream SIMD-helper and cross-architecture pattern but does not vectorize this combiner path. Benchmark first and add compiler/architecture coverage. |
 | 0013 | Stack-dependent | #231 and #253 are complementary, not duplicates. Extract the arithmetic fast paths, include the existing million-case fixture and benchmark them as a focused PR. |
 | 0014-0015 | Stack-dependent | No exact frame-statistics or GPU-census PR found. Decide runtime versus tooling ownership, port standalone tests and quantify disabled-path cost before filing. |
 | 0016-0018 | Stack-dependent | Backend-seam, vertex-program and visibility work belongs in coordination with #184, #272 and #285. Amend one agreed interface rather than opening a parallel backend series. |
-| 0019 | Stack-dependent | Open #365 (checked 2026-12-02) caches `RECOMP_PB_EXEC_VERBOSE` in an `exec_verbose()` helper, superseding the current-main half. Keep only the 0008-dependent `RECOMP_PB_TRACE_CALLS` half once #365 is released. #365 also overlaps 0046's index runs. |
+| 0019 | Reduced on v0.19 | Merged #365 caches `RECOMP_PB_EXEC_VERBOSE` in `exec_verbose()`; only the 0008-dependent `RECOMP_PB_TRACE_CALLS` half remains. |
 | 0020-0022 | Stack-dependent | Texture metadata, window-clip state and depth-clear callbacks overlap the #184 interface and #222 state model. Contribute tests or fields to those designs instead of filing the local extension unchanged. |
 | 0023 | Clean | Merged #156 partially overlaps capture suppression. Reconcile the capture UX, port the fixture and coordinate documentation with #251 before proposing another switch. |
 | 0024 | Stack-dependent | Shared presentation is part of the broader #184/#285 ownership contract. Split the generic presenter seam from the project backend before further review. |
@@ -444,17 +556,19 @@ communications were made.
 | 0029 | Stack-dependent | Brute Force blend heuristic, not established NV2A behavior. Keep local; do not submit as a generic fix. |
 | 0030-0031 | Rebased on v0.18 | Merged #286 supplies mirror-alias names; the external DSP preserves them and only uses last-translation inference without an alias. Separate generic hook/lifecycle APIs and the ambiguous fallback from GPL project code before filing. |
 | 0032 | Clean | Split the existing-hook firmware call sites from the independent registry. Prepare and test the small call-site fix first; keep startup registration, concurrency and repeated-exit policy with the registry proposal. |
-| 0033-0034 | 0033 retired; 0034 retained | Merged #341 changes frame pacing and open #344 changes the Windows default to six buffers. Brute Force selects eight buffers and a three-quarter low-water mark. Measure v0.18 and compare fixed priority with MMCSS before restoring 0033; do not cherry-pick #344 speculatively. |
+| 0033-0034 | 0033 retired; 0034 retained | Merged #341 changes frame pacing and open #344 changes the Windows default to six buffers. Brute Force selects eight buffers and a three-quarter low-water mark. Measure v0.18 and compare fixed priority with MMCSS before restoring 0033. #344 merged in v0.19; 0034's three-quarter mark is retained over its six-buffer default. |
 | 0035 | Retired | Merged as #298 and included in v0.17.0. Coordinate any equivalent xemu correction separately. |
-| 0036 | Stack-dependent | Event-driven waiting retains the real PFB acknowledgement and does not skip synchronization. Keep the synthetic five-case fixture and coordinate any generic wait primitive with the backend contract in #306. |
-| 0037 | Clean; duplicated upstream | Open #371 (checked 2026-12-02) is the identical one-line correction from another contributor. Do not file; retire the patch when #371 is released. |
+| 0036 | Stack-dependent | Event-driven waiting retains the real PFB acknowledgement and does not skip synchronization. Keep the synthetic five-case fixture and coordinate any generic wait primitive with the backend contract in #306 and open #400. On v0.19 #377's trap-wait PFB clear also goes through the acknowledgement. |
+| 0037 | Retired | Identical to #371, merged in v0.19.0; dropped in the v0.19 rebase. |
 | 0038 | Stack-dependent | Presenter device-loss handling belongs with the lifecycle and failure contract in #306; see item 45. |
 | 0039 | Clean | Foreground-only display-awake policy is independent and default off; see item 42 before proposing it. |
 | 0040 | Stack-dependent | Bounded P8 palette metadata extends the renderer seam; coordinate with #184 and item 24. |
 | 0041, 0043 | Stack-dependent; rebased on v0.18 | Checked snapshots and allocation identities retain merged #268/#330/#337 heap ordering, splitting and reprotection; combined lifetime fixtures cover their interaction. See item 46. |
 | 0042 | Stack-dependent; rebased on v0.18 | Bounded verification and stalled-work diagnostics cross executor and wait interfaces. Merged #332's clear/present test and the local diagnostic test are both registered; see item 47. |
 | 0044 | Stack-dependent | Extends 0025's default-off audit and fixes stale frame-trace context; coordinate with #184 and extract the generic fixtures before proposing it. See item 28. |
-| 0045 | Stack-dependent | Bounded acknowledgement, idle waiting and guarded PUT segments overlap merged #97's GET/segment ordering, closed #219's wrapped reads, merged #247's wait diagnostics and #306's backend contract. The retail PGRAPH/PFB deadlock proves that queued-work acknowledgement and synchronous trap delivery must be designed together. Keep the switches independent and default off; coordinate the executor contract before proposing any part. |
+| 0045 | Stack-dependent | Bounded acknowledgement, idle waiting and guarded PUT segments overlap merged #97's GET/segment ordering, closed #219's wrapped reads, merged #247's wait diagnostics and #306's backend contract. The retail PGRAPH/PFB deadlock proves that queued-work acknowledgement and synchronous trap delivery must be designed together. Keep the switches independent and default off; coordinate the executor contract before proposing any part. On v0.19 the PFB release and the segments requirement accept #377's trap as well as 0008's. |
+| 0046 | Retired | Merged #365's default-on method runs replace it; the audit decline and word limit moved to 0025 and 0008. |
+| 0052 | Local only | Adapts v0.19 fixtures to the stack's sources and stubs and carries the former 0046 walk-fixture changes; not an upstream candidate. |
 
 ### Already filed from this project's account
 
@@ -2017,7 +2131,7 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     pixels, then failed because the below-threshold batch reported four
     workers instead of one.
     *Change:*
-    [0037-report-serial-raster-worker.patch](../patches/xboxrecomp/0037-report-serial-raster-worker.patch)
+    `0037-report-serial-raster-worker.patch` (retired in the v0.19 rebase)
     sets the diagnostic to one immediately before the Windows serial loop.
     This is a generic reporting bug fix and does not change raster output,
     scheduling thresholds, or synchronization.
@@ -3052,7 +3166,7 @@ it does not defer a frame until the title releases `VOICE_LOCK`.
   `ARRAY_BUFFERED`; no `DRAW_ARRAYS` method row was present. This proves
   material dispatch volume, not a speedup or reviewed scene identity.
 - **Change:** patch
-  [0046](../patches/xboxrecomp/0046-index-word-runs.patch) adds exact
+  0046 (retired in the v0.19 rebase) adds exact
   default-off `RECOMP_PB_INDEX_RUNS=1` handling to both selected walkers and
   the executor. It batches only eligible subchannel-zero non-incrementing
   index runs, respects packet, PUT, segment and physical-wrap boundaries,

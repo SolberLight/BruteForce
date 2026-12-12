@@ -188,7 +188,7 @@ index 0000000..0e1d63d
 +
 +#endif /* NV2A_BACKEND_EXT_H */
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index e09e9a2..1bbe214 100644
+index f903727..dad415b 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -44,6 +44,7 @@
@@ -266,7 +266,7 @@ index e09e9a2..1bbe214 100644
  static int backend_draws(void)
  {
      return s_backend && s_backend->draw;
-@@ -2230,6 +2262,9 @@ static int s_xf_no_tex;
+@@ -2341,6 +2373,9 @@ static int s_xf_no_tex;
  static Nv2aVertex *s_bverts;     /* about 5.5 MB: allocated by the first vertex */
  static uint32_t   s_bcount;
  
@@ -276,7 +276,7 @@ index e09e9a2..1bbe214 100644
  static Nv2aVertex *backend_slot(void)
  {
      if (!s_bverts
-@@ -2292,6 +2327,97 @@ static void backend_flush(int textured)
+@@ -2403,6 +2438,97 @@ static void backend_flush(int textured)
      note_drawn();
  }
  
@@ -374,7 +374,7 @@ index e09e9a2..1bbe214 100644
  /* One triangle by vertex index: gather position and, if the batch has one,
   * texture coordinate 0. A vertex whose position cannot be read is not drawn;
   * a batch whose texcoords cannot be read is drawn untextured rather than not
-@@ -3146,6 +3272,16 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
+@@ -3416,6 +3542,16 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
          s_gpu.tris_culled++;
          return;
      }
@@ -391,7 +391,7 @@ index e09e9a2..1bbe214 100644
      if (backend_draws()) {                     /* a back end rasterises */
          Nv2aVertex *o = backend_slot();
          if (o) {
-@@ -3246,8 +3382,8 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
+@@ -3528,8 +3664,8 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
   * check, which is correct, just slower for huge off-screen triangles. */
  #define NV_CLIP_W 1e-3f
  
@@ -400,9 +400,9 @@ index e09e9a2..1bbe214 100644
 +/* The selected near-plane offset, scaled like the vertices (declared
 + * above, with the back-end helpers). */
  
- static void xf_lerp(const Nv2aVshOutput *a, const Nv2aVshOutput *b, float t,
-                     Nv2aVshOutput *out)
-@@ -3290,19 +3426,26 @@ static int xf_clip_poly(const Nv2aVshOutput *in, int n, int pl,
+ /* a * s + b * t, each weight computed on its own: with a vertex at 1e26 and
+  * t a hair under 1, a + (b - a) * t rounds t to 1 and cancels to 0, which put
+@@ -3575,19 +3711,26 @@ static int xf_clip_poly(const Nv2aVshOutput *in, int n, int pl,
      return m;
  }
  
@@ -435,7 +435,7 @@ index e09e9a2..1bbe214 100644
      in[0] = a; in[1] = b; in[2] = c;
      for (i = 0; i < 3; i++) {
          p0[i] = *in[i];
-@@ -3539,7 +3682,9 @@ static void raster_batch_program(void)
+@@ -3827,7 +3970,9 @@ static void raster_batch_program(void)
      }
      /* The batch's triangles, all at once (see xf_queue_push). */
      xf_queue_flush();
@@ -446,7 +446,7 @@ index e09e9a2..1bbe214 100644
          backend_flush(!s_xf_no_tex);
  }
  
-@@ -4266,6 +4411,8 @@ static void tex_stage_method(uint32_t method, uint32_t param)
+@@ -4565,6 +4710,8 @@ static void tex_stage_method(uint32_t method, uint32_t param)
   * back end the pixels are not in guest memory, so the hash is unknown. */
  static Nv2aFrameStats s_frame_stats;
  static int s_frame_stats_on = -1;
@@ -455,7 +455,7 @@ index e09e9a2..1bbe214 100644
  /* Constant uploads since the last flip (TRANSFORM_CONSTANT words and the
   * load index), for the frame statistics' constants column. */
  static uint64_t s_frame_constants;
-@@ -4299,7 +4446,7 @@ static void frame_stats_flip(void)
+@@ -4598,7 +4745,7 @@ static void frame_stats_flip(void)
  
      if (!frame_stats_on())
          return;
@@ -464,7 +464,7 @@ index e09e9a2..1bbe214 100644
          int drawn = s_gpu.drawn_offset != 0;
          uint32_t offset = drawn ? s_gpu.drawn_offset : s_gpu.color_offset;
          uint32_t pitch = drawn ? s_gpu.drawn_pitch : s_gpu.pitch;
-@@ -4698,8 +4845,13 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5034,8 +5181,13 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      case 0x09C4: memcpy(&s_gpu.fog_param[1], &param, 4); break;
      case 0x17C8:                                  /* CLEAR_REPORT_VALUE */
          s_gpu.zpass_count = 0;
@@ -478,7 +478,7 @@ index e09e9a2..1bbe214 100644
          s_gpu.zpass_enable = param;
          break;
      case 0x17D0: {                                /* GET_REPORT */
-@@ -4713,6 +4865,18 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5049,6 +5201,18 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          uint8_t *mem = (uint8_t *)xbox_GetMemoryOffset();
          uint32_t at = dma_resolve(param & 0x00FFFFFFu);
          uint64_t stamp = (uint64_t)s_gpu.reports++ * 1000u;
@@ -497,7 +497,7 @@ index e09e9a2..1bbe214 100644
          memcpy(mem + at, &stamp, 8);
          memcpy(mem + at + 8, &s_gpu.zpass_count, 4);
          memset(mem + at + 12, 0, 4);
-@@ -4872,6 +5036,15 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5215,6 +5379,15 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
           * here, rather than letting the window read guest memory on its own
           * clock, is what stops it showing a surface the rasteriser is still
           * writing. */

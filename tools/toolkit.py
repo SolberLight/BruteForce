@@ -12,8 +12,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 TOOLKIT_DIR = ROOT / ".deps" / "xboxrecomp"
 TOOLKIT_URL = "https://github.com/sp00nznet/xboxrecomp.git"
-TOOLKIT_BASE = "37b61d589168adee3680fabd51805ee81427bf07"
-TOOLKIT_TREE = "a4ff697fa73b7b17347f6dc277a8d58bec6afc96"
+TOOLKIT_BASE = "e71693bb389e604cefd2f39dc35cc18b1a8ff5c2"
+TOOLKIT_TREE = "9575e4dbf5a410d0553bb2a40f35268203062118"
 LOCAL_PATCHES = (
     ROOT / "patches" / "xboxrecomp" / "0002-model-wbinvd.patch",
     ROOT / "patches" / "xboxrecomp" / "0003-synchronize-semaphore-target.patch",
@@ -47,7 +47,6 @@ LOCAL_PATCHES = (
     ROOT / "patches" / "xboxrecomp" / "0032-run-hooks-before-firmware-exit.patch",
     ROOT / "patches" / "xboxrecomp" / "0034-raise-apu-queue-low-water.patch",
     ROOT / "patches" / "xboxrecomp" / "0036-event-driven-pfb-flush-wait.patch",
-    ROOT / "patches" / "xboxrecomp" / "0037-report-serial-raster-worker.patch",
     ROOT / "patches" / "xboxrecomp" / "0038-presenter-device-loss.patch",
     ROOT / "patches" / "xboxrecomp" / "0039-foreground-display-awake.patch",
     ROOT / "patches" / "xboxrecomp" / "0040-checked-p8-palette.patch",
@@ -56,15 +55,15 @@ LOCAL_PATCHES = (
     ROOT / "patches" / "xboxrecomp" / "0043-checked-snapshot-lifetimes.patch",
     ROOT / "patches" / "xboxrecomp" / "0044-geometry-depth-audit.patch",
     ROOT / "patches" / "xboxrecomp" / "0045-bounded-nv2a-segments-and-waits.patch",
-    ROOT / "patches" / "xboxrecomp" / "0046-index-word-runs.patch",
     ROOT / "patches" / "xboxrecomp" / "0047-zero-delay-sleep.patch",
     ROOT / "patches" / "xboxrecomp" / "0048-present-provider.patch",
     ROOT / "patches" / "xboxrecomp" / "0049-apu-detach-before-shutdown.patch",
     ROOT / "patches" / "xboxrecomp" / "0050-eeprom-language.patch",
     ROOT / "patches" / "xboxrecomp" / "0051-symlink-query-target.patch",
+    ROOT / "patches" / "xboxrecomp" / "0052-adapt-v019-fixtures.patch",
 )
 
-# v0.18.0 already includes the previously selected #314, #319, and #320.
+# v0.19.0 includes #371 and #365, which retired local patches 0037 and 0046.
 PATCH_COMMITS = ()
 
 

@@ -1,8 +1,8 @@
 diff --git a/docs/runtime/environment-variables.md b/docs/runtime/environment-variables.md
-index 07097e1..1a73e9c 100644
+index 0ea48b3..d0ec950 100644
 --- a/docs/runtime/environment-variables.md
 +++ b/docs/runtime/environment-variables.md
-@@ -120,6 +120,7 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
+@@ -125,6 +125,7 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
  | Variable | Default | What it does | Where |
  |---|---|---|---|
  | `RECOMP_FB_WINDOW` | off | Opens a window showing the frame buffer. | `fb_present.c`, `fb_present_sdl.c` |
@@ -362,10 +362,10 @@ index 0000000..ef6f7e1
 +    return 0;
 +}
 diff --git a/tests/presenter_capture/run_windows.ps1 b/tests/presenter_capture/run_windows.ps1
+index 5898d23..91c249b 100644
 --- a/tests/presenter_capture/run_windows.ps1
 +++ b/tests/presenter_capture/run_windows.ps1
-@@ -40,14 +40,16 @@ $oldSkip = $env:PRESCAP_TEST_SKIP_HARDWARE
- Push-Location $BuildDirectory
+@@ -41,6 +41,7 @@ Push-Location $BuildDirectory
  try {
      Invoke-Checked "cl.exe" ($compile + @(
          (Join-Path $PSScriptRoot "presenter_capture_test.c"),
@@ -373,15 +373,15 @@ diff --git a/tests/presenter_capture/run_windows.ps1 b/tests/presenter_capture/r
          "/Fe:presenter_capture_test.exe", "user32.lib", "gdi32.lib"))
      Invoke-Checked "cl.exe" ($compile + @(
          (Join-Path $PSScriptRoot "shared_gpu_capture_test.c"),
-         "/Fe:shared_gpu_capture_test.exe") + $gpuLibs)
-     Invoke-Checked "cl.exe" ($compile + @(
-         (Join-Path $PSScriptRoot "device_loss_test.c"),
+@@ -50,6 +51,7 @@ try {
          "/Fe:device_loss_test.exe") + $gpuLibs)
      Invoke-Checked "cl.exe" ($compile + @(
          (Join-Path $PSScriptRoot "real_presenter_test.c"),
 +        (Join-Path $root "src\video\display_awake.c"),
          "/Fe:real_presenter_test.exe", "gdi32.lib") + $gpuLibs)
-@@ -68,6 +70,7 @@ try {
+     $executorSources = @((Join-Path $PSScriptRoot "executor_capture_test.c"))
+     foreach ($name in @("nv2a_pb_exec", "nv2a_census", "nv2a_combiner", "nv2a_flip_hold",
+@@ -71,6 +73,7 @@ try {
          }
          Invoke-Checked "cl.exe" ($compile + @(
              $present, (Join-Path $PSScriptRoot "legacy_stubs.c"),

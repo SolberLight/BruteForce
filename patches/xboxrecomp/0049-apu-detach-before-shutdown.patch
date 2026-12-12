@@ -1,5 +1,5 @@
 diff --git a/src/apu/apu.h b/src/apu/apu.h
-index ef3c813..0142de1 100644
+index a5dbff8..e844d1a 100644
 --- a/src/apu/apu.h
 +++ b/src/apu/apu.h
 @@ -5,6 +5,7 @@
@@ -269,7 +269,7 @@ index aecce6a..188409b 100644
      g_apu_mmio_decode_fail++;
      /* stdio in a signal handler is not async-signal-safe. The process is
 diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
-index 879f4d3..69b2cff 100644
+index 04e8de5..53ea529 100644
 --- a/src/kernel/xbox_memory_layout.c
 +++ b/src/kernel/xbox_memory_layout.c
 @@ -859,8 +859,6 @@ static void ac97_arm_write_trap(void)

@@ -1,8 +1,8 @@
 diff --git a/docs/technical/pushbuffer-executor.md b/docs/technical/pushbuffer-executor.md
-index 7a06c0f..bf793e7 100644
+index c2940a2..b3d5083 100644
 --- a/docs/technical/pushbuffer-executor.md
 +++ b/docs/technical/pushbuffer-executor.md
-@@ -207,6 +207,17 @@ contiguous window); a read outside it returns no vertex and the batch is dropped
+@@ -242,6 +242,17 @@ black at their far end came out black. `tests/nv2a_persp_color` checks it.
  All calls come from the NV2A poll thread, one at a time, so a back end can
  create its window and device lazily and pump messages from `flip`.
  
@@ -75,7 +75,7 @@ index 446a300..493fa59 100644
   * of the semaphore the title reads GPU progress from (for XDK D3D, the
   * pointer at device+0x30). The executor writes each release there once it
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 0e29e3f..2876940 100644
+index 756f742..f65c395 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -295,6 +295,7 @@ typedef struct {
@@ -186,7 +186,7 @@ index 0e29e3f..2876940 100644
      s_gpu.texs[0].levels = 1;
      s_gpu.texs[0].filter = 0;
      s_gpu.texs[0].cube   = 0;
-@@ -1431,11 +1512,15 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
+@@ -1446,11 +1527,15 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
      /* 8-bit palette index, swizzled. Burnout 3 draws its logo and frontend
       * header art this way; without a case every such quad came out as the
       * unsupported-format fill, a white box where the logo should be. */
@@ -205,7 +205,7 @@ index 0e29e3f..2876940 100644
  
      /* 32-bit, other channel orders. The name gives the byte order from the
       * top of the dword down, so each is a permutation of the same four. */
-@@ -2431,6 +2516,7 @@ static void backend_flush(int textured)
+@@ -2542,6 +2627,7 @@ static void backend_flush(int textured)
          tex.levels = tex_size_from_format(tex.color) ? s_gpu.texs[0].levels : 1;
          tex.filter = s_gpu.texs[0].filter;
          tex.palette = s_gpu.texs[0].palette;
@@ -213,7 +213,7 @@ index 0e29e3f..2876940 100644
          batch.texture = &tex;
      }
      s_backend->draw(&surf, &batch);
-@@ -2485,6 +2571,7 @@ static void copy_texture(const Texture *t, Nv2aTexture *o)
+@@ -2596,6 +2682,7 @@ static void copy_texture(const Texture *t, Nv2aTexture *o)
      o->levels = tex_size_from_format(t->color) ? t->levels : 1;
      o->filter = t->filter;
      o->palette = t->palette;
@@ -221,7 +221,7 @@ index 0e29e3f..2876940 100644
  }
  
  /* The batch state an extended back end needs besides the vertices. */
-@@ -4996,6 +5083,7 @@ static void tex_stage_method(uint32_t method, uint32_t param)
+@@ -5290,6 +5377,7 @@ static void tex_stage_method(uint32_t method, uint32_t param)
      case NV097_SET_TEXTURE_PALETTE:
          /* The low six bits carry the DMA context and the entry count. */
          t->palette = dma_resolve(param & ~0x3Fu);
@@ -230,15 +230,16 @@ index 0e29e3f..2876940 100644
      case NV097_SET_TEXTURE_ADDRESS:
          /* Four bits per axis: 1 wrap, 2 mirror, 3 clamp-to-edge, 4 border
 diff --git a/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c b/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
-index 487ec13..f4b9e29 100644
+index 3f63fad..203f63d 100644
 --- a/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
 +++ b/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
-@@ -22,13 +22,18 @@
+@@ -24,14 +24,19 @@
  #include <stdlib.h>
  #include <string.h>
  #include "nv2a_backend.h"
 +#include "nv2a_backend_ext.h"
  #include "nv2a_backend_fixture.h"
+ #include "nv2a_vsh_interp.h"
 +#if defined(_WIN32)
 +#include <windows.h>
 +#endif
@@ -253,7 +254,7 @@ index 487ec13..f4b9e29 100644
  uint32_t g_xbox_image_lo, g_xbox_image_hi;
  uint32_t g_xbox_stack_base, g_xbox_stack_size;   /* #189 made the stack placement runtime state */
  uint32_t xbox_ContiguousAllocatedBytes(void) { return 0; }
-@@ -69,6 +74,101 @@ static int s_fail;
+@@ -84,6 +89,101 @@ static int s_fail;
  #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); s_fail = 1; } } while (0)
  static int near_(float a, float b) { return fabsf(a - b) < 1e-3f; }
  
@@ -355,7 +356,7 @@ index 487ec13..f4b9e29 100644
  int main(void)
  {
      uint32_t i;
-@@ -269,6 +369,34 @@ int main(void)
+@@ -478,6 +578,34 @@ int main(void)
      CHECK(s_be.flips == 1);
      CHECK(s_be.thread_mismatches == 0 && s_be.dropped_events == 0);
  

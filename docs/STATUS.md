@@ -95,9 +95,14 @@ This is an experimental Windows release for the North American retail game:
   log shows a RecompLauncher-installed game started with Play and running into
   the tutorial's world scenes; its release version is not recorded in the
   log. The project is not in RecompLauncher's catalog.
-- The pinned framework is xboxrecomp v0.18.0. Its clean patch replay, focused
-  synthetic fixtures, retail regeneration, and bounded CPU and D3D11 Basic
-  Controls smokes pass. Brute Force also enables a default-off framework
+- The pinned framework is now xboxrecomp v0.19.0 (rebased 2026-12-11). Its
+  clean patch replay, framework tests, synthetic fixtures and regeneration
+  pass. Discovery matches the v0.18 generation exactly. Retail smokes on
+  v0.19 have not been run yet. The experimental tutorial now uses the
+  framework's own software-method trap (`RECOMP_PGRAPH_TRAP=1`);
+  `RECOMP_PGRAPH_IRQ=1` selects the previous local one. The previous
+  v0.18.0 pin passed bounded CPU and D3D11 Basic Controls smokes. Brute Force
+  also enables a default-off framework
   option that gives zero-delay guest polls a 1 ms scheduler backoff; its
   producer/worker fixture and three no-retry D3D11 startup checks pass. This
   is bring-up evidence, not full-game correctness or a performance result.

@@ -1,5 +1,5 @@
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 7cecc4a..03e74ed 100644
+index 84ceeb2..6d9b32e 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -45,6 +45,7 @@
@@ -10,7 +10,7 @@ index 7cecc4a..03e74ed 100644
  #if defined(_WIN32)
  #include <windows.h>
  #define NV_TLS __declspec(thread)
-@@ -1186,23 +1187,6 @@ static void clear_surface(uint32_t param)
+@@ -1191,23 +1192,6 @@ static void clear_surface(uint32_t param)
   * resolve does exactly that -- its last column and last row, 1119 pixels of
   * white on a black frame, from a rounding step at the boundary.
   */
@@ -34,7 +34,7 @@ index 7cecc4a..03e74ed 100644
  static uint32_t expand(uint32_t v, uint32_t bits)
  {
      return d3d8_expand_channel(v, bits);
-@@ -1250,8 +1234,8 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
+@@ -1258,8 +1242,8 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
          *argb = t->border;
          return 1;
      }
@@ -44,8 +44,8 @@ index 7cecc4a..03e74ed 100644
 +    v = nv2a_texture_wrap_coord(v, t->height, t->addr_v);
  
      fmt = t->color;
-     if (d3d8_format_dxt_block_bytes(fmt)) {
-@@ -1268,7 +1252,7 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
+     /* A D24S8 depth buffer read as a linear 32-bit colour texture, as a title
+@@ -1283,7 +1267,7 @@ static int sample_tex(const Texture *t, uint32_t face_offset,
          uint32_t bx = u >> 2, by = v >> 2, bw = (t->width + 3) >> 2;
          const uint8_t *blk = mem + base + ((size_t)by * bw + bx) * bb;
          uintptr_t key = (uintptr_t)blk;
@@ -54,6 +54,17 @@ index 7cecc4a..03e74ed 100644
          uint64_t raw[2] = {0, 0};
          memcpy(raw, blk, bb);
          if (cache[slot].key != key || cache[slot].fmt != fmt
+@@ -2731,8 +2715,8 @@ static float depth_texel(const Texture *t, int32_t u, int32_t v, uint32_t bits)
+          || (t->addr_v == 4 && (v < 0 || v >= (int32_t)t->height))))
+         word = t->border;
+     else {
+-        uint32_t x = wrap_coord((uint32_t)u, t->width, t->addr_u);
+-        uint32_t y = wrap_coord((uint32_t)v, t->height, t->addr_v), zbits;
++        uint32_t x = nv2a_texture_wrap_coord((uint32_t)u, t->width, t->addr_u);
++        uint32_t y = nv2a_texture_wrap_coord((uint32_t)v, t->height, t->addr_v), zbits;
+         float z;
+         if (zbuf_read(t->offset, x, y, &z, &zbits))
+             return z;
 diff --git a/src/kernel/nv2a_texture_sample.h b/src/kernel/nv2a_texture_sample.h
 new file mode 100644
 index 0000000..811f999

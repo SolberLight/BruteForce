@@ -1,5 +1,5 @@
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 18bc6e9..04eaa3e 100644
+index cef89e5..0a91d4d 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -54,6 +54,9 @@
@@ -23,7 +23,7 @@ index 18bc6e9..04eaa3e 100644
  
  /* Would writing this surface land on the title's own image?
   *
-@@ -5006,6 +5013,64 @@ static int s_frame_in_guest;
+@@ -5301,6 +5308,64 @@ static int s_frame_in_guest;
   * load index), for the frame statistics' constants column. */
  static uint64_t s_frame_constants;
  
@@ -88,7 +88,7 @@ index 18bc6e9..04eaa3e 100644
  static void frame_constants_mix(uint32_t word)
  {
      s_frame_constants = (s_frame_constants ^ word) * 0x100000001B3ull + 0x9E37u;
-@@ -5017,11 +5082,25 @@ static int frame_stats_on(void)
+@@ -5312,11 +5377,25 @@ static int frame_stats_on(void)
          const char *path = getenv("RECOMP_FRAME_STATS");
          s_frame_stats_on = 0;
          if (path && *path) {
@@ -115,7 +115,7 @@ index 18bc6e9..04eaa3e 100644
              }
          }
      }
-@@ -5692,6 +5771,34 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -6033,6 +6112,34 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              if (done) {
                  xbox_FramebufferWindowSet(dma_resolve(done), pitch);
                  xbox_FramebufferWindowSetAA(s_gpu.aa_sy > 1.5f ? 2 : 1);
@@ -1379,10 +1379,10 @@ index 8eedd36..faacd0e 100644
  #include <windows.h>
  typedef DWORD FixtureThread;
 diff --git a/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c b/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
-index d2de51a..487ec13 100644
+index e150443..3f63fad 100644
 --- a/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
 +++ b/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
-@@ -41,8 +41,6 @@ void xbox_FramebufferWindowStart(void) {}
+@@ -44,8 +44,6 @@ void xbox_FramebufferWindowStart(void) {}
  void xbox_FramebufferWindowFrameStats(uint32_t draws) { (void)draws; }
  void xbox_FramebufferWindowPresent(uint32_t va, uint32_t pitch) { (void)va; (void)pitch; }
  void xbox_Nv2aFrameCounterFlip(void) {}
@@ -1392,7 +1392,7 @@ index d2de51a..487ec13 100644
   * executor never holds a flip; the walk is never inside a pushbuffer CALL. */
  int nv2a_pb_scan_in_call(void) { return 0; }
 diff --git a/tests/nv2a_raster_batch/nv2a_raster_batch_test.c b/tests/nv2a_raster_batch/nv2a_raster_batch_test.c
-index 3035373..56358b2 100644
+index 479bc0f..d8bd9eb 100644
 --- a/tests/nv2a_raster_batch/nv2a_raster_batch_test.c
 +++ b/tests/nv2a_raster_batch/nv2a_raster_batch_test.c
 @@ -50,6 +50,12 @@ int nv2a_pb_dma_walk(void) { return 1; }
@@ -2196,7 +2196,7 @@ index 0000000..305c6ba
 +}
 diff --git a/tests/presenter_capture/shared_gpu_capture_test.c b/tests/presenter_capture/shared_gpu_capture_test.c
 new file mode 100644
-index 0000000..71f1ff8
+index 0000000..fc500b8
 --- /dev/null
 +++ b/tests/presenter_capture/shared_gpu_capture_test.c
 @@ -0,0 +1,162 @@

@@ -1,0 +1,490 @@
+diff --git a/tests/nv2a_near_clip/CMakeLists.txt b/tests/nv2a_near_clip/CMakeLists.txt
+index b4bc343..9558049 100644
+--- a/tests/nv2a_near_clip/CMakeLists.txt
++++ b/tests/nv2a_near_clip/CMakeLists.txt
+@@ -3,6 +3,9 @@ project(nv2a_near_clip_regression C)
+ enable_testing()
+ add_executable(nv2a-near-clip-test nv2a_near_clip_test.c
+     ../../src/kernel/nv2a_pb_exec.c
++    ../../src/kernel/nv2a_frame_stats.c
++    ../../src/kernel/nv2a_census.c
++    ../../src/kernel/nv2a_gpu_audit.c
+     ../../src/kernel/nv2a_vsh_interp.c
+     ../../src/kernel/nv2a_combiner.c
+     ../../src/kernel/nv2a_flip_hold.c)
+diff --git a/tests/nv2a_near_clip/nv2a_near_clip_test.c b/tests/nv2a_near_clip/nv2a_near_clip_test.c
+index 7851f93..9c33f02 100644
+--- a/tests/nv2a_near_clip/nv2a_near_clip_test.c
++++ b/tests/nv2a_near_clip/nv2a_near_clip_test.c
+@@ -35,6 +35,15 @@ int nv2a_pb_dma_walk(void) { return 1; }
+ void xbox_FramebufferWindowStart(void) {}
+ void xbox_FramebufferWindowFrameStats(uint32_t draws) { (void)draws; }
+ void xbox_FramebufferWindowPresent(uint32_t va, uint32_t pitch) { (void)va; (void)pitch; }
++#if defined(_WIN32)
++struct RecompPresentTag;
++void xbox_FramebufferWindowPresentTagged(uint32_t va, uint32_t pitch,
++                                         const struct RecompPresentTag *tag)
++{ (void)va; (void)pitch; (void)tag; }
++#endif
++/* The local software trap (RECOMP_PGRAPH_IRQ): never raised here. */
++int xbox_Nv2aGraphSoftwareTrap(uint32_t subch, uint32_t method, uint32_t data)
++{ (void)subch; (void)method; (void)data; return 0; }
+ void xbox_Nv2aFrameCounterFlip(void) {}
+ int nv2a_pb_scan_in_call(void) { return 0; }
+ /* #377's software-method trap: off here. */
+diff --git a/tests/nv2a_pb_constants/CMakeLists.txt b/tests/nv2a_pb_constants/CMakeLists.txt
+index f443176..a4931f2 100644
+--- a/tests/nv2a_pb_constants/CMakeLists.txt
++++ b/tests/nv2a_pb_constants/CMakeLists.txt
+@@ -3,6 +3,9 @@ project(nv2a_pb_constants_regression C)
+ enable_testing()
+ add_executable(nv2a-pb-constants-test nv2a_pb_constants_test.c
+     ../../src/kernel/nv2a_pb_exec.c
++    ../../src/kernel/nv2a_frame_stats.c
++    ../../src/kernel/nv2a_census.c
++    ../../src/kernel/nv2a_gpu_audit.c
+     ../../src/kernel/nv2a_vsh_interp.c
+     ../../src/kernel/nv2a_combiner.c
+     ../../src/kernel/nv2a_flip_hold.c)
+@@ -13,3 +16,4 @@ elseif(NOT WIN32)
+     target_link_libraries(nv2a-pb-constants-test PRIVATE m pthread)
+ endif()
+ add_test(NAME nv2a-pb-constants COMMAND nv2a-pb-constants-test)
++add_test(NAME nv2a-pb-runs-audit COMMAND nv2a-pb-constants-test audit)
+diff --git a/tests/nv2a_pb_constants/nv2a_pb_constants_test.c b/tests/nv2a_pb_constants/nv2a_pb_constants_test.c
+index 71002b0..a487f55 100644
+--- a/tests/nv2a_pb_constants/nv2a_pb_constants_test.c
++++ b/tests/nv2a_pb_constants/nv2a_pb_constants_test.c
+@@ -33,6 +33,15 @@ int nv2a_pb_dma_walk(void) { return 1; }             /* RECOMP_PB_WALK=dma: 0x03
+ void xbox_FramebufferWindowStart(void) {}
+ void xbox_FramebufferWindowFrameStats(uint32_t draws) { (void)draws; }
+ void xbox_FramebufferWindowPresent(uint32_t va, uint32_t pitch) { (void)va; (void)pitch; }
++#if defined(_WIN32)
++struct RecompPresentTag;
++void xbox_FramebufferWindowPresentTagged(uint32_t va, uint32_t pitch,
++                                         const struct RecompPresentTag *tag)
++{ (void)va; (void)pitch; (void)tag; }
++#endif
++/* The local software trap (RECOMP_PGRAPH_IRQ): never raised here. */
++int xbox_Nv2aGraphSoftwareTrap(uint32_t subch, uint32_t method, uint32_t data)
++{ (void)subch; (void)method; (void)data; return 0; }
+ void xbox_Nv2aFrameCounterFlip(void) {}
+ /* The flip hold (nv2a_flip_hold.c, linked in). No vblank moves here, so the
+  * executor never holds a flip; the walk is never inside a pushbuffer CALL. */
+@@ -55,6 +64,7 @@ volatile uint32_t *xbox_Nv2aRegPtr(uint32_t offset)
+ 
+ extern void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param);
+ extern int nv2a_pb_exec_constant_word(uint32_t method, uint32_t param);
++extern int nv2a_pb_exec_run(uint32_t method, const uint32_t *p, uint32_t n);
+ 
+ static int s_fail;
+ #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); s_fail = 1; } } while (0)
+@@ -82,13 +92,33 @@ static void upload(uint32_t at, uint32_t rows, float base, int fast)
+     }
+ }
+ 
+-int main(void)
++int main(int argc, char **argv)
+ {
++    static const uint32_t indices[2] = { 0x00010000u, 0x00030002u };
+     uint32_t r, k;
+ 
++    /* The GPU audit counts every method word, so with it on the method-run
++     * short path (#365) declines and runs go word by word. */
++    if (argc == 2 && strcmp(argv[1], "audit") == 0) {
++#ifdef _WIN32
++        _putenv_s("RECOMP_GPU_AUDIT", "1");
++        _putenv_s("RECOMP_GPU_AUDIT_FILE", "nv2a_pb_constants_audit.csv");
++#else
++        setenv("RECOMP_GPU_AUDIT", "1", 1);
++        setenv("RECOMP_GPU_AUDIT_FILE", "nv2a_pb_constants_audit.csv", 1);
++#endif
++        nv2a_pb_exec_method(0, 0x0100, 0);
++        CHECK(nv2a_pb_exec_run(0x1800, indices, 2) == 0);
++        if (!s_fail)
++            printf("nv2a method runs under the GPU audit: declined\n");
++        return s_fail;
++    }
++
+     /* Nothing has reached the dispatcher yet: the short path declines. */
+     CHECK(nv2a_pb_exec_constant_word(0x0B80, 0) == 0);
++    CHECK(nv2a_pb_exec_run(0x1800, indices, 2) == 0);
+     nv2a_pb_exec_method(0, 0x0100, 0);                   /* NOP: the setup runs */
++    CHECK(nv2a_pb_exec_run(0x1800, indices, 2) == 1);    /* audit off: taken */
+ 
+     /* Twelve rows each way -- more than one 32-word method run -- into
+      * different places, then the same values compared row by row. */
+diff --git a/tests/nv2a_pb_walk/CMakeLists.txt b/tests/nv2a_pb_walk/CMakeLists.txt
+index 1dbe6b3..08413f4 100644
+--- a/tests/nv2a_pb_walk/CMakeLists.txt
++++ b/tests/nv2a_pb_walk/CMakeLists.txt
+@@ -7,3 +7,8 @@ if(MSVC)
+     target_compile_definitions(nv2a-pb-walk-test PRIVATE _CRT_SECURE_NO_WARNINGS)
+ endif()
+ add_test(NAME nv2a-pushbuffer-walk COMMAND nv2a-pb-walk-test)
++foreach(mode bad-jump nested loop)
++    add_test(NAME nv2a-pushbuffer-walk-${mode} COMMAND ${CMAKE_COMMAND}
++        -DPROGRAM=$<TARGET_FILE:nv2a-pb-walk-test> -DMODE=${mode}
++        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_error.cmake)
++endforeach()
+diff --git a/tests/nv2a_pb_walk/check_error.cmake b/tests/nv2a_pb_walk/check_error.cmake
+new file mode 100644
+index 0000000..551ff88
+--- /dev/null
++++ b/tests/nv2a_pb_walk/check_error.cmake
+@@ -0,0 +1,16 @@
++execute_process(COMMAND "${PROGRAM}" "${MODE}" RESULT_VARIABLE result
++                OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 8)
++if(result STREQUAL "0" OR result MATCHES "timeout")
++    message(FATAL_ERROR "${MODE} did not fail promptly: ${result}\n${output}\n${error}")
++endif()
++if(MODE STREQUAL "bad-jump")
++    set(expected "bad target")
++elseif(MODE STREQUAL "nested")
++    set(expected "nested CALL")
++else()
++    set(expected "walk limit reached")
++endif()
++if(NOT error MATCHES "${expected}" OR
++   NOT error MATCHES "pusher stopped without consuming PUT")
++    message(FATAL_ERROR "${MODE} did not report ${expected}: ${result}\n${error}")
++endif()
+diff --git a/tests/nv2a_pb_walk/nv2a_pb_walk_test.c b/tests/nv2a_pb_walk/nv2a_pb_walk_test.c
+index b7f6bfb..2a0a055 100644
+--- a/tests/nv2a_pb_walk/nv2a_pb_walk_test.c
++++ b/tests/nv2a_pb_walk/nv2a_pb_walk_test.c
+@@ -23,10 +23,15 @@ ptrdiff_t xbox_GetMemoryOffset(void)
+ 
+ /* DMA_GET, as the walk publishes it. */
+ static volatile uint32_t s_get_reg;
++static volatile uint32_t s_subroutine_reg;
+ 
+ volatile uint32_t *xbox_Nv2aRegPtr(uint32_t offset)
+ {
+-    return offset == 0x800044u ? &s_get_reg : NULL;
++    if (offset == 0x800044u)
++        return &s_get_reg;
++    if (offset == 0x00324Cu)
++        return &s_subroutine_reg;
++    return NULL;
+ }
+ 
+ static struct { uint32_t subch, method, param, get; } s_seen[64];
+@@ -97,8 +102,9 @@ static void title_sets_get(uint32_t get)
+     nv2a_pb_resync(get);
+ }
+ 
+-int main(void)
++int main(int argc, char **argv)
+ {
++    const char *mode = argc == 2 ? argv[1] : "";
+ #ifdef _WIN32
+     _putenv_s("RECOMP_PB_EXEC", "1");
+     _putenv_s("RECOMP_PB_WALK", "dma");
+@@ -107,6 +113,30 @@ int main(void)
+     setenv("RECOMP_PB_WALK", "dma", 1);
+ #endif
+ 
++    /* What the walk refuses stops the process (check_error.cmake): a jump
++     * out of RAM, a CALL inside a CALL, and a jump that never reaches PUT. */
++    if (*mode) {
++        if (strcmp(mode, "bad-jump") == 0) {
++            put(0x900, 0xFFFFFFFCu | 1u);
++            title_sets_get(0x900);
++            nv2a_pb_scan(0x904);
++        } else if (strcmp(mode, "nested") == 0) {
++            put(0xD00, 0xD40u | 2u);
++            put(0xD40, 0xD80u | 2u);
++            title_sets_get(0xD00);
++            nv2a_pb_scan(0xD04);
++        } else if (strcmp(mode, "loop") == 0) {
++            put(0xE00, 0xE00u | 1u);
++            title_sets_get(0xE00);
++            nv2a_pb_scan(0xE04);
++        } else {
++            fprintf(stderr, "Unknown mode: %s\n", mode);
++            return 2;
++        }
++        fprintf(stderr, "Expected invalid pushbuffer to stop\n");
++        return 2;
++    }
++
+     /* 0x100: two methods, then CALL 0x200 (one method, RETURN), one more
+      * method, JUMP 0x400 (one method). PUT is the end of that. */
+     title_sets_get(0x100);
+@@ -193,17 +223,6 @@ int main(void)
+     expect(10, 0x0408, 33);
+     CHECK(s_get_reg == 0xB08);
+ 
+-    /* A jump out of RAM means the walk is reading data as commands: GET snaps
+-     * to PUT and nothing past it is executed. */
+-    put(0x900, 0xFFFFFFFCu | 1u);                          /* JUMP 0xFFFFFFFC */
+-    title_sets_get(0x900);
+-    nv2a_pb_scan(0x904);
+-    CHECK(s_n == 11);
+-    put(0x904, hdr(1, 0, 0x0318)); put(0x908, 22);
+-    nv2a_pb_scan(0x90C);                                   /* in step again */
+-    CHECK(s_n == 12);
+-    expect(11, 0x0318, 22);
+-
+     /* A method whose parameters run past PUT stops at PUT, and finishes when
+      * PUT moves. Header at 0xC00 promises four parameters and PUT is after the
+      * first. The walk must neither carry on through what the ring held before
+@@ -236,39 +255,6 @@ int main(void)
+         expect(n0 + 4, 0x0700, 71);
+     }
+ 
+-    /* A CALL inside a CALL is an error on the hardware, and the walk stops at
+-     * PUT rather than overwrite the return address. */
+-    {
+-        int n0 = s_n;
+-
+-        title_sets_get(0xD00);
+-        put(0xD00, 0xD40u | 2u);                           /* CALL 0xD40 */
+-        put(0xD04, hdr(1, 0, 0x0708)); put(0xD08, 53);     /* after the call */
+-        put(0xD40, hdr(1, 0, 0x0700)); put(0xD44, 51);
+-        put(0xD48, 0xD80u | 2u);                           /* CALL inside CALL */
+-        put(0xD80, hdr(1, 0, 0x0704)); put(0xD84, 52);     /* never reached */
+-        put(0xD88, 0x00020000u);
+-        nv2a_pb_scan(0xD0C);
+-        CHECK(s_n == n0 + 1);
+-        expect(n0, 0x0700, 51);
+-        CHECK(s_get_reg == 0xD0C);
+-    }
+-
+-    /* A jump to itself never reaches PUT; the runaway guard ends the walk. */
+-    {
+-        int n0 = s_n;
+-
+-        title_sets_get(0xE00);
+-        put(0xE00, 0xE00u | 1u);                           /* JUMP 0xE00 */
+-        nv2a_pb_scan(0xE04);
+-        CHECK(s_n == n0);
+-        CHECK(s_get_reg == 0xE04);
+-        put(0xE04, hdr(1, 0, 0x0710)); put(0xE08, 61);
+-        nv2a_pb_scan(0xE0C);                               /* in step again */
+-        CHECK(s_n == n0 + 1);
+-        expect(n0, 0x0710, 61);
+-    }
+-
+     if (!s_fail)
+         printf("nv2a pushbuffer walk: ok\n");
+     return s_fail;
+diff --git a/tests/nv2a_persp_color/CMakeLists.txt b/tests/nv2a_persp_color/CMakeLists.txt
+index 4e08949..e3b09fa 100644
+--- a/tests/nv2a_persp_color/CMakeLists.txt
++++ b/tests/nv2a_persp_color/CMakeLists.txt
+@@ -3,6 +3,9 @@ project(nv2a_persp_color_regression C)
+ enable_testing()
+ add_executable(nv2a-persp-color-test nv2a_persp_color_test.c
+     ../../src/kernel/nv2a_pb_exec.c
++    ../../src/kernel/nv2a_frame_stats.c
++    ../../src/kernel/nv2a_census.c
++    ../../src/kernel/nv2a_gpu_audit.c
+     ../../src/kernel/nv2a_vsh_interp.c
+     ../../src/kernel/nv2a_combiner.c
+     ../../src/kernel/nv2a_flip_hold.c)
+diff --git a/tests/nv2a_persp_color/nv2a_persp_color_test.c b/tests/nv2a_persp_color/nv2a_persp_color_test.c
+index 1342a4f..e96cc6a 100644
+--- a/tests/nv2a_persp_color/nv2a_persp_color_test.c
++++ b/tests/nv2a_persp_color/nv2a_persp_color_test.c
+@@ -38,6 +38,15 @@ int nv2a_pb_dma_walk(void) { return 1; }
+ void xbox_FramebufferWindowStart(void) {}
+ void xbox_FramebufferWindowFrameStats(uint32_t draws) { (void)draws; }
+ void xbox_FramebufferWindowPresent(uint32_t va, uint32_t pitch) { (void)va; (void)pitch; }
++#if defined(_WIN32)
++struct RecompPresentTag;
++void xbox_FramebufferWindowPresentTagged(uint32_t va, uint32_t pitch,
++                                         const struct RecompPresentTag *tag)
++{ (void)va; (void)pitch; (void)tag; }
++#endif
++/* The local software trap (RECOMP_PGRAPH_IRQ): never raised here. */
++int xbox_Nv2aGraphSoftwareTrap(uint32_t subch, uint32_t method, uint32_t data)
++{ (void)subch; (void)method; (void)data; return 0; }
+ void xbox_Nv2aFrameCounterFlip(void) {}
+ int nv2a_pb_scan_in_call(void) { return 0; }
+ uint32_t xbox_VblankCount(void) { return 0; }
+diff --git a/tests/nv2a_poly_offset/CMakeLists.txt b/tests/nv2a_poly_offset/CMakeLists.txt
+index cdc75cc..aafe1b1 100644
+--- a/tests/nv2a_poly_offset/CMakeLists.txt
++++ b/tests/nv2a_poly_offset/CMakeLists.txt
+@@ -3,6 +3,9 @@ project(nv2a_poly_offset_regression C)
+ enable_testing()
+ add_executable(nv2a-poly-offset-test nv2a_poly_offset_test.c
+     ../../src/kernel/nv2a_pb_exec.c
++    ../../src/kernel/nv2a_frame_stats.c
++    ../../src/kernel/nv2a_census.c
++    ../../src/kernel/nv2a_gpu_audit.c
+     ../../src/kernel/nv2a_vsh_interp.c
+     ../../src/kernel/nv2a_combiner.c
+     ../../src/kernel/nv2a_flip_hold.c)
+diff --git a/tests/nv2a_poly_offset/nv2a_poly_offset_test.c b/tests/nv2a_poly_offset/nv2a_poly_offset_test.c
+index 8193100..47ca571 100644
+--- a/tests/nv2a_poly_offset/nv2a_poly_offset_test.c
++++ b/tests/nv2a_poly_offset/nv2a_poly_offset_test.c
+@@ -44,6 +44,15 @@ int nv2a_pb_dma_walk(void) { return 1; }
+ void xbox_FramebufferWindowStart(void) {}
+ void xbox_FramebufferWindowFrameStats(uint32_t draws) { (void)draws; }
+ void xbox_FramebufferWindowPresent(uint32_t va, uint32_t pitch) { (void)va; (void)pitch; }
++#if defined(_WIN32)
++struct RecompPresentTag;
++void xbox_FramebufferWindowPresentTagged(uint32_t va, uint32_t pitch,
++                                         const struct RecompPresentTag *tag)
++{ (void)va; (void)pitch; (void)tag; }
++#endif
++/* The local software trap (RECOMP_PGRAPH_IRQ): never raised here. */
++int xbox_Nv2aGraphSoftwareTrap(uint32_t subch, uint32_t method, uint32_t data)
++{ (void)subch; (void)method; (void)data; return 0; }
+ void xbox_Nv2aFrameCounterFlip(void) {}
+ int nv2a_pb_scan_in_call(void) { return 0; }
+ uint32_t xbox_VblankCount(void) { return 0; }
+diff --git a/tests/nv2a_rhw0_quad/CMakeLists.txt b/tests/nv2a_rhw0_quad/CMakeLists.txt
+index 47efdbf..a4f3d26 100644
+--- a/tests/nv2a_rhw0_quad/CMakeLists.txt
++++ b/tests/nv2a_rhw0_quad/CMakeLists.txt
+@@ -3,6 +3,9 @@ project(nv2a_rhw0_quad_regression C)
+ enable_testing()
+ add_executable(nv2a-rhw0-quad-test nv2a_rhw0_quad_test.c
+     ../../src/kernel/nv2a_pb_exec.c
++    ../../src/kernel/nv2a_frame_stats.c
++    ../../src/kernel/nv2a_census.c
++    ../../src/kernel/nv2a_gpu_audit.c
+     ../../src/kernel/nv2a_vsh_interp.c
+     ../../src/kernel/nv2a_combiner.c
+     ../../src/kernel/nv2a_flip_hold.c)
+diff --git a/tests/nv2a_rhw0_quad/nv2a_rhw0_quad_test.c b/tests/nv2a_rhw0_quad/nv2a_rhw0_quad_test.c
+index 74d0b5e..f03511e 100644
+--- a/tests/nv2a_rhw0_quad/nv2a_rhw0_quad_test.c
++++ b/tests/nv2a_rhw0_quad/nv2a_rhw0_quad_test.c
+@@ -37,6 +37,15 @@ int nv2a_pb_dma_walk(void) { return 1; }
+ void xbox_FramebufferWindowStart(void) {}
+ void xbox_FramebufferWindowFrameStats(uint32_t draws) { (void)draws; }
+ void xbox_FramebufferWindowPresent(uint32_t va, uint32_t pitch) { (void)va; (void)pitch; }
++#if defined(_WIN32)
++struct RecompPresentTag;
++void xbox_FramebufferWindowPresentTagged(uint32_t va, uint32_t pitch,
++                                         const struct RecompPresentTag *tag)
++{ (void)va; (void)pitch; (void)tag; }
++#endif
++/* The local software trap (RECOMP_PGRAPH_IRQ): never raised here. */
++int xbox_Nv2aGraphSoftwareTrap(uint32_t subch, uint32_t method, uint32_t data)
++{ (void)subch; (void)method; (void)data; return 0; }
+ void xbox_Nv2aFrameCounterFlip(void) {}
+ int nv2a_pb_scan_in_call(void) { return 0; }
+ uint32_t xbox_VblankCount(void) { return 0; }
+diff --git a/tests/nv2a_segments/test_main.c b/tests/nv2a_segments/test_main.c
+index 635b494..dcacd33 100644
+--- a/tests/nv2a_segments/test_main.c
++++ b/tests/nv2a_segments/test_main.c
+@@ -35,6 +35,9 @@ void nv2a_pb_exec_walk_begin(void) {}
+ void xbox_Nv2aAckBusyBits(void) {}
+ int nv2a_pb_exec_constant_word(uint32_t method, uint32_t value)
+ { (void)method; (void)value; return 0; }
++/* The method-run short path (#365): declined, so every word is recorded. */
++int nv2a_pb_exec_run(uint32_t method, const uint32_t *p, uint32_t n)
++{ (void)method; (void)p; (void)n; return 0; }
+ void nv2a_pb_exec_method(uint32_t subchannel, uint32_t method, uint32_t value)
+ {
+     (void)subchannel; (void)method;
+diff --git a/tests/nv2a_shadow_map/CMakeLists.txt b/tests/nv2a_shadow_map/CMakeLists.txt
+index f30a3e7..f5e1328 100644
+--- a/tests/nv2a_shadow_map/CMakeLists.txt
++++ b/tests/nv2a_shadow_map/CMakeLists.txt
+@@ -3,6 +3,9 @@ project(nv2a_shadow_map_regression C)
+ enable_testing()
+ add_executable(nv2a-shadow-map-test nv2a_shadow_map_test.c
+     ../../src/kernel/nv2a_pb_exec.c
++    ../../src/kernel/nv2a_frame_stats.c
++    ../../src/kernel/nv2a_census.c
++    ../../src/kernel/nv2a_gpu_audit.c
+     ../../src/kernel/nv2a_vsh_interp.c
+     ../../src/kernel/nv2a_combiner.c
+     ../../src/kernel/nv2a_flip_hold.c)
+diff --git a/tests/nv2a_shadow_map/nv2a_shadow_map_test.c b/tests/nv2a_shadow_map/nv2a_shadow_map_test.c
+index 1a7a266..22b5341 100644
+--- a/tests/nv2a_shadow_map/nv2a_shadow_map_test.c
++++ b/tests/nv2a_shadow_map/nv2a_shadow_map_test.c
+@@ -46,6 +46,15 @@ int nv2a_pb_dma_walk(void) { return 1; }
+ void xbox_FramebufferWindowStart(void) {}
+ void xbox_FramebufferWindowFrameStats(uint32_t draws) { (void)draws; }
+ void xbox_FramebufferWindowPresent(uint32_t va, uint32_t pitch) { (void)va; (void)pitch; }
++#if defined(_WIN32)
++struct RecompPresentTag;
++void xbox_FramebufferWindowPresentTagged(uint32_t va, uint32_t pitch,
++                                         const struct RecompPresentTag *tag)
++{ (void)va; (void)pitch; (void)tag; }
++#endif
++/* The local software trap (RECOMP_PGRAPH_IRQ): never raised here. */
++int xbox_Nv2aGraphSoftwareTrap(uint32_t subch, uint32_t method, uint32_t data)
++{ (void)subch; (void)method; (void)data; return 0; }
+ void xbox_Nv2aFrameCounterFlip(void) {}
+ int nv2a_pb_scan_in_call(void) { return 0; }
+ uint32_t xbox_VblankCount(void) { return 0; }
+diff --git a/tests/nv2a_tex_filter/CMakeLists.txt b/tests/nv2a_tex_filter/CMakeLists.txt
+index 249e31c..26bcb5b 100644
+--- a/tests/nv2a_tex_filter/CMakeLists.txt
++++ b/tests/nv2a_tex_filter/CMakeLists.txt
+@@ -3,6 +3,9 @@ project(nv2a_tex_filter_regression C)
+ enable_testing()
+ add_executable(nv2a-tex-filter-test nv2a_tex_filter_test.c
+     ../../src/kernel/nv2a_pb_exec.c
++    ../../src/kernel/nv2a_frame_stats.c
++    ../../src/kernel/nv2a_census.c
++    ../../src/kernel/nv2a_gpu_audit.c
+     ../../src/kernel/nv2a_vsh_interp.c
+     ../../src/kernel/nv2a_combiner.c
+     ../../src/kernel/nv2a_flip_hold.c)
+diff --git a/tests/nv2a_tex_filter/nv2a_tex_filter_test.c b/tests/nv2a_tex_filter/nv2a_tex_filter_test.c
+index 33b543a..78408f8 100644
+--- a/tests/nv2a_tex_filter/nv2a_tex_filter_test.c
++++ b/tests/nv2a_tex_filter/nv2a_tex_filter_test.c
+@@ -58,6 +58,15 @@ int nv2a_pb_dma_walk(void) { return 1; }
+ void xbox_FramebufferWindowStart(void) {}
+ void xbox_FramebufferWindowFrameStats(uint32_t draws) { (void)draws; }
+ void xbox_FramebufferWindowPresent(uint32_t va, uint32_t pitch) { (void)va; (void)pitch; }
++#if defined(_WIN32)
++struct RecompPresentTag;
++void xbox_FramebufferWindowPresentTagged(uint32_t va, uint32_t pitch,
++                                         const struct RecompPresentTag *tag)
++{ (void)va; (void)pitch; (void)tag; }
++#endif
++/* The local software trap (RECOMP_PGRAPH_IRQ): never raised here. */
++int xbox_Nv2aGraphSoftwareTrap(uint32_t subch, uint32_t method, uint32_t data)
++{ (void)subch; (void)method; (void)data; return 0; }
+ void xbox_Nv2aFrameCounterFlip(void) {}
+ int nv2a_pb_scan_in_call(void) { return 0; }
+ uint32_t xbox_VblankCount(void) { return 0; }
+diff --git a/tests/nv2a_zclamp/CMakeLists.txt b/tests/nv2a_zclamp/CMakeLists.txt
+index 6f7527e..f1ed088 100644
+--- a/tests/nv2a_zclamp/CMakeLists.txt
++++ b/tests/nv2a_zclamp/CMakeLists.txt
+@@ -3,6 +3,9 @@ project(nv2a_zclamp_regression C)
+ enable_testing()
+ add_executable(nv2a-zclamp-test zclamp_test.c
+     ../../src/kernel/nv2a_pb_exec.c
++    ../../src/kernel/nv2a_frame_stats.c
++    ../../src/kernel/nv2a_census.c
++    ../../src/kernel/nv2a_gpu_audit.c
+     ../../src/kernel/nv2a_vsh_interp.c
+     ../../src/kernel/nv2a_combiner.c
+     ../../src/kernel/nv2a_flip_hold.c)
+diff --git a/tests/nv2a_zclamp/zclamp_test.c b/tests/nv2a_zclamp/zclamp_test.c
+index ca87620..d1abace 100644
+--- a/tests/nv2a_zclamp/zclamp_test.c
++++ b/tests/nv2a_zclamp/zclamp_test.c
+@@ -39,6 +39,15 @@ int nv2a_pb_dma_walk(void) { return 1; }
+ void xbox_FramebufferWindowStart(void) {}
+ void xbox_FramebufferWindowFrameStats(uint32_t draws) { (void)draws; }
+ void xbox_FramebufferWindowPresent(uint32_t va, uint32_t pitch) { (void)va; (void)pitch; }
++#if defined(_WIN32)
++struct RecompPresentTag;
++void xbox_FramebufferWindowPresentTagged(uint32_t va, uint32_t pitch,
++                                         const struct RecompPresentTag *tag)
++{ (void)va; (void)pitch; (void)tag; }
++#endif
++/* The local software trap (RECOMP_PGRAPH_IRQ): never raised here. */
++int xbox_Nv2aGraphSoftwareTrap(uint32_t subch, uint32_t method, uint32_t data)
++{ (void)subch; (void)method; (void)data; return 0; }
+ void xbox_Nv2aFrameCounterFlip(void) {}
+ int nv2a_pb_scan_in_call(void) { return 0; }
+ uint32_t xbox_VblankCount(void) { return 0; }

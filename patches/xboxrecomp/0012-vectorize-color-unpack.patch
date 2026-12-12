@@ -1,5 +1,5 @@
 diff --git a/src/kernel/nv2a_combiner.c b/src/kernel/nv2a_combiner.c
-index 0113446..a721106 100644
+index 7d1a50c..243f906 100644
 --- a/src/kernel/nv2a_combiner.c
 +++ b/src/kernel/nv2a_combiner.c
 @@ -11,6 +11,11 @@

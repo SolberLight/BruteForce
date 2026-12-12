@@ -1884,8 +1884,11 @@ static int scene_depth_texture(const char *out_path, int program)
     clear(0xF0, 0xFF000000u, 0);
     draw_with_texcoords(8, p, white, &uv[0][0], 4, 4, vb);
     REQUIRE(save_frame(f, b), "save extended-depth-cube frame");
+    /* Inline vertices are transformed in fixed-function mode (xboxrecomp
+     * #359), so with the composite matrix set these quads take the extended
+     * path rather than the screen-space base path. */
     if (program)
-        method(0x1E94, 0);                           /* force the screen-space base path */
+        method(0x1E94, 0);
     clear(0xF0, 0xFF000000u, 0);
     screen_quad(0xFFFFFFFFu);
     REQUIRE(save_frame(f, b), "save base-depth-cube frame");
@@ -1894,10 +1897,11 @@ static int scene_depth_texture(const char *out_path, int program)
     method(0x1E70, 2);
     clear(0xF0, 0xFF000000u, 0);
     screen_quad(0xFFFFFFFFu);
-    REQUIRE(save_frame(f, b), "save unsupported-base-project3d frame");
+    REQUIRE(save_frame(f, b), "save inline-project3d frame");
     if (program)
         method(0x1E94, 2);
 
+    clear(0xF0, 0xFF000000u, 0);                     /* the refused frame below stays black */
     surface(b, B_SIZE, z);
     method(0x0208, 0x118);                           /* Z16 cannot alias D24 texture */
     texture_depth(z, B_SIZE, B_SIZE, B_SIZE * 4);

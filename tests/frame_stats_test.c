@@ -301,8 +301,10 @@ static int test_census(const char *xbe, const char *gate)
     return 1;
 }
 
-/* A fixed-function array triangle draws, unless the probe drops transformed
- * batches; a screen-space immediate triangle draws either way. */
+/* A screen-space immediate triangle draws either way; a fixed-function array
+ * triangle draws unless the probe drops transformed batches. The screen-space
+ * triangle comes first: once the composite matrix is set, inline vertices are
+ * transformed too (xboxrecomp #359). */
 static int test_probe(const char *xbe, int dropping)
 {
     uint32_t surface, vertex_buffer, *pixels, i;
@@ -319,6 +321,9 @@ static int test_probe(const char *xbe, int dropping)
     method(0x0208, 0x105);
     method(0x020C, 64);
     method(0x0210, surface - XBOX_CONTIG_BASE);
+    clear_color(0);
+    screen_triangle();
+    REQUIRE(pixels[2 * 16 + 2] != 0, "screen-space batches still draw under the probe");
     for (i = 0; i < 16; ++i)
         method_float(0x0680 + i * 4, i % 5 == 0 ? 1.0f : 0.0f);
     method(0x1720, vertex_buffer - XBOX_CONTIG_BASE);
@@ -333,10 +338,6 @@ static int test_probe(const char *xbe, int dropping)
     method(0x17FC, 0);
     REQUIRE((pixels[2 * 16 + 2] != 0) == !dropping,
             "the probe drops exactly the transformed batch");
-    method(0x1760, 0x02);                            /* no position array */
-    clear_color(0);
-    screen_triangle();
-    REQUIRE(pixels[2 * 16 + 2] != 0, "screen-space batches still draw under the probe");
     return 1;
 }
 

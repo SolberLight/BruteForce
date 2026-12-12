@@ -4,28 +4,32 @@ The rendering architecture is in [RENDERING.md](RENDERING.md),
 the performance plan is in [PERFPLAN.md](PERFPLAN.md), measured
 results are in [FINDINGS.md](FINDINGS.md), and framework work is
 tracked in [UPSTREAM.md](UPSTREAM.md). The current framework pin is xboxrecomp
-v0.18.0 at `37b61d589168adee3680fabd51805ee81427bf07` with 47 local patches
+v0.19.0 at `e71693bb389e604cefd2f39dc35cc18b1a8ff5c2` with 46 local patches
 and no separate selected upstream commits. Its reconstructed tree is
-`a4ff697fa73b7b17347f6dc277a8d58bec6afc96`; runtime-only patches 0050
-(`RECOMP_LANGUAGE`, the console language) and 0051 (symbolic-link queries
-answer the recorded target) moved it from
-`3344142772e2fddaa43ad94026897c579330c771` through
-`d343b25f48255f2e0dfb47585cd779945f5a435d`, and their clean replay,
-EEPROM and symbolic-link fixtures and toolkit verification pass. Runtime-only patch 0049 (APU
-detach before shutdown) had moved the tree from
-`23a92b43c0042297160e985b31d61308e0d15da6`, and its fixture, toolkit
-verification and retail close checks pass. On the earlier tree, the clean patch replay and
-exact reverse application, toolkit verification, and the new presentation-
-provider fixture passed; focused v0.18 framework fixtures passed 32
-CTests, the FCMOV/WBINVD fixtures passed nine tests, and the project DSP
-memory and lifecycle fixtures passed. Retail regeneration, exact
-discovery/translation comparison, and bounded one-core, audio-on CPU/D3D11
-smokes passed on the preceding 43-patch runtime tree. Patch 0048 is default-
+`9575e4dbf5a410d0553bb2a40f35268203062118`. The 2026-12-11 rebase retired
+0037 (merged #371) and 0046 (replaced by #365's method runs), reduced 0019,
+adopted #368/#369's segment wrap and window handling in 0008, and added 0052
+to adapt the v0.19 fixtures. The experimental tutorial now uses #377's
+`RECOMP_PGRAPH_TRAP=1`; `RECOMP_PGRAPH_IRQ=1` selects the legacy local trap.
+Framework tools pass (1,104 passed, 2 skipped), as do 37 native fixture
+groups (108 CTests) and the full project suite against a v0.19 synthetic
+build (879 passed, 152 skipped; four fixtures adapted to #359 and #369).
+Regeneration `20261211-182357-1ba3179b` matches discovery exactly; see
+[FINDINGS](FINDINGS.md#2026-12-11-v019-regeneration). Retail acceptance
+on v0.19 is open. The rebase dispositions are in
+[UPSTREAM](UPSTREAM.md#2026-12-11-rebase-onto-v0190). The v0.18 checkout is
+preserved locally as `.deps/xboxrecomp-v0.18.0-preserved`.
+
+The preceding v0.18.0 pin (`37b61d589168adee3680fabd51805ee81427bf07`, 47
+patches, tree `a4ff697fa73b7b17347f6dc277a8d58bec6afc96`) passed its clean
+replay, focused fixtures and toolkit verification. Retail regeneration,
+exact discovery/translation comparison, and bounded one-core, audio-on
+CPU/D3D11 smokes passed on its 43-patch runtime tree. Patch 0048 is default-
 inactive; its generic seam has synthetic fixture coverage, while its
 downstream Vulkan consumer later reached visible retail Basic Controls
 and carried changing Bink frames in a bounded audio-on native trace. Details,
 limits and the 128 MB host-mirror observation are in
-[FINDINGS.md](FINDINGS.md).
+[FINDINGS](FINDINGS.md).
 
 Completed generations, campaigns, fixed defects, closed candidates and
 finished milestone steps are recorded in [COMPLETED.md](COMPLETED.md); this
@@ -54,12 +58,13 @@ Open from that work:
   isolated.
 - The software-interrupt ABI fix is the strongest small upstream candidate,
   followed by the immediate-entry guard, firmware-exit half of patch 0032 and
-  patch 0013. Release v0.19.0 (2026-12-07; checked 2026-12-11) merged
-  sp00nznet/xboxrecomp#371 and #365, which supersede patch 0037 and the
-  current-main half of 0019, and #348's narrow `div`/`idiv` replaces the
-  reverted #315. The deferred v0.19 rebase probe is now due; it changes
-  `tools/`, so regeneration and the retail comparison are required (see
-  UPSTREAM). Patch 0007 is held until its accounting
+  patch 0013. The v0.19.0 rebase is done (see the top of this file); its
+  completion gate is a retail comparison on generation
+  `20261211-182357-1ba3179b`. That comparison covers bounded one-core,
+  audio-on CPU and D3D11 smokes to Basic Controls under the new
+  `RECOMP_PGRAPH_TRAP` default, with any `[GPU] trap not serviced`
+  give-ups reported. If it holds, retire 0008's legacy trap. Patch 0007
+  is held until its accounting
   covers or deliberately excludes every exported allocator. Do not file
   another PR, amend an existing PR or comment upstream without approval.
 - From the Blood Wake v0.3.3 review, actual shader precompilation and native
@@ -639,16 +644,8 @@ These are synthetic results, not a title comparison.
   Their 147,690,378 expanded indices exactly match `ARRAY_REQUESTED` and
   `ARRAY_BUFFERED`; there was no `DRAW_ARRAYS` method row. This establishes
   material dispatch volume, not performance or reviewed scene identity.
-  Patch 0046 adds default-off `RECOMP_PB_INDEX_RUNS=1` for eligible
-  non-incrementing subchannel-zero runs in both selected walkers. It preserves
-  packet, PUT, segment and physical-wrap boundaries, final method state and
-  exact index capacity; GPU audit and all ineligible paths remain scalar.
-  Scalar/run executor state, CALL, wrap, packet/segment split, staged-walk,
-  audit and invalid-value tests pass. Before promotion, compare matched
-  CPU/D3D11 rendered frames and run a separate reviewed six-attempt A/B/A
-  campaign with `RECOMP_GPU_TEX_INDEX=0` held in both variants. Do not combine
-  this measurement with the texture-index candidate or infer speedup from the
-  census.
+  The index-run A/B campaign closed with patch 0046's retirement
+  ([COMPLETED](COMPLETED.md#framework-base-generations-and-campaigns)).
 - The supported compiler profile remains the ordinary Release build. Separate
   `ltcg` and `avx2` Release profiles now build in isolated directories, apply
   only to title-executable sources, cannot be combined, and carry exact

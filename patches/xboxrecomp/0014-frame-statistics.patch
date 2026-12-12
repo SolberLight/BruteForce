@@ -204,7 +204,7 @@ index 0000000..649dd8d
 +
 +#endif /* NV2A_FRAME_STATS_H */
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 03e74ed..26e87a8 100644
+index 6d9b32e..f626fc0 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -46,6 +46,7 @@
@@ -215,7 +215,7 @@ index 03e74ed..26e87a8 100644
  #if defined(_WIN32)
  #include <windows.h>
  #define NV_TLS __declspec(thread)
-@@ -4136,6 +4137,70 @@ static void tex_stage_method(uint32_t method, uint32_t param)
+@@ -4435,6 +4436,70 @@ static void tex_stage_method(uint32_t method, uint32_t param)
          record_tex_reg(method, param);
  }
  
@@ -286,7 +286,7 @@ index 03e74ed..26e87a8 100644
  /* The flip hold (nv2a_flip_hold.h). The executor arms it at FLIP_STALL; the
   * ack loop in xbox_memory_layout.c polls it each pass and, while it holds,
   * walks nothing, leaves DMA_GET behind PUT and the PFB flush unacknowledged.
-@@ -4293,6 +4358,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4633,6 +4698,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              abort();
          }
          s_exec_inited = 1;
@@ -294,7 +294,7 @@ index 03e74ed..26e87a8 100644
          s_gpu.window_clip_enabled = window_clip && strcmp(window_clip, "1") == 0;
          s_gpu.software_cull_enabled = software_cull && strcmp(software_cull, "1") == 0;
          s_gpu.program_near_zero_enabled = program_near_zero && strcmp(program_near_zero, "1") == 0;
-@@ -4717,6 +4783,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5060,6 +5126,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
                      dump_surface_bmp();
              }
          }
@@ -302,7 +302,7 @@ index 03e74ed..26e87a8 100644
          s_gpu.drawn_stale = 1;
          if (s_backend && s_backend->flip)
              s_backend->flip();
-@@ -4759,6 +4826,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5102,6 +5169,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          nv2a_vsh_set_start_slot(param);
          break;
      case 0x1EA4:                                  /* _CONSTANT_LOAD */
@@ -311,7 +311,7 @@ index 03e74ed..26e87a8 100644
          nv2a_vsh_set_constant_load(param);
          break;
  
-@@ -4850,6 +4919,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5201,6 +5270,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              break;
          }
          if (method >= 0x0B80 && method < 0x0C00) {    /* TRANSFORM_CONSTANT(i) */
@@ -320,7 +320,7 @@ index 03e74ed..26e87a8 100644
              nv2a_vsh_constant_word(param);
              break;
          }
-@@ -5060,6 +5131,12 @@ void nv2a_pb_exec_report(void)
+@@ -5411,6 +5482,12 @@ void nv2a_pb_exec_report(void)
          last_ms = now;
      }
      flip_hold_report();
@@ -334,7 +334,7 @@ index 03e74ed..26e87a8 100644
                      " clears %u | %u unhandled methods (%d distinct)\n",
              s_gpu.color_offset, s_gpu.pitch, s_gpu.clip_w, s_gpu.clip_h,
 diff --git a/tests/nv2a_ffp_backend/CMakeLists.txt b/tests/nv2a_ffp_backend/CMakeLists.txt
-index d4b9568..8ffef32 100644
+index 4c70351..ac4109d 100644
 --- a/tests/nv2a_ffp_backend/CMakeLists.txt
 +++ b/tests/nv2a_ffp_backend/CMakeLists.txt
 @@ -5,6 +5,7 @@ set(NV2A_BACKEND_TEST_SOURCES

@@ -36,7 +36,7 @@ index 42d4981..f42d37b 100644
  
  /* One vertex-program instruction field, (dword, lowest bit, width), as
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 6184971..74ee540 100644
+index e52f7a8..43b6b6f 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -840,7 +840,8 @@ static void check_software_backend(const Nv2aBackend *backend)
@@ -58,7 +58,7 @@ index 6184971..74ee540 100644
  }
  
  /* Render state in the NV2A's own values, gathered from what the executor
-@@ -5075,7 +5078,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5411,7 +5414,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          check_software_backend(s_backend);
          if (s_gpu.window_clip_enabled)
              fprintf(stderr, "[GPU] experimental window clipping enabled"

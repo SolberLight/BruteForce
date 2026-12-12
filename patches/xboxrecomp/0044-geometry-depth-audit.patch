@@ -1,8 +1,8 @@
 diff --git a/docs/runtime/environment-variables.md b/docs/runtime/environment-variables.md
-index fd504ff..02a43b3 100644
+index ab5f93a..c2baa9a 100644
 --- a/docs/runtime/environment-variables.md
 +++ b/docs/runtime/environment-variables.md
-@@ -107,6 +107,8 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
+@@ -112,6 +112,8 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
  | `RECOMP_VSH_TRACE=N` | 0 | Prints N vertex-program batches. | `nv2a_pb_exec.c` |
  | `RECOMP_GPU_VSH_VERIFY=N` | off | Compares every Nth GPU vertex batch with the CPU interpreter; missing/failed readback and interpreter failures are explicitly reported, with at most 16 skip messages. | `nv2a_pb_exec.c` |
  | `RECOMP_VSH_DUMP` | off | Vertex-program constant traffic. | `nv2a_vsh_interp.c` |
@@ -12,10 +12,10 @@ index fd504ff..02a43b3 100644
  | `RECOMP_FRAME_TRACE_METHODS` | off | With the above: every method of the traced frame, less the bulk uploads. | `nv2a_pb_exec.c` |
  | `RECOMP_TEX_STATE` | off | Texture state per report. | `nv2a_pb_exec.c` |
 diff --git a/docs/technical/pushbuffer-executor.md b/docs/technical/pushbuffer-executor.md
-index bf793e7..0267a98 100644
+index b3d5083..a59990a 100644
 --- a/docs/technical/pushbuffer-executor.md
 +++ b/docs/technical/pushbuffer-executor.md
-@@ -196,9 +196,10 @@ contiguous window); a read outside it returns no vertex and the batch is dropped
+@@ -231,9 +231,10 @@ black at their far end came out black. `tests/nv2a_persp_color` checks it.
  `flip`, and receives:
  
  - the colour surface and its anti-aliasing factor;
@@ -29,7 +29,7 @@ index bf793e7..0267a98 100644
  - the texture the batch samples (`nv2a_backend_decode_texture` decodes every
    format the executor can sample), with its mip level count and filter word;
  - blend, alpha, depth, colour-mask, cull and stencil state in the NV2A's own
-@@ -241,6 +242,32 @@ end sees stage 0 and the diffuse colour), so effects that need a second stage
+@@ -276,6 +277,32 @@ end sees stage 0 and the diffuse colour), so effects that need a second stage
  or a combiner program only appear on the CPU rasteriser. Extend `Nv2aBatch`
  when it matters rather than adding callbacks.
  
@@ -330,10 +330,10 @@ index cedb791..5ddad1a 100644
                          uint32_t offscreen, uint32_t degenerate);
  
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index e1d2d80..6e3f6f5 100644
+index 4b1ba54..a494ab5 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
-@@ -3798,6 +3798,7 @@ static void raster_xf_clipped(const Nv2aVshOutput *a, const Nv2aVshOutput *b,
+@@ -4082,6 +4082,7 @@ static void raster_xf_clipped(const Nv2aVshOutput *a, const Nv2aVshOutput *b,
  /* About 7 MB, so allocated by the first batch that transforms rather than
   * carried in every build that never turns the executor on. */
  static Nv2aVshOutput *s_xf;
@@ -341,7 +341,7 @@ index e1d2d80..6e3f6f5 100644
  
  /* Does this batch run the title's vertex program? RECOMP_NO_VSH turns the
   * interpreter off (the batch then falls to the screen-space heuristics). */
-@@ -4344,6 +4345,7 @@ static void raster_batch_program(void)
+@@ -4631,6 +4632,7 @@ static void raster_batch_program(void)
      uint32_t i, n = s_gpu.idx_count;
  
      if (gpu_vsh_batch()) {
@@ -349,7 +349,7 @@ index e1d2d80..6e3f6f5 100644
          GPU_AUDIT(nv2a_gpu_audit_route(NV2A_AUDIT_GPU_VERTEX));
          return;
      }
-@@ -4357,6 +4359,8 @@ static void raster_batch_program(void)
+@@ -4644,6 +4646,8 @@ static void raster_batch_program(void)
              GPU_AUDIT(nv2a_gpu_audit_drop(NV2A_AUDIT_TRANSFORM_FAILED));
              return;                                    /* no program loaded */
          }
@@ -358,7 +358,7 @@ index e1d2d80..6e3f6f5 100644
      xf_set_viewport();
      {
          const VertexAttr *tc = texcoord_attr();
-@@ -4620,6 +4624,8 @@ static void raster_batch(void)
+@@ -4907,6 +4911,8 @@ static void raster_batch(void)
      uint32_t before = s_gpu.tris_drawn;
      int textured = 0;
  
@@ -367,7 +367,7 @@ index e1d2d80..6e3f6f5 100644
      if (nv2a_census_active())
          census_draw(s_gpu.idx_count < 3 ? 'x' : batch_uses_program() ? 'P'
                      : batch_is_ffp() ? 'F' : batch_is_screen_space() ? 'S' : 'U');
-@@ -4644,6 +4650,7 @@ static void raster_batch(void)
+@@ -4931,6 +4937,7 @@ static void raster_batch(void)
          return;
      }
      GPU_AUDIT(nv2a_gpu_audit_route(NV2A_AUDIT_SCREEN_SPACE));
@@ -375,7 +375,7 @@ index e1d2d80..6e3f6f5 100644
  
      /* Count why, once per batch: the texture stage cannot change inside one. */
      {
-@@ -4803,7 +4810,7 @@ static void draw_primitive(void)
+@@ -5101,7 +5108,7 @@ static void draw_primitive(void)
          if (s_ftrace == 2) {
              fprintf(stderr, "[FTRACE] %s prim %u n %u surf %08X %ux%u+%u+%u"
                      " pitch %u | tex %s %08X %ux%u fmt %02X | blend %u %X/%X"
@@ -384,7 +384,7 @@ index e1d2d80..6e3f6f5 100644
                      (s_gpu.xf_mode & 3) == 2 ? "PRG" : "FIX", s_gpu.prim,
                      s_gpu.idx_count, s_gpu.color_offset, s_gpu.clip_w,
                      s_gpu.clip_h, s_gpu.clip_x, s_gpu.clip_y, s_gpu.pitch,
-@@ -4813,9 +4820,13 @@ static void draw_primitive(void)
+@@ -5111,9 +5118,13 @@ static void draw_primitive(void)
                      s_gpu.blend_dfactor, s_gpu.blend_equation,
                      s_gpu.depth_test, s_gpu.depth_func, s_gpu.depth_mask,
                      s_gpu.tris_drawn - t0,
@@ -401,7 +401,7 @@ index e1d2d80..6e3f6f5 100644
                          s_xf[0].pos[0], s_xf[0].pos[1], s_xf[0].pos[2],
                          s_xf[0].pos[3], s_xf[1].pos[0], s_xf[1].pos[1],
                          s_xf[2].pos[0], s_xf[2].pos[1], 10);
-@@ -4824,6 +4835,8 @@ static void draw_primitive(void)
+@@ -5122,6 +5133,8 @@ static void draw_primitive(void)
                          nv2a_vsh_constant(59)[2], s_xf_o[2],
                          s_xf[1].pos[2], s_xf[1].pos[3],
                          s_xf[2].pos[2], s_xf[2].pos[3]);
@@ -410,7 +410,7 @@ index e1d2d80..6e3f6f5 100644
              }
              if (s_gpu.rc_seen) {
                  int st;
-@@ -5850,10 +5863,31 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -6183,10 +6196,31 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              uint32_t clipped = s_gpu.tris_behind, offscreen = s_gpu.tris_skipped_offscreen;
              uint32_t degenerate = s_gpu.xf_degenerate;
              if (audit && s_gpu.prim) {

@@ -1,5 +1,5 @@
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index cb013aa..5329827 100644
+index 8ddb90b..616aa47 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -44,6 +44,7 @@
@@ -63,7 +63,7 @@ index cb013aa..5329827 100644
  static void current_surface(Nv2aSurface *out)
  {
      out->color_va        = dma_resolve(s_gpu.color_offset);
-@@ -1748,6 +1771,8 @@ static void raster_triangle(const float a[2], const float b[2],
+@@ -1766,6 +1789,8 @@ static void raster_triangle(const float a[2], const float b[2],
              if (!((w0 >= 0 && w1 >= 0 && w2 >= 0)
                 || (w0 <= 0 && w1 <= 0 && w2 <= 0)))
                  continue;
@@ -72,7 +72,7 @@ index cb013aa..5329827 100644
              if (textured) {
                  /* Barycentric, straight from the edge functions already
                   * computed: w1 is the area opposite a, w2 opposite b, w0
-@@ -2664,6 +2689,8 @@ static void xf_rows(const XfTri *T, int y0, int step, XfCount *cnt)
+@@ -2912,6 +2937,8 @@ static void xf_rows(const XfTri *T, int y0, int step, XfCount *cnt)
              if (!((w0 >= 0 && w1 >= 0 && w2 >= 0)
                 || (w0 <= 0 && w1 <= 0 && w2 <= 0)))
                  continue;
@@ -81,7 +81,7 @@ index cb013aa..5329827 100644
              /* w1 is opposite a, w2 opposite b, w0 opposite c. */
              l0 = w1 * T->inv_area; l1 = w2 * T->inv_area; l2 = w0 * T->inv_area;
              z = l0 * a[2] + l1 * b[2] + l2 * c[2];
-@@ -4206,7 +4233,19 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4546,7 +4573,19 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          }
      }
      if (!s_exec_inited) {
@@ -101,7 +101,7 @@ index cb013aa..5329827 100644
          s_gpu.aa_sx = s_gpu.aa_sy = 1.0f;
          /* Stencil state as the hardware resets it: GL_ALWAYS, masks 0xFF,
           * GL_KEEP, until the title says otherwise. */
-@@ -4322,6 +4361,12 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4658,6 +4697,12 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          s_gpu.format = param;
          surface_apply_clip();
          break;
@@ -114,8 +114,8 @@ index cb013aa..5329827 100644
      case 0x1D98:                       /* SET_CLEAR_RECT_HORIZONTAL */
          s_gpu.clear_rect_h = param;
          s_gpu.clear_rect_set |= 1;
-@@ -4645,6 +4690,21 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
-     case 0x1D8C: s_gpu.zstencil_clear = param; break; /* ZSTENCIL_CLEAR_VALUE */
+@@ -4996,6 +5041,21 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+     }
  
      default:
 +        if ((method >= NV097_SET_WINDOW_CLIP_HORIZONTAL &&

@@ -1,5 +1,5 @@
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 04eaa3e..53fe2ca 100644
+index 0a91d4d..756f742 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -197,6 +197,12 @@ static int surface_write_refused(uint32_t base, uint32_t bytes, const char *what
@@ -38,7 +38,7 @@ index 04eaa3e..53fe2ca 100644
          abort();
      }
  }
-@@ -3494,8 +3501,10 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
+@@ -3776,8 +3783,10 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
   * The polygon is clipped against w = NV_CLIP_W and then the near plane
   * z = 0 (Sutherland-Hodgman), divided back by w, and fanned. The legacy near
   * plane is screen z = c[59].z. RECOMP_PROGRAM_NEAR_ZERO=1 instead uses screen
@@ -51,7 +51,7 @@ index 04eaa3e..53fe2ca 100644
   * ponytail: near planes only; x/y/far fall to the rasteriser's bounds
   * check, which is correct, just slower for huge off-screen triangles. */
  #define NV_CLIP_W 1e-3f
-@@ -3651,13 +3660,27 @@ static int transform_vertex(uint32_t index, Nv2aVshOutput *out)
+@@ -3939,13 +3948,27 @@ static int transform_vertex(uint32_t index, Nv2aVshOutput *out)
      return 1;
  }
  
@@ -80,7 +80,7 @@ index 04eaa3e..53fe2ca 100644
  }
  
  /* Vertex programs on the GPU (nv2a_backend_ext.h, draw_vsh). With a back end
-@@ -5289,11 +5312,14 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5627,11 +5650,14 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              abort();
          }
          if (program_near_zero && *program_near_zero &&
@@ -98,7 +98,7 @@ index 04eaa3e..53fe2ca 100644
              near_z && near_z[0] == '0') {
              fprintf(stderr, "[GPU] RECOMP_PROGRAM_NEAR_ZERO requires RECOMP_CLIP_NEAR_Z"
                              " to remain enabled\n");
-@@ -5303,7 +5329,10 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5641,7 +5667,10 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          (void)frame_stats_on();      /* before the first constant upload */
          s_gpu.window_clip_enabled = window_clip && strcmp(window_clip, "1") == 0;
          s_gpu.software_cull_enabled = software_cull && strcmp(software_cull, "1") == 0;
@@ -110,7 +110,7 @@ index 04eaa3e..53fe2ca 100644
          check_software_backend(s_backend);
          if (s_gpu.window_clip_enabled)
              fprintf(stderr, "[GPU] experimental window clipping enabled"
-@@ -5311,9 +5340,12 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5649,9 +5678,12 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          if (s_gpu.software_cull_enabled)
              fprintf(stderr, "[GPU] experimental face culling enabled"
                              " (software rasterizer only)\n");

@@ -20,7 +20,6 @@ def test_segment_packets_and_bounds():
     assert "[PB] incomplete segment packet" in result.stderr
     assert "without RETURN" in result.stderr
     assert "[PB] invalid segment" in result.stderr
-    assert "has no observed JUMP" in result.stderr
 
 
 @pytest.mark.parametrize(

@@ -58,7 +58,7 @@ and writes each run to a fresh directory. It records logs and a manifest under
 latest successful generation and MSVC's x64 toolchain. Generation verifies
 that each seed is present in dispatch, and build and run reject generations
 whose game, fingerprint, seeds, manual source, or pinned toolkit no longer
-match. The v0.18 rebase changes code generation, so v0.17 generations must be
+match. The v0.19 rebase changes code generation, so v0.18 generations must be
 regenerated and compared rather than reused with the new framework.
 
 The executable checks the XBE fingerprint again at startup. Its default game
@@ -196,6 +196,24 @@ $env:RECOMP_LANGUAGE = "es"
 python tools\build.py run --config Release --experimental-tutorial
 Remove-Item Env:\RECOMP_LANGUAGE
 ```
+
+The tutorial configuration, and so the launcher, delivers the title's
+software-method traps through the framework's `RECOMP_PGRAPH_TRAP=1`. This
+became the default with the v0.19 rebase and has not yet passed a retail
+comparison. To compare it with the previous local trap, set
+`RECOMP_PGRAPH_IRQ=1` before launch. The run then turns
+`RECOMP_PGRAPH_TRAP` off, because the two are exclusive and setting both
+stops the game with an error:
+
+```powershell
+$env:RECOMP_PGRAPH_IRQ = "1"
+python tools\build.py run --config Release --experimental-tutorial
+Remove-Item Env:\RECOMP_PGRAPH_IRQ
+```
+
+A `[GPU] trap not serviced in 100 ms; cleared` line in the log means the
+framework trap gave up waiting for the title's handler; report it with the
+run. The legacy trap stops the game instead.
 
 The Audio tab defaults to **Simple (recommended)**. Launcher settings from
 versions 1-3 that selected the old Accurate default migrate once to Simple;
@@ -1311,36 +1329,13 @@ scaled-alias rejection after the 4.5x correctness check; that check is not a
 retail performance run. Current v0.18 support comes from the separate
 regeneration and bounded acceptance smokes recorded in FINDINGS.
 
-## Index-word batching comparison
+## Index-word batching comparison (retired)
 
-`RECOMP_PB_INDEX_RUNS=1` enables the separate, default-off pushbuffer
-index-word candidate. Unset, empty or `0` retains scalar dispatch; any other
-value stops with an explicit diagnostic. Eligible non-incrementing
-subchannel-zero `ARRAY_ELEMENT16/32` runs are grouped only within the current
-packet, PUT, segment and physical-wrap boundary. The first executor word, GPU
-audit, other methods/subchannels and increasing packets stay scalar. Startup
-prints `[PB-INDEX-RUN] non-incrementing index runs enabled`; audit prints the
-scalar-fallback notice; periodic snapshots report calls, 16-bit words, 32-bit
-words and buffered indices.
-
-Synthetic scalar/run state equivalence passes, but no matched rendered-output
-or performance result exists. When an operator is available, collect this as
-its own six-attempt native campaign at the same Basic Controls state. Keep the
-texture-descriptor candidate in exact linear mode in both variants so only
-index-word batching changes:
-
-```powershell
-python tools\bench.py --performance --scene movement --readiness manual `
-  --ready-state "Basic Controls popup fully visible at the initial tutorial spawn; no cinematic or briefing" `
-  --no-auto-panels --capture-world --profile-callers --runs 3 --retries 0 `
-  --variant "scalar:BRUTEFORCE_PERF_COUNTERS=1,RECOMP_GPU_TEX_INDEX=0,RECOMP_PB_INDEX_RUNS=0" `
-  --variant "runs:BRUTEFORCE_PERF_COUNTERS=1,RECOMP_GPU_TEX_INDEX=0,RECOMP_PB_INDEX_RUNS=1"
-```
-
-The operator must skip cinematics and the mission briefing, verify every
-ready-state token, and review captured intervals and matched CPU/D3D11 frames.
-Do not run this simultaneously with the texture-index comparison or report
-the retained census as a speedup.
+The default-off `RECOMP_PB_INDEX_RUNS` switch was removed in the v0.19
+rebase. The framework now always batches non-incrementing index and
+inline-array runs (upstream #365), except while `RECOMP_GPU_AUDIT=1` is
+set, because the audit counts every method word. There is no off variant
+to compare, so the planned scalar/run campaign no longer applies.
 
 ## Optional compiler-profile comparisons
 
@@ -1419,7 +1414,8 @@ Two other switches are independent and default off:
   service work still runs each pass; a stalled timer or failed wait stops
   with an error.
 - `RECOMP_NV2A_SEGMENTS=1` requires Windows, `RECOMP_PB_EXEC` present,
-  `RECOMP_PB_WALK=staged`, `RECOMP_PGRAPH_IRQ=1`, and a fresh generation
+  `RECOMP_PB_WALK=staged`, a software-method trap (`RECOMP_PGRAPH_TRAP=1`,
+  the tutorial default, or `RECOMP_PGRAPH_IRQ=1`), and a fresh generation
   with the current store hooks. It walks each captured PUT separately,
   advances GET only after the walk, and defers the next segment during a
   held flip. The USER block is read-only to guest code and writable through

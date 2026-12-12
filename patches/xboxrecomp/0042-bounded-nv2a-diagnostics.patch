@@ -1,8 +1,8 @@
 diff --git a/docs/runtime/environment-variables.md b/docs/runtime/environment-variables.md
-index e37cc4a..47cc69f 100644
+index d0ec950..ab5f93a 100644
 --- a/docs/runtime/environment-variables.md
 +++ b/docs/runtime/environment-variables.md
-@@ -88,6 +88,7 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
+@@ -89,6 +89,7 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
  | `RECOMP_PB_SCAN` | off | Read-only survey of the pushbuffer; ranks what is not implemented. | `nv2a_pb_scan.c`, `xbox_memory_layout.c` |
  | `RECOMP_PB_WALK=dma` | off | Walks the pushbuffer as the DMA engine does, which delivers D3D's software-method interrupt. | `nv2a_pb_scan.c` |
  | `RECOMP_NV2A_TRACE` | off | Shows whether `DMA_PUT` moves at all. | `xbox_memory_layout.c` |
@@ -10,7 +10,7 @@ index e37cc4a..47cc69f 100644
  | `RECOMP_PB_REPORT_MS=N` | 10000 | Milliseconds between `[GPU]` reports (minimum 100). | `xbox_memory_layout.c` |
  | `RECOMP_PB_EXEC_VERBOSE` | off | Per-batch trace. | `nv2a_pb_exec.c` |
  | `RECOMP_PB_UNHANDLED_ALL` | top 10 | Lists every method the executor does not model, not only the top ten. | `nv2a_pb_exec.c` |
-@@ -106,6 +107,7 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
+@@ -109,6 +110,7 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
  | `RECOMP_RASTER_TEST` | off | Bring-up aid: draws a magenta triangle after every clear, to prove the rasteriser and presenter work. | `nv2a_pb_exec.c` |
  | `RECOMP_FFP_TRACE` | off | Matrix and first vertices of the first fixed-function batches. | `nv2a_pb_exec.c` |
  | `RECOMP_VSH_TRACE=N` | 0 | Prints N vertex-program batches. | `nv2a_pb_exec.c` |
@@ -19,10 +19,10 @@ index e37cc4a..47cc69f 100644
  | `RECOMP_FRAME_TRACE` | off | Traces one frame in detail. | `nv2a_pb_exec.c` |
  | `RECOMP_FRAME_TRACE_METHODS` | off | With the above: every method of the traced frame, less the bulk uploads. | `nv2a_pb_exec.c` |
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index aac85aa..8ef40b9 100644
+index 0961d08..d3bf84d 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
-@@ -4057,6 +4057,20 @@ static int xvs_close(float a, float b, float abs_tol, float rel_tol)
+@@ -4330,6 +4330,20 @@ static int xvs_close(float a, float b, float abs_tol, float rel_tol)
  
  static int transform_vertex(uint32_t index, Nv2aVshOutput *out);
  
@@ -43,7 +43,7 @@ index aac85aa..8ef40b9 100644
  /* RECOMP_GPU_VSH_VERIFY: the shader's outputs against the interpreter. The
   * tolerances allow float rounding: positions 0.01 px plus 1e-4 relative, the
   * rest 1e-3. A vertex whose inputs are not finite or are denormal is counted
-@@ -4074,13 +4088,20 @@ static void gpu_vsh_verify(uint32_t nv, uint32_t mask, uint32_t nin)
+@@ -4347,13 +4361,20 @@ static void gpu_vsh_verify(uint32_t nv, uint32_t mask, uint32_t nin)
          const char *e = getenv("RECOMP_GPU_VSH_VERIFY");
          every = e ? atoi(e) : 0;
      }
@@ -68,7 +68,7 @@ index aac85aa..8ef40b9 100644
      for (l = 0; l < nv; l++) {
          Nv2aVshOutput c;
          const Nv2aXVsOut *o = &g[l];
-@@ -4101,8 +4122,10 @@ static void gpu_vsh_verify(uint32_t nv, uint32_t mask, uint32_t nin)
+@@ -4374,8 +4395,10 @@ static void gpu_vsh_verify(uint32_t nv, uint32_t mask, uint32_t nin)
                  if (!isfinite(in[k]) || (in[k] != 0.0f && fabsf(in[k]) < 1.17549435e-38f))
                      odd = 1;
          }
@@ -80,7 +80,7 @@ index aac85aa..8ef40b9 100644
          verts++;
          if (odd) {
              odd_verts++;
-@@ -4138,6 +4161,7 @@ static void gpu_vsh_verify(uint32_t nv, uint32_t mask, uint32_t nin)
+@@ -4411,6 +4434,7 @@ static void gpu_vsh_verify(uint32_t nv, uint32_t mask, uint32_t nin)
                      c.pos[0], c.pos[1], c.pos[2], c.pos[3]);
      }
      (void)nin;
@@ -88,7 +88,7 @@ index aac85aa..8ef40b9 100644
      bad_batches += bad;
      if (checked % 100 == 0 || checked <= 3)
          fprintf(stderr, "[VSH-VERIFY] %u batches checked, %u differ; %llu vertices, %llu differ,"
-@@ -4145,6 +4169,12 @@ static void gpu_vsh_verify(uint32_t nv, uint32_t mask, uint32_t nin)
+@@ -4418,6 +4442,12 @@ static void gpu_vsh_verify(uint32_t nv, uint32_t mask, uint32_t nin)
                  checked, bad_batches, verts, bad_verts, odd_verts);
  }
  
@@ -273,10 +273,10 @@ index cfad8f6..51ad09b 100644
  add_test(NAME nv2a-clear-present COMMAND nv2a-clear-present-test)
  add_test(NAME nv2a-present-sync COMMAND nv2a-present-sync-test
 diff --git a/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c b/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
-index df98630..4b05ad1 100644
+index 1d22355..bddaf03 100644
 --- a/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
 +++ b/tests/nv2a_ffp_backend/nv2a_ffp_backend_test.c
-@@ -81,6 +81,17 @@ static void extended_draw(const Nv2aSurface *surf, const Nv2aXBatch *batch)
+@@ -96,6 +96,17 @@ static void extended_draw(const Nv2aSurface *surf, const Nv2aXBatch *batch)
      s_extended = *batch;
  }
  
@@ -294,7 +294,7 @@ index df98630..4b05ad1 100644
  static void p8_decoder_tests(void)
  {
      Nv2aTexture tex = {0};
-@@ -218,6 +229,20 @@ int main(void)
+@@ -233,6 +244,20 @@ int main(void)
      nv2a_backend_fixture_init(&s_be);
      nv2a_backend_register(nv2a_backend_fixture_bind(&s_be));
  

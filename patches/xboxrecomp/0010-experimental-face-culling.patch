@@ -1,5 +1,5 @@
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 5329827..4a7e267 100644
+index 616aa47..a098462 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -173,6 +173,9 @@ static int surface_write_refused(uint32_t base, uint32_t bytes, const char *what
@@ -82,7 +82,7 @@ index 5329827..4a7e267 100644
  static void current_surface(Nv2aSurface *out)
  {
      out->color_va        = dma_resolve(s_gpu.color_offset);
-@@ -1735,6 +1766,10 @@ static void raster_triangle(const float a[2], const float b[2],
+@@ -1753,6 +1784,10 @@ static void raster_triangle(const float a[2], const float b[2],
      area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
      if (area == 0.0f)
          return;                            /* degenerate */
@@ -93,7 +93,7 @@ index 5329827..4a7e267 100644
  
      if (textured) {
          tex_filter_config(&bilinear, &aniso);
-@@ -3114,6 +3149,10 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
+@@ -3384,6 +3419,10 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
          s_gpu.xf_degenerate++;
          return;
      }
@@ -104,7 +104,7 @@ index 5329827..4a7e267 100644
      if (backend_draws()) {                     /* a back end rasterises */
          Nv2aVertex *o = backend_slot();
          if (o) {
-@@ -3481,7 +3520,7 @@ static void raster_batch_program(void)
+@@ -3769,7 +3808,7 @@ static void raster_batch_program(void)
          break;
      case NV_PRIM_TRIANGLE_STRIP:
          for (i = 0; i + 2 < n; i++) {
@@ -113,7 +113,7 @@ index 5329827..4a7e267 100644
                  raster_xf_clipped(&s_xf[i+1], &s_xf[i], &s_xf[i+2]);
              else
                  raster_xf_clipped(&s_xf[i], &s_xf[i+1], &s_xf[i+2]);
-@@ -3553,7 +3592,7 @@ static void raster_batch(void)
+@@ -3841,7 +3880,7 @@ static void raster_batch(void)
          break;
      case NV_PRIM_TRIANGLE_STRIP:
          for (i = 0; i + 2 < s_gpu.idx_count; i++) {
@@ -122,7 +122,7 @@ index 5329827..4a7e267 100644
                  raster_indexed(s_gpu.idx[i+1], s_gpu.idx[i], s_gpu.idx[i+2],
                                 vertex_color(s_gpu.idx[i]));
              else
-@@ -4234,18 +4273,28 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4574,18 +4613,28 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      }
      if (!s_exec_inited) {
          const char *window_clip = getenv("RECOMP_WINDOW_CLIP");
@@ -152,7 +152,7 @@ index 5329827..4a7e267 100644
          s_gpu.aa_sx = s_gpu.aa_sy = 1.0f;
          /* Stencil state as the hardware resets it: GL_ALWAYS, masks 0xFF,
           * GL_KEEP, until the title says otherwise. */
-@@ -4389,6 +4438,36 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4725,6 +4774,36 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      case NV097_SET_BLEND_ENABLE:
          s_gpu.blend_enable = param;
          break;
@@ -189,7 +189,7 @@ index 5329827..4a7e267 100644
      case NV097_SET_BLEND_EQUATION:
          s_gpu.blend_equation = param;
          break;
-@@ -4997,6 +5076,8 @@ void nv2a_pb_exec_report(void)
+@@ -5348,6 +5427,8 @@ void nv2a_pb_exec_report(void)
                      " screen-space, %u triangles fully off-surface\n",
              s_gpu.tris_drawn, s_gpu.batches_untransformed,
              s_gpu.tris_skipped_offscreen);

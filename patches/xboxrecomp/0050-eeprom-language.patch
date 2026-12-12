@@ -1,8 +1,8 @@
 diff --git a/docs/runtime/environment-variables.md b/docs/runtime/environment-variables.md
-index 31f7b28..0127cce 100644
+index 2573f9d..1c9e5d9 100644
 --- a/docs/runtime/environment-variables.md
 +++ b/docs/runtime/environment-variables.md
-@@ -143,6 +143,7 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
+@@ -145,6 +145,7 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
  | `RECOMP_PRESENT_FILTER` | default | Sampler filter for the D3D11 present. | `gpu_present.c` |
  | `RECOMP_VIDEO_WIDESCREEN=1` | off | Advertises the widescreen EEPROM flag to the title. This does not resize the host window or renderer output. | `kernel_xbox.c` |
  | `RECOMP_VIDEO_480P=1` | off | Advertises the 480p EEPROM flag to the title. This does not change host presentation by itself. | `kernel_xbox.c` |
@@ -11,10 +11,10 @@ index 31f7b28..0127cce 100644
  | `RECOMP_FMV_DUMP=<prefix>` | off | Writes two frames of a movie as BMP evidence. | `video_pump.c` |
  
 diff --git a/src/kernel/kernel.h b/src/kernel/kernel.h
-index 2658156..8e6fb0d 100644
+index 72351ab..57ef734 100644
 --- a/src/kernel/kernel.h
 +++ b/src/kernel/kernel.h
-@@ -1247,6 +1247,17 @@ NTSTATUS __stdcall xbox_ExSaveNonVolatileSetting(ULONG ValueIndex, ULONG Type, P
+@@ -1251,6 +1251,17 @@ NTSTATUS __stdcall xbox_ExSaveNonVolatileSetting(ULONG ValueIndex, ULONG Type, P
  #define XC_VIDEO_FLAGS_LETTERBOX    0x00100000
  #define XC_VIDEO_FLAGS_60Hz         0x00400000
  
@@ -33,7 +33,7 @@ index 2658156..8e6fb0d 100644
  VOID    __stdcall xbox_Unknown_8(void);
  VOID    __stdcall xbox_Unknown_23(void);
 diff --git a/src/kernel/kernel_xbox.c b/src/kernel/kernel_xbox.c
-index 41d8c21..d22ce13 100644
+index c2aece7..5ed16e2 100644
 --- a/src/kernel/kernel_xbox.c
 +++ b/src/kernel/kernel_xbox.c
 @@ -87,6 +87,41 @@ static ULONG video_flags(void)

@@ -294,7 +294,8 @@ int main(int argc, char **argv)
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 #endif
     if (!initialize() || _putenv_s("RECOMP_PB_EXEC", "") != 0 ||
-        _putenv_s("RECOMP_PGRAPH_IRQ", "") != 0)
+        _putenv_s("RECOMP_PGRAPH_IRQ", "") != 0 ||
+        _putenv_s("RECOMP_PGRAPH_TRAP", "") != 0)
         return 2;
     if (strcmp(mode, "perf-counters") == 0) {
         const uint64_t expected_calls = (uint64_t)THREADS * ITERATIONS * 4;
@@ -403,7 +404,12 @@ int main(int argc, char **argv)
                (pfb_wait_enabled &&
                 (g_eax != 0xFD000000u || g_ecx != 0x10000u));
     }
-    if (strcmp(mode, "trap-disabled") == 0) {
+    if (strcmp(mode, "trap-disabled") == 0 || strcmp(mode, "trap-framework") == 0) {
+        /* The framework's trap (RECOMP_PGRAPH_TRAP) leaves the handler alone:
+         * its PGRAPH_INTR write acknowledges. */
+        if (strcmp(mode, "trap-framework") == 0 &&
+            _putenv_s("RECOMP_PGRAPH_TRAP", "1") != 0)
+            return 2;
         g_esp = GUEST_RETURN;
         sub_00377F80();
         return generated != 1 || acknowledged || completed || g_esp != GUEST_RETURN + 12;
@@ -430,9 +436,12 @@ int main(int argc, char **argv)
         return 2;
 
     if (!strncmp(mode, "event-", 6)) {
-        if (_putenv_s("RECOMP_PGRAPH_IRQ", "1") != 0 ||
+        /* event-trap: the framework's trap registers the event too, and
+         * needs no staged walker. */
+        int framework = strcmp(mode, "event-trap") == 0;
+        if (_putenv_s(framework ? "RECOMP_PGRAPH_TRAP" : "RECOMP_PGRAPH_IRQ", "1") != 0 ||
             _putenv_s("RECOMP_PB_WALK",
-                      strcmp(mode, "event-wrong-walk") == 0 ? "" : "staged") != 0)
+                      framework || strcmp(mode, "event-wrong-walk") == 0 ? "" : "staged") != 0)
             return 2;
         connected_interrupt = strcmp(mode, "event-no-interrupt") == 0 ? 0 : INTERRUPT;
         put32(INTERRUPT + 4, strcmp(mode, "event-wrong-miniport") == 0
@@ -448,7 +457,7 @@ int main(int argc, char **argv)
             return event_calls != 1 || calls != THREADS * ITERATIONS;
         }
         sub_00371AB0_enter();
-        if (strcmp(mode, "event-valid") == 0)
+        if (strcmp(mode, "event-valid") == 0 || framework)
             return event_calls != 1;
         fprintf(stderr, "Expected event test mode to abort\n");
         return 2;

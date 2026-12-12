@@ -201,7 +201,7 @@ index 0000000..b552417
 +
 +#endif /* NV2A_CENSUS_H */
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 26e87a8..e09e9a2 100644
+index f626fc0..f903727 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -47,6 +47,7 @@
@@ -220,7 +220,7 @@ index 26e87a8..e09e9a2 100644
      s_gpu.unhandled_total++;
      if (*slot) {
          s_unhandled[*slot - 1].count++;
-@@ -3541,15 +3543,136 @@ static void raster_batch_program(void)
+@@ -3829,15 +3831,136 @@ static void raster_batch_program(void)
          backend_flush(!s_xf_no_tex);
  }
  
@@ -357,7 +357,7 @@ index 26e87a8..e09e9a2 100644
          raster_batch_program();
          return;
      }
-@@ -4609,6 +4732,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4945,6 +5068,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              fprintf(stderr, "[FTRACE] clear %X surf %08X %ux%u colour %08X%c",
                      param, s_gpu.color_offset, s_gpu.clip_w, s_gpu.clip_h,
                      s_gpu.clear_color, 10);
@@ -369,7 +369,7 @@ index 26e87a8..e09e9a2 100644
          clear_surface(param);
          if (param & 0x01)                         /* Z */
              zbuf_clear();
-@@ -4784,6 +4912,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5127,6 +5255,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              }
          }
          frame_stats_flip();
@@ -379,7 +379,7 @@ index 26e87a8..e09e9a2 100644
          s_gpu.drawn_stale = 1;
          if (s_backend && s_backend->flip)
              s_backend->flip();
-@@ -5131,6 +5262,7 @@ void nv2a_pb_exec_report(void)
+@@ -5482,6 +5613,7 @@ void nv2a_pb_exec_report(void)
          last_ms = now;
      }
      flip_hold_report();
@@ -388,7 +388,7 @@ index 26e87a8..e09e9a2 100644
          uint32_t flips, distinct, unknown;
          nv2a_frame_stats_take_report(&s_frame_stats, &flips, &distinct, &unknown);
 diff --git a/tests/nv2a_ffp_backend/CMakeLists.txt b/tests/nv2a_ffp_backend/CMakeLists.txt
-index 8ffef32..1a3cd19 100644
+index ac4109d..2a71639 100644
 --- a/tests/nv2a_ffp_backend/CMakeLists.txt
 +++ b/tests/nv2a_ffp_backend/CMakeLists.txt
 @@ -6,6 +6,7 @@ set(NV2A_BACKEND_TEST_SOURCES

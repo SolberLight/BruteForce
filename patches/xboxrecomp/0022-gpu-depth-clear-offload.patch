@@ -1,8 +1,8 @@
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 74ee540..d751681 100644
+index 43b6b6f..99f2cbb 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
-@@ -5337,7 +5337,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5669,7 +5669,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      case NV097_SET_BLEND_FUNC_DFACTOR:
          s_gpu.blend_dfactor = param;
          break;
@@ -12,7 +12,7 @@ index 74ee540..d751681 100644
          if (s_ftrace == 2)
              fprintf(stderr, "[FTRACE] clear %X surf %08X %ux%u colour %08X%c",
                      param, s_gpu.color_offset, s_gpu.clip_w, s_gpu.clip_h,
-@@ -5346,11 +5347,14 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -5678,11 +5679,14 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              census_note_surface();
              nv2a_census_add("clear_flags", param, 0);
              nv2a_census_add("clear_surface", s_gpu.clip_w << 16 | s_gpu.clip_h, 0);

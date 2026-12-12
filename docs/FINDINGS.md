@@ -10,6 +10,62 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-11 v0.19 regeneration
+
+Generation `20261211-182357-1ba3179b` was produced by the v0.19.0 toolkit
+(codegen inputs from tree `720f68c584441eb0b4373bf9c05a85ec83e73821`; the
+final tree `9575e4dbf5a410d0553bb2a40f35268203062118` differs only in
+runtime and fixture files). It was compared with the last v0.18 generation
+`20261120-163420-f9e3b4ed`, using the same disc and seeds.
+
+Observations:
+
+- Discovery is unchanged. All 26,888 identified-function records match,
+  with no added, removed or changed starts, ends or fields, and the
+  function-identification summary is identical.
+- The recompilation summary differs only in total lines (2,435,475 to
+  2,435,483) and an empty `function_split` entry. Translated functions,
+  the six unresolved direct-call targets and the 11 untranslated sites
+  are unchanged.
+- 45 of the 94 generated files changed (1,185 lines added, 966 removed).
+  Nearly all of it is v0.19's `div`/`idiv` lifting (#348): the divisor is
+  read once into `_d` before `eax` and `edx` are written. The previous form
+  wrote `eax` before evaluating the divisor for `edx`. No divisor in this
+  title's previous generation read `eax` or was addressed through it, so the
+  change affects no result here. The rest is shift carry-flag handling for counts
+  that are multiples of 32, and `recomp_types.h`'s `fnsave`/`frstor`,
+  which now save and restore the full x87 environment.
+- The filename/content SHA-256 over the generated directory (per-file
+  SHA-256 in name order) changed from
+  `5bd533f7f43eee958e52474b5668780e67c3bf7f92f6674028c6a13491288be7` to
+  `fa96c81447c44a25ad793a8ddf3b80e83ad8aaf7c02444b5cb19d908738b7d2c`.
+  This is a different method from the v0.18 record below, so compare only
+  within this pair.
+- Generation took 93.3 seconds in disassembly and 47.8 in recompilation,
+  against 254.4 and 66.3 for v0.18. These are single observations, not an
+  A/B/A result.
+- `python tools/build.py build` built it in 101.5 seconds. `build/latest.json`
+  records toolkit tree `9575e4db`. `bruteforce.exe` is 37,902,848 bytes
+  (SHA-256 `a608cbbcb9eedfb5fba1f7cc2d0095c413ce818c6bad9f2a0166f0cc1298a557`)
+  and its PDB 37,023,744 bytes. The build log shows 98 compiler warnings
+  against one for the last v0.18 build; that build was incremental (two C
+  files) and this one compiled all 195, so the counts are not comparable.
+
+Rendering-route change from upstream #359, seen in the synthetic D3D11,
+frame-statistics and GPU-audit fixtures: once the composite matrix is set,
+batches of inline or immediate vertices (`INLINE_ARRAY`, `SET_VERTEX*`) in
+fixed-function mode are transformed like array batches, and take the
+extended back-end path instead of the screen-space path. Before v0.19 they
+were always treated as screen-space. On the D3D11 back end this means such
+a batch is no longer refused for sampling a D24 depth texture in
+`PROJECT3D` mode, which only the base path rejects. Whether the retail
+title sends such batches has not been checked.
+
+Not yet established: retail behaviour on this generation. That includes the
+new `RECOMP_PGRAPH_TRAP=1` tutorial default, #365's always-on method runs,
+the #368/#369 segment wrap handling, #359's routing of inline batches, and
+any matched CPU/D3D11 capture.
+
 ## 2026-12-11 console language selection
 
 The supported North American disc ships English, German, French, Spanish and
@@ -3922,7 +3978,7 @@ This is material dispatch volume. It is not performance evidence: the
 retained scene and presentation state were not reviewed for an attributable
 comparison.
 
-Patch [0046](../patches/xboxrecomp/0046-index-word-runs.patch) adds exact
+Patch 0046 (retired in the v0.19 rebase) adds exact
 `RECOMP_PB_INDEX_RUNS=1` handling behind a default-off switch. The DMA/staged
 and guarded-segment walkers batch only contiguous, non-incrementing
 subchannel-zero `ARRAY_ELEMENT16/32` packet pieces. The executor leaves the

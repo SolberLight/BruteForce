@@ -532,8 +532,8 @@ def test_run_isolates_each_runtime_working_directory(tmp_path, monkeypatch):
     monkeypatch.setenv("RECOMP_D3D_PRESENT", "0")
     monkeypatch.setenv("RECOMP_VBLANK", "0")
     for name in (
-        "RECOMP_USB", "RECOMP_PB_WALK", "RECOMP_PGRAPH_IRQ", "RECOMP_KEYBOARD",
-        "RECOMP_AC97_READY", "RECOMP_AUDIO", "RECOMP_GPU", "RECOMP_GUEST_CPUS",
+        "RECOMP_USB", "RECOMP_PB_WALK", "RECOMP_PGRAPH_IRQ", "RECOMP_PGRAPH_TRAP",
+        "RECOMP_KEYBOARD", "RECOMP_AC97_READY", "RECOMP_AUDIO", "RECOMP_GPU", "RECOMP_GUEST_CPUS",
         "RECOMP_ZERO_DELAY_SLEEP",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -581,11 +581,13 @@ def test_run_isolates_each_runtime_working_directory(tmp_path, monkeypatch):
     assert calls[2][2]["RECOMP_GPU"] == "d3d11"
     assert all(
         name not in calls[0][2] and name not in calls[1][2]
-        for name in ("RECOMP_USB", "RECOMP_PB_WALK", "RECOMP_PGRAPH_IRQ", "RECOMP_KEYBOARD")
+        for name in ("RECOMP_USB", "RECOMP_PB_WALK", "RECOMP_PGRAPH_IRQ",
+                     "RECOMP_PGRAPH_TRAP", "RECOMP_KEYBOARD")
     )
     assert calls[2][2]["RECOMP_USB"] == "1"
     assert calls[2][2]["RECOMP_PB_WALK"] == "staged"
-    assert calls[2][2]["RECOMP_PGRAPH_IRQ"] == "1"
+    assert calls[2][2]["RECOMP_PGRAPH_TRAP"] == "1"
+    assert "RECOMP_PGRAPH_IRQ" not in calls[2][2]
     assert calls[0][2]["RECOMP_VBLANK"] == "0"
     assert calls[2][2]["RECOMP_VBLANK"] == "1"
     assert calls[2][2]["RECOMP_KEYBOARD"] == "1"
@@ -615,6 +617,11 @@ def test_run_isolates_each_runtime_working_directory(tmp_path, monkeypatch):
     assert build.os.environ["BRUTEFORCE_SAVE_ROOT"] == "previous partition root"
     assert build.os.environ["RECOMP_SAVE_DIR"] == "previous user-data root"
     assert build.os.environ["RECOMP_GPU"] == "cpu"
+    # An explicit legacy trap replaces the framework's; they are exclusive.
+    monkeypatch.setenv("RECOMP_PGRAPH_IRQ", "1")
+    assert build.run_game(experimental_tutorial=True) == 0
+    assert calls[-1][2]["RECOMP_PGRAPH_IRQ"] == "1"
+    assert calls[-1][2]["RECOMP_PGRAPH_TRAP"] == "0"
 
 
 def test_audio_compatibility_flag_conflicts_with_explicit_off():

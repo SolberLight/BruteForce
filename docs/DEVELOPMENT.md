@@ -201,6 +201,38 @@ executable with `RECOMP_ZERO_DELAY_SLEEP=0` intentionally fails the backoff
 assertion; this proves the fixture distinguishes the new path from the
 existing `SwitchToThread` default.
 
+For the v0.19 framework rebase, these focused groups cover the fixtures v0.19
+added or changed, and those the rebase touched:
+- method runs, ring wrap and segment control flow (#365, #368, #369);
+- the shadow-map, filtering and depth-clamp CPU fixes (#372-#376);
+- #377's trap together with the legacy trap and the PFB/PGRAPH ordering;
+- patch 0052's fixture adaptations.
+
+```powershell
+foreach ($fixture in @("nv2a_pb_constants", "nv2a_pb_segment", "nv2a_pb_walk",
+                       "nv2a_segments", "pgraph_trap", "nv2a_pfb_flush",
+                       "nv2a_shadow_map", "nv2a_tex_filter", "nv2a_zclamp",
+                       "nv2a_near_clip", "nv2a_persp_color", "nv2a_poly_offset",
+                       "nv2a_rhw0_quad", "nv2a_ffp_backend", "xaudio2")) {
+  $build = "build\v019-$fixture"
+  cmake -S ".deps\xboxrecomp\tests\$fixture" -B $build `
+    -G "Visual Studio 17 2022" -A x64
+  cmake --build $build --config Release --parallel 4
+  ctest --test-dir $build -C Release --output-on-failure
+}
+python tools\toolkit.py --verify
+```
+
+`nv2a_segments` includes the `trap-framework` mode (the full PFB/PGRAPH
+ordering case under `RECOMP_PGRAPH_TRAP=1`) and the `no-trap` mode (the
+requirement error). `nv2a_pb_constants` includes `nv2a-pb-runs-audit`,
+which checks that `nv2a_pb_exec_run` declines under `RECOMP_GPU_AUDIT=1`.
+`nv2a_pb_walk` runs its bad-jump, nested and loop fail-stops as separate
+processes through `check_error.cmake`. The project's own fixtures for these
+changes are `tests\test_fence.py` (`event-trap`, `trap-framework`),
+`tests\test_pushbuffer.py`, `tests\test_build.py` and
+`tests\test_bench_performance.py`.
+
 `kernel_eeprom_settings` (patch 0050 adds the language cases) checks
 `XC_VIDEO` and `XC_LANGUAGE` against the expected values for each test's
 environment, and that the `XC_MAX_OS` block matches the single queries. Its

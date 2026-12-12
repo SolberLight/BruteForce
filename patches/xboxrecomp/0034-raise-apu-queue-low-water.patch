@@ -23,19 +23,19 @@ index 583fc70..593f1b8 100644
  
  /* Times the voice ran dry after audio started ([XA2] underrun x%u). */
 diff --git a/tests/xaudio2/test_main.c b/tests/xaudio2/test_main.c
-index 3d1be99..9e18c7e 100644
+index d4583c7..bc3d1d3 100644
 --- a/tests/xaudio2/test_main.c
 +++ b/tests/xaudio2/test_main.c
-@@ -269,7 +269,7 @@ int main(void)
+@@ -273,7 +273,7 @@ int main(void)
              int low;
              xa2_pacing_marks(xa2_get_buffer_size(), xa2_get_buffer_count(),
                               256, &low, &high);
--            CHECK(high == 2048 && low == 1024);
-+            CHECK(high == 2048 && low == 1536);
+-            CHECK(high == 3072 && low == 1536);
++            CHECK(high == 3072 && low == 2304);
          }
          for (int step = 0; step < 300; step++) {
              /* The voice starts playing once the queue has filled (a
-@@ -330,8 +330,8 @@ int main(void)
+@@ -334,8 +334,8 @@ int main(void)
       * loss). */
      {
          struct { const char *s, *n; int b, cnt, low, high, fed; } c[] = {

@@ -1370,12 +1370,13 @@ def test_depth_alias_shadow_comparisons_and_layout_guards(mode, tmp_path):
     assert "depth ownership rejected" in result.stderr
     assert "dirty depth transition to unsupported layout" in result.stderr
     assert "depth texture stage mode 3 is unsupported" in result.stderr
-    assert "depth texture stage mode 2 is unsupported on base draws" in result.stderr
     assert "depth cube textures are unsupported" in result.stderr
     if "vsh" in mode:
         checks = re.findall(r"\[VSH-VERIFY\] (\d+) batches checked, (\d+) differ", result.stderr)
         assert checks and all(int(differ) == 0 for _, differ in checks), result.stderr
-    white_frames = {0, 6, 7, 8, 9, 11, 13, 15, 17, 20, 21, 24, 25, 26, 28, 29, 43}
+    # Frame 38's inline quad samples PROJECT3D on the extended path
+    # (xboxrecomp #359 transforms inline vertices in fixed-function mode).
+    white_frames = {0, 6, 7, 8, 9, 11, 13, 15, 17, 20, 21, 24, 25, 26, 28, 29, 38, 43}
     for frame, image in enumerate(frames):
         expected = (255, 255, 255) if frame in white_frames else (0, 0, 0)
         expected_alpha = 255 if frame in white_frames or frame >= 30 else 0

@@ -329,19 +329,15 @@ def test_owned_controls_and_performance_collection_requirements(tmp_path):
         bench.validate_performance_variants([
             ("default", {"BRUTEFORCE_PERF_COUNTERS": "1"}),
             ("ltcg", {
-                "BRUTEFORCE_PERF_COUNTERS": "1", "RECOMP_PB_INDEX_RUNS": "1",
+                "BRUTEFORCE_PERF_COUNTERS": "1", "RECOMP_GPU_TEX_INDEX": "1",
             }),
         ], args, "ltcg")
-    bench.validate_performance_variants([
-        ("base", {
-            "BRUTEFORCE_PERF_COUNTERS": "1", "RECOMP_PB_INDEX_RUNS": "0",
-        }),
-        ("test", {
-            "BRUTEFORCE_PERF_COUNTERS": "1", "RECOMP_PB_INDEX_RUNS": "1",
-        }),
-    ], args)
+    # The framework's method runs (#365) have no switch; the old one is not
+    # a performance switch any more.
+    assert "RECOMP_PB_INDEX_RUNS" not in bench.PERFORMANCE_SWITCHES
     assert "RECOMP_GPU_TEX_INDEX" in bench.RUNTIME_OPTION_KEYS
-    assert "RECOMP_PB_INDEX_RUNS" in bench.RUNTIME_OPTION_KEYS
+    assert "RECOMP_PGRAPH_TRAP" in bench.RUNTIME_OPTION_KEYS
+    assert "RECOMP_PGRAPH_IRQ" in bench.RUNTIME_OPTION_KEYS
     assert "RECOMP_GUEST_CPUS" in bench.RUNTIME_OPTION_KEYS
     assert "RECOMP_ZERO_DELAY_SLEEP" in bench.RUNTIME_OPTION_KEYS
     assert "RECOMP_VULKAN_PRESENT" in bench.RUNTIME_OPTION_KEYS

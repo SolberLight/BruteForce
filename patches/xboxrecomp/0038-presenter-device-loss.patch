@@ -297,7 +297,7 @@ index 04364a2..13b25a9 100644
      s_pending_shared = NULL;
 diff --git a/tests/presenter_capture/device_loss_test.c b/tests/presenter_capture/device_loss_test.c
 new file mode 100644
-index 0000000..0ecb83e
+index 0000000..078b06f
 --- /dev/null
 +++ b/tests/presenter_capture/device_loss_test.c
 @@ -0,0 +1,127 @@

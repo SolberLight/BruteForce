@@ -1,5 +1,5 @@
 diff --git a/docs/technical/pushbuffer-executor.md b/docs/technical/pushbuffer-executor.md
-index 85b2164..7a06c0f 100644
+index e22fe1a..c2940a2 100644
 --- a/docs/technical/pushbuffer-executor.md
 +++ b/docs/technical/pushbuffer-executor.md
 @@ -58,7 +58,11 @@ the thread that would otherwise answer.
@@ -408,21 +408,21 @@ index 0000000..8138af0
 +
 +#endif
 diff --git a/src/kernel/xbox_memory_layout.c b/src/kernel/xbox_memory_layout.c
-index ff75ec2..e7a72f6 100644
+index ce108e1..6907011 100644
 --- a/src/kernel/xbox_memory_layout.c
 +++ b/src/kernel/xbox_memory_layout.c
-@@ -20,6 +20,7 @@
- #include "guest_vmem.h"
+@@ -21,6 +21,7 @@
  #include "kernel_missing.h"
  #include "nv2a_flip_hold.h"
+ #include "platform/host_time.h"   /* xbox_HostNowNs */
 +#include "nv2a_pfb_flush.h"
  #include <stdio.h>
  #include <stdlib.h>
  #include <string.h>
-@@ -1419,8 +1420,10 @@ static void nv2a_ack_busy_bits(int flip_held)
+@@ -1422,8 +1423,10 @@ static void nv2a_ack_busy_bits(int flip_held)
          volatile uint32_t *r =
              (volatile uint32_t *)((char *)regs + NV2A_ACK[i].offset);
-         uint32_t mask = NV2A_ACK[i].busy_mask;
+         uint32_t mask = NV2A_ACK[i].busy_mask, vbl = 0, v;
 -        if (flip_held && NV2A_ACK[i].offset == NV2A_ACK_PFB_FLUSH)
 +        if (NV2A_ACK[i].offset == NV2A_ACK_PFB_FLUSH) {
 +            nv2a_pfb_flush_ack(r, flip_held);
@@ -431,7 +431,7 @@ index ff75ec2..e7a72f6 100644
          /* Once the vblank is delivered its two bits belong to the
           * vblank-ack thread (kernel_bridge.c), which clears them on the
           * DPC's ack. Cleared here too, a pass that landed between the
-@@ -1451,6 +1454,26 @@ void xbox_Nv2aAckBusyBits(void)
+@@ -1480,6 +1483,26 @@ void xbox_Nv2aAckBusyBits(void)
      nv2a_ack_busy_bits(0);
  }
  
@@ -458,14 +458,26 @@ index ff75ec2..e7a72f6 100644
  /* One word of the NV2A register file (offset from the register base), or NULL
   * before it is mapped. The pushbuffer executor writes what the GPU would when
   * it executes a command: PGRAPH state a title reads back, and DMA_GET. */
+@@ -1683,8 +1706,9 @@ int xbox_Nv2aPgraphWaitAck(uint32_t timeout_ms)
+             if (pgraph_trap_over()
+                     || WaitForSingleObject(g_pgraph_acked, 0) == WAIT_OBJECT_0)
+                 return 1;
+-            if (*flush & (LONG)NV2A_ACK[0].busy_mask)
+-                InterlockedAnd(flush, ~(LONG)NV2A_ACK[0].busy_mask);
++            /* Through the acknowledgement, so a RECOMP_PFB_FLUSH_WAIT=1
++             * waiter is woken too. */
++            nv2a_pfb_flush_ack((volatile uint32_t *)flush, 0);
+             now = xbox_HostNowNs();
+             if (now - start >= (uint64_t)timeout_ms * 1000000u)
+                 break;
 diff --git a/src/kernel/xbox_memory_layout.h b/src/kernel/xbox_memory_layout.h
-index 31a9453..0aec8bd 100644
+index c9c176c..e45a471 100644
 --- a/src/kernel/xbox_memory_layout.h
 +++ b/src/kernel/xbox_memory_layout.h
-@@ -182,6 +182,11 @@ void xbox_Nv2aFrameCounterFlip(void);
- /* A word of the NV2A register file (offset from the register base); NULL until
-  * the aperture is mapped. */
- volatile uint32_t *xbox_Nv2aRegPtr(uint32_t offset);
+@@ -192,6 +192,11 @@ volatile uint32_t *xbox_Nv2aRegPtr(uint32_t offset);
+ int xbox_Nv2aPgraphTrapOn(void);
+ int xbox_Nv2aPgraphRaise(uint32_t trapped_addr, uint32_t data);
+ int xbox_Nv2aPgraphWaitAck(uint32_t timeout_ms);
 +/* Wait for the real PFB flush acknowledgement when
 + * RECOMP_PFB_FLUSH_WAIT=1. Returns 0 when the option is disabled so a
 + * title-specific hook can retain its original polling loop. */

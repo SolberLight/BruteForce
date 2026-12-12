@@ -1,5 +1,5 @@
 diff --git a/templates/runtime/recomp_types.h b/templates/runtime/recomp_types.h
-index 47491e5..dff9b32 100644
+index d3433f0..4ee5774 100644
 --- a/templates/runtime/recomp_types.h
 +++ b/templates/runtime/recomp_types.h
 @@ -47,6 +47,7 @@
@@ -11,10 +11,10 @@ index 47491e5..dff9b32 100644
   *
   * The lifter emits sqrt() and fabs() for fsqrt/fabs -- 146 of them in one of
 diff --git a/tools/conformance/__main__.py b/tools/conformance/__main__.py
-index cfe2383..00dde40 100644
+index 844e69e..a20e2b5 100644
 --- a/tools/conformance/__main__.py
 +++ b/tools/conformance/__main__.py
-@@ -89,7 +89,8 @@ def _find_vcvars():
+@@ -91,7 +91,8 @@ def _find_vcvars():
  
  def _cl(vcvars, workdir, args):
      """Run cl.exe under a 32-bit toolchain environment."""
@@ -25,10 +25,10 @@ index cfe2383..00dde40 100644
                            text=True)
  
 diff --git a/tools/recomp/fpdiff.py b/tools/recomp/fpdiff.py
-index 6fe008a..455baa0 100644
+index c0997b0..1353f39 100644
 --- a/tools/recomp/fpdiff.py
 +++ b/tools/recomp/fpdiff.py
-@@ -649,7 +649,8 @@ def run(out, corpus, include=None, prelude=None):
+@@ -695,7 +695,8 @@ def run(out, corpus, include=None, prelude=None):
      include = (Path(include).resolve() if include
                 else Path(__file__).resolve().parents[2] / "templates" / "runtime")
      built = runner._cl(vcvars, str(out),
@@ -39,10 +39,10 @@ index 6fe008a..455baa0 100644
      if built.returncode:
          raise RuntimeError(built.stdout + built.stderr)
 diff --git a/tools/recomp/lifter.py b/tools/recomp/lifter.py
-index 4174bca..01c7d77 100644
+index 02387bf..bbe2ded 100644
 --- a/tools/recomp/lifter.py
 +++ b/tools/recomp/lifter.py
-@@ -1840,10 +1840,14 @@ class Lifter:
+@@ -1872,10 +1872,14 @@ class Lifter:
          if m.startswith("prefetch") or m in ("sfence", "lfence", "mfence"):
              return [f"(void)0; /* {m}: cache/ordering hint, nothing to model */"]
  

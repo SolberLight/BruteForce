@@ -1,8 +1,8 @@
 diff --git a/src/apu/apu_core.c b/src/apu/apu_core.c
-index 8ae9b20..8124e22 100644
+index e54497f..5d41d1c 100644
 --- a/src/apu/apu_core.c
 +++ b/src/apu/apu_core.c
-@@ -82,6 +82,16 @@ extern uint32_t xbox_ContiguousAllocatedBytes(void);
+@@ -92,6 +92,16 @@ extern uint32_t xbox_ContiguousAllocatedBytes(void);
  extern size_t g_xbox_total_ram;
  extern size_t g_xbox_map_size;     /* host mapping; 0 means same as RAM */
  
@@ -19,7 +19,7 @@ index 8ae9b20..8124e22 100644
  /* How far up the host actually mapped guest RAM: the map size when it was
   * set apart from the RAM size (xbox_SetMapSize), else the RAM size. */
  static inline uint32_t apu_mapped_ram(void)
-@@ -463,6 +473,17 @@ void mcpx_apu_write(void *opaque, hwaddr addr, uint64_t val,
+@@ -477,6 +487,17 @@ void mcpx_apu_write(void *opaque, hwaddr addr, uint64_t val,
          stl_le_phys(address_space_memory, d->regs[NV_PAPU_FEMEMADDR], (uint32_t)val);
          qatomic_set(&d->regs[addr], (uint32_t)val);
          break;
@@ -109,7 +109,7 @@ index bd36f2a..2170d9b 100644
          for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
              /* Bins 2..31 used to be computed and then dropped on the floor.
 diff --git a/src/kernel/kernel_memory.c b/src/kernel/kernel_memory.c
-index 4075a85..662faa1 100644
+index 4075a85..2e554da 100644
 --- a/src/kernel/kernel_memory.c
 +++ b/src/kernel/kernel_memory.c
 @@ -16,6 +16,22 @@
@@ -135,7 +135,7 @@ index 4075a85..662faa1 100644
  /* ============================================================================
   * Helper: Xbox protect flags → Win32 protect flags
   * ============================================================================ */
-@@ -171,11 +187,17 @@ ULONG_PTR __stdcall xbox_MmGetPhysicalAddress(PVOID BaseAddress)
+@@ -171,12 +187,18 @@ ULONG_PTR __stdcall xbox_MmGetPhysicalAddress(PVOID BaseAddress)
       */
      uint32_t va = (uint32_t)(uintptr_t)BaseAddress;
      if (va >= XBOX_CONTIG_BASE &&
@@ -149,15 +149,16 @@ index 4075a85..662faa1 100644
      /* RAM gets a number no window page has, where it can (xbox_PhysRamName:
       * a heap page's alias in the first mirror; otherwise the identity, with
       * the RAM name recorded for the APU). */
+-    return (ULONG_PTR)xbox_PhysRamName(va);
 +    uint32_t physical = xbox_PhysRamName(va);
 +    if (physical == va)
 +        note_physical_translation(va, 1);
--    return (ULONG_PTR)xbox_PhysRamName(va);
 +    return (ULONG_PTR)physical;
  }
  
+ VOID __stdcall xbox_MmPersistContiguousMemory(PVOID BaseAddress, ULONG NumberOfBytes, BOOLEAN Persist)
 diff --git a/tests/apu_phys/test_main.c b/tests/apu_phys/test_main.c
-index d78e367..6a52f11 100644
+index d78e367..9fcad64 100644
 --- a/tests/apu_phys/test_main.c
 +++ b/tests/apu_phys/test_main.c
 @@ -40,6 +40,7 @@ recomp_func_t recomp_lookup(uint32_t xbox_va);
@@ -181,7 +182,7 @@ index d78e367..6a52f11 100644
      xbox_HeapFree(a);
  }
  
-@@ -160,6 +163,8 @@ int main(int argc, char **argv)
+@@ -160,6 +167,8 @@ int main(int argc, char **argv)
          check(xbox_MmGetPhysicalAddress((PVOID)(uintptr_t)w) == w,
                "MmGetPhysicalAddress is the identity for the heap");
      xbox_MmGetPhysicalAddress((PVOID)(uintptr_t)b);
@@ -190,7 +191,7 @@ index d78e367..6a52f11 100644
      check(side(a + 0x10) == 0 && side(a + 0x2FF0) == 0,
            "a page named from the heap reads RAM");
      check(side(c + 0x1800) == 1, "a page nobody named still reads the window");
-@@ -172,6 +177,8 @@ int main(int argc, char **argv)
+@@ -172,6 +181,8 @@ int main(int argc, char **argv)
      check(side(c + 0x10) == 1, "an unnamed block's bytes on that page read the window");
  
      xbox_MmGetPhysicalAddress((PVOID)(uintptr_t)(XBOX_CONTIG_BASE + a));

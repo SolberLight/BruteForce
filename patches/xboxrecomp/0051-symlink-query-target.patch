@@ -1,8 +1,8 @@
 diff --git a/src/kernel/kernel.h b/src/kernel/kernel.h
-index 8e6fb0d..052941e 100644
+index 57ef734..4095d74 100644
 --- a/src/kernel/kernel.h
 +++ b/src/kernel/kernel.h
-@@ -1076,6 +1076,16 @@ NTSTATUS __stdcall xbox_IoCreateSymbolicLink(PXBOX_ANSI_STRING SymbolicLinkName,
+@@ -1080,6 +1080,16 @@ NTSTATUS __stdcall xbox_IoCreateSymbolicLink(PXBOX_ANSI_STRING SymbolicLinkName,
  /* Target of a link registered by xbox_IoCreateSymbolicLink, or NULL.
   * Looked up by exact link name, e.g. "\\??\\Z:". */
  const char* xbox_LookupSymbolicLink(const char* link);
@@ -20,10 +20,10 @@ index 8e6fb0d..052941e 100644
  
  /* ============================================================================
 diff --git a/src/kernel/kernel_bridge.c b/src/kernel/kernel_bridge.c
-index da88b08..a5c665a 100644
+index 4f5d291..094bbf2 100644
 --- a/src/kernel/kernel_bridge.c
 +++ b/src/kernel/kernel_bridge.c
-@@ -989,7 +989,8 @@ static void bridge_NtClose(void)
+@@ -1000,7 +1000,8 @@ static void bridge_NtClose(void)
      thobj_detach_token(raw_handle);
  
      /* Close real handles but skip fake/synthetic ones */
@@ -33,7 +33,7 @@ index da88b08..a5c665a 100644
          HANDLE h = bridge_take_handle(raw_handle);
          if (h && h != INVALID_HANDLE_VALUE)
              xbox_NtClose(h);   /* settles a pending overwrite; drops a dir context */
-@@ -5290,20 +5291,40 @@ static void bridge_NtQueryDirectoryFile(void)
+@@ -5379,20 +5380,40 @@ static void bridge_NtQueryDirectoryFile(void)
  static void bridge_NtOpenSymbolicLinkObject(void)
  {
      uint32_t handle_va = STACK_ARG(0);
@@ -80,10 +80,10 @@ index da88b08..a5c665a 100644
      if (retlen_va) BRIDGE_MEM32(retlen_va) = (uint32_t)len;
  
 diff --git a/src/kernel/kernel_file.c b/src/kernel/kernel_file.c
-index e9d974c..4c7fc8b 100644
+index 398ae5e..7d3fd2b 100644
 --- a/src/kernel/kernel_file.c
 +++ b/src/kernel/kernel_file.c
-@@ -1988,20 +1988,29 @@ NTSTATUS __stdcall xbox_NtOpenSymbolicLinkObject(
+@@ -1993,20 +1993,29 @@ NTSTATUS __stdcall xbox_NtOpenSymbolicLinkObject(
  {
      /*
       * Xbox uses symbolic links for drive-letter mapping (D: -> \Device\CdRom0).

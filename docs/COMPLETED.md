@@ -139,6 +139,19 @@ and the title-side fence, pushbuffer, PGRAPH, interrupt and toolkit selection
 reports 67 passed. The validation includes the runtime PGRAPH/PFB deadlock
 fix and its segment-ordering fixture.
 
+The 2026-12-11 v0.19 rebase step is complete: patches replayed, fixtures
+adapted, regeneration compared and the project suite passing
+([UPSTREAM](UPSTREAM.md#2026-12-11-rebase-onto-v0190)). Its retail acceptance
+remains open in [NEXTSTEPS](NEXTSTEPS.md). Two patches closed with it:
+
+- **0037** is identical to merged #371.
+- **0046** (`RECOMP_PB_INDEX_RUNS=1`) was replaced by #365's method runs.
+  Those runs are always on, with no switch, and the GPU audit declines
+  them. The planned scalar/run A/B campaign therefore has no off variant.
+  Any speed effect of #365 is part of the v0.19 baseline and cannot be
+  isolated by a runtime switch. Matched CPU/D3D11 rendered frames on v0.19
+  are part of the retail acceptance.
+
 xboxrecomp v0.18.0 was released on 2026-11-20. The rebase preserves #286's
 RAM-mirror names in the external DSP. Its cached translation fallback remains
 for low image/stack names, which are not aliased, and for all low names when

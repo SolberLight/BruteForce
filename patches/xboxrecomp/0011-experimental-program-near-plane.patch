@@ -1,5 +1,5 @@
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index 4a7e267..7cecc4a 100644
+index a098462..84ceeb2 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -327,6 +327,7 @@ static struct {
@@ -22,7 +22,7 @@ index 4a7e267..7cecc4a 100644
  }
  
  void nv2a_backend_register_with_present_sync(const Nv2aBackend *backend,
-@@ -3245,17 +3251,15 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
+@@ -3527,17 +3533,15 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
   * coordinates -- is linear in clip space and is interpolated directly.
   *
   * The polygon is clipped against w = NV_CLIP_W and then the near plane
@@ -44,8 +44,8 @@ index 4a7e267..7cecc4a 100644
 +/* The selected near-plane offset, scaled like the vertices. */
  static float s_xf_o[3];
  
- static void xf_lerp(const Nv2aVshOutput *a, const Nv2aVshOutput *b, float t,
-@@ -3403,7 +3407,7 @@ static void xf_set_viewport(void)
+ /* a * s + b * t, each weight computed on its own: with a vertex at 1e26 and
+@@ -3691,7 +3695,7 @@ static void xf_set_viewport(void)
  
      s_xf_o[0] = of[0] * s_gpu.aa_sx;
      s_xf_o[1] = of[1] * s_gpu.aa_sy;
@@ -54,7 +54,7 @@ index 4a7e267..7cecc4a 100644
  }
  
  static void raster_batch_program(void)
-@@ -3738,11 +3742,17 @@ static void draw_primitive(void)
+@@ -4037,11 +4041,17 @@ static void draw_primitive(void)
                      s_gpu.depth_test, s_gpu.depth_func, s_gpu.depth_mask,
                      s_gpu.tris_drawn - t0,
                      (unsigned long long)(s_gpu.pixels - p0));
@@ -73,7 +73,7 @@ index 4a7e267..7cecc4a 100644
              if (s_gpu.rc_seen) {
                  int st;
                  fprintf(stderr, "[FTRACE]     rc stages %u ctl %08X prog %05X fin %08X %08X",
-@@ -4274,6 +4284,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4614,6 +4624,8 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
      if (!s_exec_inited) {
          const char *window_clip = getenv("RECOMP_WINDOW_CLIP");
          const char *software_cull = getenv("RECOMP_CULL_FACE");
@@ -82,7 +82,7 @@ index 4a7e267..7cecc4a 100644
  
          if (window_clip && *window_clip &&
              strcmp(window_clip, "0") != 0 && strcmp(window_clip, "1") != 0) {
-@@ -4285,9 +4297,21 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4625,9 +4637,21 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              fprintf(stderr, "[GPU] RECOMP_CULL_FACE must be 0 or 1\n");
              abort();
          }
@@ -104,7 +104,7 @@ index 4a7e267..7cecc4a 100644
          check_software_backend(s_backend);
          if (s_gpu.window_clip_enabled)
              fprintf(stderr, "[GPU] experimental window clipping enabled"
-@@ -4295,6 +4319,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4635,6 +4659,9 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          if (s_gpu.software_cull_enabled)
              fprintf(stderr, "[GPU] experimental face culling enabled"
                              " (software rasterizer only)\n");
