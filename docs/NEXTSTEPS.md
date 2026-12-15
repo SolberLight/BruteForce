@@ -562,8 +562,8 @@ matched or A/B/A campaign, and the 3440x1440 display cannot validate native
        0.2) are parsed strictly at startup. EASU writes an output-sized
        `R10G10B10A2_UNORM` intermediate owned by the shared-frame
        transaction, and RCAS writes the shared frame. Both apply only
-       where Catmull-Rom was chosen. Vulkan validates the options and keeps
-       its filter. Step 5's flat, edge, checker, NaN, constant, resize and
+       where Catmull-Rom was chosen. The Vulkan presenter now draws the
+       same passes (step 7). Step 5's flat, edge, checker, NaN, constant, resize and
        injected-failure gates are covered by synthetic WARP and hardware
        fixtures ([FINDINGS](FINDINGS.md#2026-12-12-fsr-1-d3d11-producer-synthetic)).
     3. *Done: framework presenter.* Toolkit patch 0059
@@ -596,9 +596,12 @@ matched or A/B/A campaign, and the 3440x1440 display cannot validate native
        and the aliased edges the title does not anti-alias. Any frame-rate claim (for example FSR
        from 1080p against the 4K preset) needs the same-generation A/B/A
        protocol, reporting distinct world frames.
-    7. *Later.* The Vulkan WSI blit can compile the same HLSL with DXC once
-       D3D11 passes. RCAS alone at 1:1 and an FXAA pre-pass (Blood Wake prior
-       art) are separate options, not part of this step.
+    7. *Done 2026-12-14 (synthetic): Vulkan.* The Vulkan presenter
+       compiles the same headers to SPIR-V and draws box, Catmull-Rom and
+       FSR 1 by the D3D11 rules (F-V3 step 1;
+       [COMPLETED](COMPLETED.md#f-v-vulkan-as-a-first-class-renderer-choice)).
+       RCAS alone at 1:1 and an FXAA pre-pass (Blood Wake prior art) are
+       separate options, not part of this milestone.
 
 *Done when:* the 4K preset runs a scripted movement campaign with the output
 matching the scale-1 picture on average once downsampled, no scale-specific
@@ -997,11 +1000,12 @@ for live backend switching is outside this workstream.
      exact native source (from about one third to over half), seen in every
      native run with or without resizes. Use the bounded counters, not
      continuous capture.
-   - Make native mode follow physical pixels on scaled displays. The
-     executable is not DPI-aware, so at 150% the provider sizes the swap
-     chain and render scale in logical pixels (UPSTREAM item 51). Decide
-     between a per-title manifest and a framework window change, and measure
-     D3D11 native mode on the same display first.
+   - Confirm that native mode follows physical pixels on scaled displays.
+     Patch 0060 (2026-12-12) makes the framebuffer window per-monitor DPI
+     aware, and D3D11 then gave a true 2x at 150% (see B6). The Vulkan
+     provider runs on that window's thread but has not been rerun since
+     (UPSTREAM items 51 and 63); verify it in the first F-V2 run rather than
+     scheduling a separate one.
    - Compare a scaled Vulkan capture with a same-scale D3D11 capture at a
      reviewed matched state. The scale-2 run has a reviewed hold capture but
      no D3D11 scale-2 counterpart.
@@ -1042,6 +1046,136 @@ fallback is deterministic and tested; current saved choices survive
 migration; the CPU reference and D3D11 comparison path still work; and any
 performance result follows the same-generation A/B/A protocol with distinct
 world frames reported separately from flips.
+
+### F-V. Vulkan as a first-class renderer choice (planned 2026-12-14)
+
+F9 ties every user-facing Vulkan change to D3D12 and `auto`. This milestone
+splits off a nearer goal: make Vulkan a supported renderer that players can
+pick in both launchers, on equal terms with D3D11, without changing the
+fresh default. It reuses F6-F7's open items rather than duplicating them,
+and it does not start F8, F9 or the deferred M5 campaign.
+
+"First-class" means all of the following:
+
+- both launchers offer Vulkan as a renderer, and saved choices survive the
+  settings migration;
+- selecting Vulkan uses native Vulkan presentation by default; the
+  CPU-presented route stays as an explicit diagnostic;
+- every launcher Graphics and Display option either works on Vulkan or is
+  disabled for it with a stated reason, and no option is silently ignored;
+- a Vulkan startup failure reaches the player as a readable stage and
+  reason, and never falls back to another renderer;
+- matched-frame parity with D3D11 and the CPU reference over the scene set
+  in F-V5, on NVIDIA and AMD;
+- a same-generation A/B/A comparison against D3D11 that reports distinct
+  world frames and meets the threshold decided in F-V6; and
+- the user guide, status and launcher help describe Vulkan as supported,
+  not as bring-up.
+
+Out of scope: the fresh default (still F9), D3D12, `auto`, runtime device-loss
+recovery (device loss stays a fatal stop, as on D3D11), retiring D3D11, and
+true widescreen (still D3D11-only by Decision 7, though E's design should
+not assume D3D11-specific resources).
+
+The runtime-confirmed option matrix (F-V1) is in
+[RENDERING](RENDERING.md#vulkan-option-support): what works, what falls
+back with a log line, what fails closed, and what is ignored.
+
+Steps, in order:
+
+1. **F-V1: Confirm the option matrix (done 2026-12-14).** The texture
+   decode, anisotropy and alias options fail closed. The shader cache and
+   shared presentation options are ignored with a log line. A clean
+   validated run on NVIDIA and AMD followed with implicit layers redirected
+   past the stale loader entry. See
+   [COMPLETED](COMPLETED.md#f-v-vulkan-as-a-first-class-renderer-choice).
+2. **F-V2: Make native presentation the Vulkan default.** Close F6's open
+   physical fullscreen and audio-on movie review, the F7 DPI check under
+   patch 0060, and the movement-phase rise in no-exact-source CPU
+   presentations, using bounded counters. Then default
+   `RECOMP_VULKAN_PRESENT` to 1 when `RECOMP_GPU=vulkan`, keeping `0` as the
+   CPU-presented diagnostic. Mandatory readback, PFB, semaphore and flip
+   ordering are unchanged. *Gate:* cross-vendor WSI fixtures pass with
+   validation; one audio-on retail run, reviewed by the operator, covers
+   movies, menus, Basic Controls, fullscreen and a resize on a 150% display.
+   The same run reviews the presenter's filters from F-V3 step 1: FSR 1 at
+   a fixed scale below the window, and the default Catmull-Rom.
+3. **F-V3: Close the user-facing feature gaps.** In this order:
+   1. *Done 2026-12-14 (synthetic).* FSR 1, Catmull-Rom and box in the
+      Vulkan presenter, matching D3D11 within 2/255 on NVIDIA and AMD,
+      plus two fixed presenter synchronization defects. See
+      [COMPLETED](COMPLETED.md#f-v-vulkan-as-a-first-class-renderer-choice).
+      Still open: retail review of the presenter's filters, folded into
+      F-V2's operator-reviewed run, because scaled native frames are now
+      drawn with Catmull-Rom or box, where they were drawn linear.
+   2. *Done 2026-12-14 (synthetic).* Anisotropic filtering behind
+      `RECOMP_GPU_ANISO`, with `samplerAnisotropy` required at startup
+      only when the option is active. See
+      [COMPLETED](COMPLETED.md#f-v-vulkan-as-a-first-class-renderer-choice).
+      Still open: the retail look, folded into F-V2's operator-reviewed
+      run alongside the presenter filters.
+   3. Persistent `VkPipelineCache`, keyed on the driver and device UUID, the
+      DXC identity and the binding ABI (part of F4's cache identity), only
+      if a bounded trace shows first-use pipeline hitches. Otherwise record
+      it as not needed.
+   4. GPU texture decode only if F-V6 attributes the gap to the 17.59%
+      texture-snapshot cost or to CPU decode. Until then, the launchers
+      disable the option for Vulkan.
+   5. Depth-texture and packed-stencil aliases stay unsupported on Vulkan
+      while they are experimental on D3D11. The launchers disable them for
+      Vulkan, and explicit variables fail closed.
+4. **F-V4: Launcher integration (exposed as experimental first).** In
+   `tools/launcher.py` and `recomplauncher.json`, add a Vulkan renderer
+   choice labelled Experimental until F-V7. Replace the single `gpu_only`
+   flag with availability per backend, matching F-V1's matrix. Set
+   `RECOMP_VULKAN_PRESENT`, bump the settings version without overwriting
+   saved explicit choices, add the Vulkan 1.3 requirement to the
+   RecompLauncher manifest, and show the structured startup stage and
+   reason from `renderer_startup` when Vulkan fails. Extend the launcher
+   tests to cover the mapping, the migration and the disabled options.
+   *Gate:* launcher tests pass, and one manual launch per launcher reaches
+   the title on Vulkan.
+5. **F-V5: Matched-frame parity.** Compare matched CPU, D3D11 and Vulkan
+   frames for the opening movies, menus, stationary Basic Controls,
+   scripted movement, fades, HUD, render-to-texture, PVIDEO and CPU
+   fallback. Use scale 1, the 4.5 launcher default and native, including
+   F7's same-scale D3D11 comparison. Run on NVIDIA and AMD, and on Intel
+   where available. Keep the `0x80000000` GPU-wins policy and mandatory
+   readback; list any remaining difference with its reviewed cause.
+   *Gate:* no unreviewed difference over 8/255 outside animated content,
+   and every listed difference is accepted by the user.
+6. **F-V6: Performance acceptance.** First attribute the movement gap
+   (the reduced diagnostic showed 17.469 against 48.193 movement flips/s, a
+   single unreviewed pair) using the existing bounded counters, and fix what
+   they attribute without skipping synchronization. Then run one
+   same-generation A/B/A campaign of D3D11, Vulkan and D3D11 with matched
+   scripted input. Report distinct world frames, the generation, thread
+   count, options and run count. At three game runs this fits the campaign
+   limit; any repeat needs approval. *Gate:* Vulkan meets the threshold the
+   user sets before the campaign.
+7. **F-V7: Promote the label and the documentation.** Drop the Experimental
+   label, rewrite the user guide's Vulkan section as a supported renderer
+   with requirements (Vulkan 1.3 driver, the listed features) and
+   troubleshooting (`RECOMP_VULKAN_DEVICE`, validation), and update STATUS,
+   the README, the launcher help and the release notes. The default stays
+   D3D11 until F9.
+8. **F-V8: Upstream records only.** Record in [UPSTREAM](UPSTREAM.md) any
+   framework gap the work exposes, such as FSR 1 for a registered presenter
+   provider and patch 0048's interaction with patch 0060. File nothing
+   without approval.
+
+*Done when:* steps F-V1 to F-V7 meet their gates on the same generation, the
+CPU reference and D3D11 paths are unchanged, and STATUS lists Vulkan as a
+supported, non-default renderer.
+
+Decisions needed before the gated steps:
+
+- the F-V6 performance threshold (for example, distinct world frames within
+  10% of D3D11 in movement and stationary);
+- whether F-V4 may expose Vulkan as Experimental before F-V5 passes (the
+  plan assumes yes, to gain field reports); and
+- whether F-V takes priority over A2, E and B in the order below (the plan
+  places it immediately after the current F work).
 
 ## G. Asset formats and Blender importer (descriptor formats decoded)
 
@@ -1132,9 +1266,12 @@ Still open: access to a native 4K display. Optional 5.1 output is deferred.
 2. Continue Vulkan parity and native presentation through F5-F7. The
    completed parity, presentation and diagnostic steps are in
    [COMPLETED](COMPLETED.md#f-vulkan-default-renderer-migration). Preserve the unresolved color-DMA conflict policy,
-   continue synthetic renderer-state parity, the DPI-awareness decision and
-   a matched scaled comparison without scheduling the deferred M5 campaign, and do not prioritize direct
+   continue synthetic renderer-state parity, the Vulkan DPI check under
+   patch 0060 and a matched scaled comparison without scheduling the
+   deferred M5 campaign, and do not prioritize direct
    raw-stream fetch from the measured 0.56% backend vertex-copy cost alone.
+   Fold those open F6-F7 items into F-V1 to F-V7 to make Vulkan a
+   first-class, non-default launcher choice before D3D12.
    Submit no upstream work without approval. Implement D3D12 in F8, promote
    `auto` only after F9, and retain D3D11 and CPU as F10 requires.
 3. Complete A1 and the single-view E1-E2 scope, then A2-A4 as the reference

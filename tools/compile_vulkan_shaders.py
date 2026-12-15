@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from dependencies import DXC_TAG
+from embed_fsr1 import read_verified
 
 
 SHADERS = (
@@ -25,8 +26,19 @@ SHADERS = (
     ("bruteforce_vk_resolve_box_ps", "resolve_box_ps", "ps_6_0"),
 )
 
+# The presenter's filters include AMD's unmodified FSR 1 headers, whose vector
+# ternaries need HLSL 2018 semantics; the base shaders keep the default.
+PRESENT_SHADERS = (
+    ("bruteforce_vk_present_vs", "present_vs", "vs_6_0"),
+    ("bruteforce_vk_present_box_ps", "present_box_ps", "ps_6_0"),
+    ("bruteforce_vk_present_catmull_ps", "present_catmull_ps", "ps_6_0"),
+    ("bruteforce_vk_present_easu_ps", "present_easu_ps", "ps_6_0"),
+    ("bruteforce_vk_present_rcas_ps", "present_rcas_ps", "ps_6_0"),
+)
+PRESENT_FLAGS = ("-HV", "2018")
 
-def compile_shader(dxc, source, entry, profile, output):
+
+def compile_shader(dxc, source, entry, profile, output, extra=()):
     command = [
         str(dxc),
         "-spirv",
@@ -35,6 +47,7 @@ def compile_shader(dxc, source, entry, profile, output):
         "-Ges",
         "-O3",
         "-Qstrip_debug",
+        *extra,
         "-E", entry,
         "-T", profile,
         "-Fo", str(output),
@@ -87,17 +100,28 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dxc", type=Path, required=True)
     parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--present-source", type=Path, required=True)
+    parser.add_argument("--fsr1-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     if not args.dxc.is_file():
         parser.error(f"DXC executable not found: {args.dxc}")
-    if not args.source.is_file():
-        parser.error(f"shader source not found: {args.source}")
+    for source in (args.source, args.present_source):
+        if not source.is_file():
+            parser.error(f"shader source not found: {source}")
+    # Refuse modified FSR 1 headers, as the D3D11 embedding does.
+    read_verified(args.fsr1_dir)
+    present_flags = (*PRESENT_FLAGS, "-I", str(args.fsr1_dir))
     with tempfile.TemporaryDirectory(prefix="bruteforce-vulkan-shaders-") as temp:
         compiled = []
         for name, entry, profile in SHADERS:
             binary = Path(temp) / f"{entry}.spv"
             compile_shader(args.dxc, args.source, entry, profile, binary)
+            compiled.append((name, binary))
+        for name, entry, profile in PRESENT_SHADERS:
+            binary = Path(temp) / f"{entry}.spv"
+            compile_shader(args.dxc, args.present_source, entry, profile, binary,
+                           present_flags)
             compiled.append((name, binary))
         write_header(args.output, compiled)
     return 0

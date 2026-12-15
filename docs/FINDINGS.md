@@ -10,6 +10,65 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-14 Vulkan presentation filters against D3D11
+
+**Synthetic only; no retail run.** These results are for NEXTSTEPS F-V3
+step 1 on the working tree after commit `dea2240`, built with the pinned
+DXC v1.9.2609. The fixture ([vulkan_test.c](../tests/vulkan_test.c))
+presents one 64x48 pattern through the Vulkan presenter's CPU route. The
+pattern has red and green ramps, hard blue diagonal stripes, a one-pixel
+checkerboard and a white line. The fixture compares the swap chain with the
+production D3D11 passes in `render_scale_d3d11.c`, run on WARP on the same
+pattern. Both pictures fill the client, so no bars are compared.
+
+| Case | RTX 5070 against WARP | Radeon iGPU against WARP |
+| --- | --- | --- |
+| FSR 1, 2.5x, 0.2 stops | max 7/255; 2 of 57,600 channels over 2 | max 1/255 |
+| Catmull-Rom, 2.5x | max 2/255 | max 2/255 |
+| Box, 0.625x | max 1/255 | max 1/255 |
+| Copy, 1x | exact | exact |
+| FSR 1, 3.125x, 1 stop | max 1/255 | max 1/255 |
+| FSR 1, 6.25x, 1 stop | max 2/255 | max 1/255 |
+
+- **Tolerance.** The fixture accepts 2/255 per channel, except that 1
+  channel in 2,000 may reach 8/255. With
+  `BRUTEFORCE_VULKAN_FILTER_REFERENCE=hardware`, the reference runs on D3D11
+  on the RTX 5070 instead. Every FSR 1 channel was then within 1/255 (17 of
+  360,000 differed at 6.25x), Catmull-Rom differed in one channel and box
+  matched exactly. So the two NVIDIA outliers against WARP are WARP's
+  rounding in EASU's float edge decisions, not a difference between the
+  shaders.
+- **A zero sharpness from a missing header.** The first comparison failed
+  at 35/255 on edges. Reading back EASU alone through a 1:1 box pass matched
+  D3D11 exactly, which isolated RCAS. The disassembled RCAS SPIR-V was a
+  faithful translation, and a printed push constant showed `con0.x` = 0.
+  `vulkan_present.c` had not included `<math.h>`. The FSR headers' C path
+  calls `exp2f`, which C then declares as returning `int`, so `FsrRcasCon`
+  stored zero and RCAS did nothing. MSVC reports this as C4013 at level 3,
+  and the project builds at `/W1`, so nothing warned. The comparison with
+  D3D11 caught it; a smoothness or flat-colour check would not have.
+- **Two pre-existing presenter races.** On the Radeon iGPU even the 1:1
+  copy failed, with black blocks that changed from frame to frame. The
+  presenter cleared the swap-chain image and then blitted into it with no
+  barrier between the two transfer writes, and that driver overlapped them.
+  Synchronization validation (`VK_LAYER_VALIDATE_SYNC=true`) then reported
+  a write-after-read hazard at the swap-chain image's first layout
+  transition. Its source stage was `TOP_OF_PIPE` or `BOTTOM_OF_PIPE`, not
+  the acquire semaphore's `TRANSFER` wait. Both are fixed. Both predate the
+  filters and affected all Vulkan presentation, including the 2026-11-21
+  and 2026-11-23 retail runs. Retail runs were on NVIDIA, where neither
+  showed. After the fixes, the whole fixture, scaled and native children
+  included, passes on both GPUs with core and synchronization validation
+  and no messages.
+- **HLSL version.** DXC defaults to HLSL 2021, which rejects the FSR
+  headers' vector ternaries (`ffx_a.h` line 2040). The presenter's shaders
+  are compiled with `-HV 2018`; the base shaders keep the default.
+- **Validation on this machine.** A stale Epic Online Services overlay
+  registration makes the loader report `loader_get_json` errors through the
+  debug messenger, which fails every validated run (see F-V1 in COMPLETED).
+  Pointing `VK_IMPLICIT_LAYER_PATH` at an empty folder for the run skips all
+  implicit layers. Every validated result above was taken that way.
+
 ## 2026-12-12 DPI-aware window and true 2x FSR 1 at 720p, retail
 
 **Two retail runs, UPSTREAM item 63 and NEXTSTEPS milestone 11, step 6.**
@@ -5096,7 +5155,8 @@ path below deliberately differs.
 ### Experimental mipmap sampling: synthetic evidence (2026-11-11)
 
 The project D3D11 and Vulkan backends now share default-off
-`RECOMP_GPU_MIPS`; `RECOMP_GPU_ANISO` remains D3D11-only, and the CPU
+`RECOMP_GPU_MIPS`; `RECOMP_GPU_ANISO` was then D3D11-only (Vulkan gained it
+on 2026-12-14, see [COMPLETED](COMPLETED.md#f-v-vulkan-as-a-first-class-renderer-choice)), and the CPU
 rasterizer remains a level-zero reference. The original 2026-11-11 D3D11
 change was generic synthetic work with no game, emulator or performance
 campaign. The 2026-11-20 Vulkan extension adds the bounded title observation

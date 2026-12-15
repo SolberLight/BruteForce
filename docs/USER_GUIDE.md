@@ -705,12 +705,37 @@ explicit index fails closed. A suitable device must provide Vulkan 1.3
 dynamic rendering, geometry shaders, shader clip distances, precise
 occlusion queries and the required color/depth formats.
 Native presentation additionally requires `VK_KHR_surface`,
-`VK_KHR_win32_surface`, `VK_KHR_swapchain`, and source/destination blit
-support; these requirements do not affect the default CPU-presented route.
+`VK_KHR_win32_surface`, `VK_KHR_swapchain`, source/destination blit
+support, and rendering to and sampling `B8G8R8A8` and `A2B10G10R10` images
+for its filters; these requirements do not affect the default
+CPU-presented route.
 `RECOMP_VULKAN_VALIDATION=1` enables Vulkan
 validation, but requires `VK_LAYER_KHRONOS_validation` and
 `VK_EXT_debug_utils` to be installed; the project does not bundle the
 validation layer.
+
+Some D3D11 options have no Vulkan implementation. Setting
+`RECOMP_GPU_TEX_DECODE`, `RECOMP_GPU_ANISO`, `RECOMP_GPU_DEPTH_TEXTURE` or
+`RECOMP_GPU_STENCIL_ALIAS` to `1` with `RECOMP_GPU=vulkan` stops startup
+with `[GPU] explicit Vulkan startup invalid configuration at options:` and
+the reason. The game does not switch to another renderer; set them to `0`
+or clear them. `RECOMP_GPU_PSCACHE=1` and `RECOMP_GPU_DIRECT_PRESENT=1` do
+not apply to Vulkan; they are ignored with a log line. The full table is in
+[RENDERING](RENDERING.md#vulkan-option-support).
+
+With `RECOMP_VULKAN_PRESENT=1`, Vulkan presentation scales the picture as
+Direct3D 11 does. A frame rendered at `RECOMP_GPU_SCALE` below the window
+size uses `RECOMP_GPU_UPSCALE`: Catmull-Rom by default, or FSR 1 with
+`RECOMP_GPU_FSR_SHARPNESS`. Above the window size it is box-filtered.
+Other frames, such as movies and frames at scale 1, use
+`RECOMP_PRESENT_FILTER`: `linear`, `point`, or `fsr1` with
+`RECOMP_PRESENT_FSR_SHARPNESS` where the frame is enlarged. So the
+launcher's Upscaling choice works the same on both renderers. A sharpness
+outside 0 to 2 stops Vulkan startup, where Direct3D 11's presenter logs it
+and uses 0.2. Without `RECOMP_VULKAN_PRESENT=1`, frames reach the window
+through the framework's presenter, where `RECOMP_PRESENT_FILTER` applies
+and `RECOMP_GPU_UPSCALE` does not. This is synthetic-tested on NVIDIA and
+AMD but has not yet been reviewed in play.
 
 The current Vulkan milestone supports base clears/draws, CPU-transformed
 extended batches, and gathered-input GPU execution of eligible NV2A vertex
@@ -857,8 +882,8 @@ selects the index. Both modes retain the same exact descriptor, allocation,
 source and palette checks. Other values reject D3D11 initialization. The
 linear path is not a compatibility fallback or a launcher setting.
 
-Guest mipmaps are a D3D11/Vulkan switch. Anisotropy remains a
-separate D3D11-only enhancement. Both accept only `0` or `1`; the executable
+Guest mipmaps are a D3D11/Vulkan switch. Anisotropy is a separate
+D3D11/Vulkan enhancement on top of them. Both accept only `0` or `1`; the executable
 and benchmarks default both to `0`. The launcher's Graphics tab sets them
 through one choice: Mipmaps (`RECOMP_GPU_MIPS=1`, the launcher default),
 Mipmaps + 8x anisotropic (both `1`), or Off. Neither is yet checked against
@@ -871,8 +896,9 @@ python tools\build.py run --experimental-tutorial
 Remove-Item Env:\RECOMP_GPU_MIPS, Env:\RECOMP_GPU_ANISO
 ```
 
-`RECOMP_GPU_ANISO=1` alone is inactive and reports why; Vulkan does not enable
-anisotropy. With mips off, D3D11, Vulkan and the unchanged CPU reference
+`RECOMP_GPU_ANISO=1` alone is inactive and reports why. On Vulkan it needs
+the `samplerAnisotropy` device feature, which current desktop drivers provide;
+a device without it fails startup with that reason. With mips off, D3D11, Vulkan and the unchanged CPU reference
 continue to sample level zero. With mips on, D3D11 and Vulkan sample supplied
 swizzled, P8 and BC 2D/cube chains using the programmed min/mag/mip filters,
 LOD clamps and bias. This intentionally can differ from the CPU reference. No

@@ -11,6 +11,7 @@
 #include "xbox_memory_layout.h"
 #include "gpu/d3d11_backend.h"
 #include "gpu/texture_decode.h"
+#include "gpu/texture_filter.h"
 #include "gpu/texture_sampler.h"
 
 extern void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param);
@@ -188,6 +189,21 @@ static int test_sampler_math(void)
     gpu_texture_sampler_desc(&d, 3, 3, 2u << 24 | 6u << 16, control, 4, 1, 1);
     REQUIRE(d.Filter == D3D11_FILTER_ANISOTROPIC && d.MaxAnisotropy == 8,
             "anisotropy is separately enabled for eligible samplers");
+    {
+        /* Vulkan takes the mip mode separately: anisotropy makes it linear,
+         * as D3D11_FILTER_ANISOTROPIC does, so both backends filter alike. */
+        GpuTextureFilterState state;
+        gpu_texture_filter_state(&state, 2u << 24 | 4u << 16, control, 4, 1, 1);
+        REQUIRE(state.max_anisotropy == 8 &&
+                state.min_filter == GPU_TEXTURE_FILTER_LINEAR &&
+                state.mag_filter == GPU_TEXTURE_FILTER_LINEAR &&
+                state.mip_filter == GPU_TEXTURE_FILTER_LINEAR,
+                "anisotropy filters between mips linearly on every backend");
+        gpu_texture_filter_state(&state, 2u << 24 | 4u << 16, control, 4, 1, 0);
+        REQUIRE(state.max_anisotropy == 1 &&
+                state.mip_filter == GPU_TEXTURE_FILTER_POINT,
+                "without anisotropy the nearest-mip filter is kept");
+    }
     gpu_texture_sampler_desc(&d, 3, 3, 1u << 24 | 6u << 16, control, 4, 1, 1);
     REQUIRE(d.Filter != D3D11_FILTER_ANISOTROPIC, "anisotropy does not override point magnification");
     gpu_texture_sampler_desc(&d, 3, 3, 2u << 24 | 5u << 16, control, 4, 1, 1);

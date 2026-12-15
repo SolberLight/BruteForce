@@ -85,7 +85,29 @@ Remove-Item Env:\RECOMP_VULKAN_VALIDATION
 ```
 
 Use `RECOMP_VULKAN_DEVICE=<decimal-index>` to repeat the Vulkan fixture on
-each installed adapter. Validation must report zero errors. These tests cover
+each installed adapter. Validation must report zero errors. The fixture
+counts every error that reaches the debug messenger, including the loader's.
+A stale implicit-layer registration in the Windows registry, such as an
+uninstalled overlay whose manifest is gone, fails the run with
+`loader_get_json: Failed to open JSON file`. `VK_LOADER_LAYERS_DISABLE`
+does not stop that message (observed 2026-12-14). Point
+`VK_IMPLICIT_LAYER_PATH` at an empty folder for the run instead: the loader
+then skips every implicit layer, the stale one included. Add
+`VK_LAYER_VALIDATE_SYNC=true` to enable synchronization validation as well;
+the fixture passes with it on NVIDIA and AMD:
+
+```powershell
+$empty = New-Item -ItemType Directory -Force "$env:TEMP\no-implicit-layers"
+$env:VK_IMPLICIT_LAYER_PATH = $empty.FullName
+$env:VK_LAYER_VALIDATE_SYNC = "true"
+$env:RECOMP_VULKAN_VALIDATION = "1"
+& build\smoke\Release\bruteforce_vulkan_test.exe `
+  "$PWD\.deps\xboxrecomp\tools\conformance\test.xbe"
+Remove-Item Env:\RECOMP_VULKAN_VALIDATION, Env:\VK_LAYER_VALIDATE_SYNC, `
+  Env:\VK_IMPLICIT_LAYER_PATH
+```
+
+These tests cover
 transactional startup, injected loader/probe failures, clear/base draw,
 CPU-transformed extended draw, a gathered-input NV2A vertex program, exact
 vertex-output verification readback, whole-triangle rejection for non-finite
@@ -114,10 +136,29 @@ output size, exact composed center/bar pixels for native and both CPU routes,
 fatal surface loss, explicit provider shutdown, and invalid
 `RECOMP_VULKAN_PRESENT` rejection. Route statistics distinguish forced and
 missing-source CPU frames and coalesced, forced and stale drops. It also rejects
-invalid `RECOMP_PRESENT_VSYNC` and
-`RECOMP_PRESENT_FILTER` values through the provider's production parser, and
-accepts `fsr1` (drawn as linear), which the launchers set for the D3D11
-presenter. The
+invalid `RECOMP_PRESENT_VSYNC`, `RECOMP_PRESENT_FILTER`,
+`RECOMP_PRESENT_FSR_SHARPNESS` and `RECOMP_GPU_UPSCALE` values through the
+provider's production parser. The presentation filter fixture checks the
+[filter choice](RENDERING.md#vulkan-presentation-filters) for every case.
+It presents one synthetic pattern through FSR 1 (2.5x, 3.125x and 6.25x),
+Catmull-Rom, box and an exact copy, and compares each with the production
+D3D11 passes from `render_scale_d3d11.c` on WARP. The bound is 2/255 per
+channel, with 1 channel in 2,000 allowed up to 8/255. Injected failures of
+a filter image and of the filter resources stop presentation and
+initialization. Set `BRUTEFORCE_VULKAN_FILTER_DUMP=<folder>` to write both
+pictures of each comparison as PPM files. Set
+`BRUTEFORCE_VULKAN_FILTER_REFERENCE=hardware` to run the reference on the
+default D3D11 adapter instead of WARP, which separates WARP rounding from
+real differences. Startup-only option probes, which run before the loader and need
+no device, pin the
+[Vulkan option matrix](RENDERING.md#vulkan-option-support). Texture decode
+and the depth and stencil aliases fail closed at `1`. An oblique mip probe
+checks that `RECOMP_GPU_ANISO=1` samples a finer level than isotropic
+filtering, and that it is inactive without `RECOMP_GPU_MIPS=1`. The shader
+cache and shared presentation options reject invalid values and are
+otherwise ignored, and an unknown `RECOMP_GPU_ZPASS` fails. The successful
+startup runs with the values a launcher sends for options that are off or
+don't apply on Vulkan. The
 pipeline failure case exercises rollback from the actual graphics-pipeline
 creation path. Device suitability includes geometry shaders and shader clip
 distances for the GPU-VSH path. The texture-layout fixture covers linear, swizzled,

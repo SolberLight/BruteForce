@@ -928,3 +928,43 @@ def test_fsr1_headers_embed_only_when_unmodified(tmp_path):
         handle.write(b"\n")
     with pytest.raises(RuntimeError, match="must stay unmodified"):
         embed_fsr1.read_verified(tampered)
+
+
+def test_vulkan_shaders_refuse_modified_fsr1_headers(tmp_path, monkeypatch):
+    import compile_vulkan_shaders
+    import embed_fsr1
+
+    source = ROOT / "src" / "fidelityfx_fsr"
+    tampered = tmp_path / "tampered"
+    tampered.mkdir()
+    for name, _, _ in embed_fsr1.HEADERS:
+        (tampered / name).write_bytes((source / name).read_bytes())
+    with (tampered / "ffx_a.h").open("ab") as handle:
+        handle.write(b"\n")
+    dxc = tmp_path / "dxc.exe"
+    dxc.write_bytes(b"")
+    calls = []
+    monkeypatch.setattr(compile_vulkan_shaders, "compile_shader",
+                        lambda *args, **kwargs: calls.append(args))
+    arguments = [
+        "--dxc", str(dxc),
+        "--source", str(ROOT / "src" / "gpu" / "vulkan_base.hlsl"),
+        "--present-source", str(ROOT / "src" / "gpu" / "vulkan_present.hlsl"),
+        "--fsr1-dir", str(tampered),
+        "--output", str(tmp_path / "vulkan_shaders.h"),
+    ]
+    with pytest.raises(RuntimeError, match="must stay unmodified"):
+        compile_vulkan_shaders.main(arguments)
+    assert not calls, "no shader is compiled from modified headers"
+
+
+def test_vulkan_present_shaders_use_hlsl_2018_and_the_fsr1_headers():
+    import compile_vulkan_shaders
+
+    flags = compile_vulkan_shaders.PRESENT_FLAGS
+    assert flags == ("-HV", "2018"), "the FSR 1 headers need HLSL 2018 ternaries"
+    entries = {entry for _, entry, _ in compile_vulkan_shaders.PRESENT_SHADERS}
+    assert entries == {"present_vs", "present_box_ps", "present_catmull_ps",
+                       "present_easu_ps", "present_rcas_ps"}
+    base = {entry for _, entry, _ in compile_vulkan_shaders.SHADERS}
+    assert not entries & base

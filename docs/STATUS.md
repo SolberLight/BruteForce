@@ -41,6 +41,17 @@ This is an experimental Windows release for the North American retail game:
   changing CPU-owned movie frames on the native route. Physical movie review,
   movement-gap attribution, direct raw-stream fetch, broader scene parity,
   and accepted performance evidence remain open.
+  Work toward offering Vulkan as a supported, non-default choice (NEXTSTEPS
+  F-V) has confirmed its option matrix. D3D11-only options set to `1`
+  (texture decode, depth and stencil aliases) now stop Vulkan startup with
+  a readable reason instead of being ignored. Vulkan now implements 8x
+  anisotropic filtering with mipmaps, checked in synthetic tests on NVIDIA
+  and AMD but not yet in a retail run. Vulkan
+  presentation now draws FSR 1, Catmull-Rom and box scaling by the same
+  rules as D3D11, matching it within 2/255 in synthetic tests on NVIDIA and
+  AMD. Two older presentation synchronization defects were fixed in that
+  work; one left black blocks on the AMD iGPU. None of this has been
+  reviewed in play yet. The launchers do not offer Vulkan yet.
 - A Vulkan-first default with D3D12 startup fallback remains the gated design
   direction. D3D12 and production `auto` selection are not implemented, and
   D3D11 remains selectable through both parity gates.

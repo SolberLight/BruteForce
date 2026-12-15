@@ -79,8 +79,11 @@ Generic code adapted from bloodwake-recomp at commit
   `src/gpu/render_scale_d3d11.c` and `render_scale_d3d11.h`, from the
   full-screen resolve portions of `src/gpu/bw_vfx_post.c` (bilinear seed, box
   downsample and Catmull-Rom upscale). The `resolve_*` entry points in
-  `src/gpu/vulkan_base.hlsl` port the same bilinear and box passes to Vulkan.
-  Blood Wake-specific visual effects, hooks and assets are not used.
+  `src/gpu/vulkan_base.hlsl` port the same bilinear and box passes to Vulkan,
+  and `present_box_ps` and `present_catmull_ps` in
+  `src/gpu/vulkan_present.hlsl` port the box and Catmull-Rom passes to the
+  Vulkan presenter. Blood Wake-specific visual effects, hooks and assets are
+  not used.
 - `src/gpu/rc_hlsl.c` and `rc_hlsl.h`, from `src/gpu/bw_rc_hlsl.c` and `.h`
   (pixel shaders from register-combiner state).
 - `src/gpu/vsh_hlsl.c` and `vsh_hlsl.h`, from `src/gpu/bw_vsh_hlsl.c` and `.h`
@@ -96,7 +99,7 @@ Generic code adapted from bloodwake-recomp at commit
   request accounting adapted from `src/gpu/bw_gpu_audit.c` and `.h`. The
   framework observer contains no Blood Wake-specific hooks or assets.
 
-The D3D11 FSR 1 upscaling pass uses `ffx_a.h` and `ffx_fsr1.h` from AMD's
+The D3D11 and Vulkan FSR 1 upscaling passes use `ffx_a.h` and `ffx_fsr1.h` from AMD's
 [FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR)
 release `v1.0.2` (commit `a21ffb8f6c13233ba336352bdff293894c706575`),
 vendored unmodified under `src/fidelityfx_fsr`. They are MIT-licensed; the

@@ -65,8 +65,12 @@ unsigned gpu_texture_filter_state(GpuTextureFilterState *state,
             state->lod_bias = 15.99f;
             warnings |= GPU_SAMPLER_BIAS_CLAMPED;
         }
-        if (enable_aniso && min_linear && mag_linear && state->max_lod > 0)
+        if (enable_aniso && min_linear && mag_linear && state->max_lod > 0) {
+            /* D3D11_FILTER_ANISOTROPIC also filters between mips linearly;
+             * Vulkan takes the mip mode separately, so both follow this. */
             state->max_anisotropy = 8;
+            state->mip_filter = GPU_TEXTURE_FILTER_LINEAR;
+        }
     }
     return warnings;
 }

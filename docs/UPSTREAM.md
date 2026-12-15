@@ -3359,8 +3359,25 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     (`present_test_result`, the capture copy) need 0027's or 0038's harness,
     or a smaller one of its own. Decide with maintainers whether vendoring
     240 KB of AMD headers is acceptable, or whether they would rather
-    fetch them at configure time. Consider a Vulkan/SDL equivalent. Request
-    explicit user approval before any issue, pull request or comment.
+    fetch them at configure time. Request explicit user approval before any
+    issue, pull request or comment.
+    *Vulkan equivalent (2026-12-14, downstream only):* the project's Vulkan
+    presenter provider (item 50, `src/gpu/vulkan_present.c`) now applies
+    the same filters. The FSR 1 HLSL, built with the pinned DXC at
+    `-HV 2018` because HLSL 2021 rejects the headers' vector ternaries,
+    runs EASU and RCAS as SPIR-V. A WARP D3D11 reference matches within
+    2/255 per channel on NVIDIA and AMD
+    ([FINDINGS](FINDINGS.md#2026-12-14-vulkan-presentation-filters-against-d3d11)).
+    This exposes a framework gap: the patch-0048 provider seam gives a
+    provider no filter setting, so each provider must parse
+    `RECOMP_PRESENT_FILTER` and `RECOMP_PRESENT_FSR_SHARPNESS` itself and
+    repeat the "enlarged frames only" rule. A future proposal could pass the
+    parsed filter and sharpness with the provider's initialization. A
+    related trap affects any C caller of `FsrRcasCon`: without `<math.h>`,
+    C treats `exp2f` as an implicitly declared int function, and the
+    sharpness constant becomes 0, which turns RCAS sharpening off. The project's test
+    target hid the warning at `/W1`. Patch 0059 includes `<math.h>` and is
+    not affected. No framework patch changed.
     *Status:* local framework patch; synthetic validation passes. The
     launchers set it with the D3D11 resolve's `RECOMP_GPU_UPSCALE` from one
     Upscaling choice. Not reviewed in retail play. Not filed.

@@ -9,13 +9,25 @@
 #include <windows.h>
 #include <vulkan/vulkan.h>
 
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "video/present_provider.h"
+#include "render_scale.h"
 #include "vulkan_present.h"
+#include "vulkan_shaders.h"
+
+/*
+ * The headers' C path supplies the EASU and RCAS constants. It calls exp2f
+ * and expects <math.h> from the includer: without it, C declares exp2f as
+ * returning int and FsrRcasCon writes a zero sharpness (no RCAS at all).
+ */
+#define A_CPU 1
+#include "../fidelityfx_fsr/ffx_a.h"
+#include "../fidelityfx_fsr/ffx_fsr1.h"
 
 #define VULKAN_PRESENT_SOURCE_COUNT 3
 
@@ -71,15 +83,66 @@ typedef struct VulkanPresentFunctions {
     PFN_vkCmdCopyImage CmdCopyImage;
     PFN_vkCmdCopyImageToBuffer CmdCopyImageToBuffer;
     PFN_vkCmdCopyBufferToImage CmdCopyBufferToImage;
+    PFN_vkCreateImageView CreateImageView;
+    PFN_vkDestroyImageView DestroyImageView;
+    PFN_vkCreateSampler CreateSampler;
+    PFN_vkDestroySampler DestroySampler;
+    PFN_vkCreateShaderModule CreateShaderModule;
+    PFN_vkDestroyShaderModule DestroyShaderModule;
+    PFN_vkCreateDescriptorSetLayout CreateDescriptorSetLayout;
+    PFN_vkDestroyDescriptorSetLayout DestroyDescriptorSetLayout;
+    PFN_vkCreatePipelineLayout CreatePipelineLayout;
+    PFN_vkDestroyPipelineLayout DestroyPipelineLayout;
+    PFN_vkCreateGraphicsPipelines CreateGraphicsPipelines;
+    PFN_vkDestroyPipeline DestroyPipeline;
+    PFN_vkCreateDescriptorPool CreateDescriptorPool;
+    PFN_vkDestroyDescriptorPool DestroyDescriptorPool;
+    PFN_vkAllocateDescriptorSets AllocateDescriptorSets;
+    PFN_vkUpdateDescriptorSets UpdateDescriptorSets;
+    PFN_vkCmdBeginRendering CmdBeginRendering;
+    PFN_vkCmdEndRendering CmdEndRendering;
+    PFN_vkCmdBindPipeline CmdBindPipeline;
+    PFN_vkCmdBindDescriptorSets CmdBindDescriptorSets;
+    PFN_vkCmdPushConstants CmdPushConstants;
+    PFN_vkCmdSetViewport CmdSetViewport;
+    PFN_vkCmdSetScissor CmdSetScissor;
+    PFN_vkCmdDraw CmdDraw;
 } VulkanPresentFunctions;
 
 typedef struct VulkanPresentImage {
     VkImage image;
     VkDeviceMemory memory;
+    VkImageView view;
     VkImageLayout layout;
+    VkFormat format;
     uint32_t width;
     uint32_t height;
 } VulkanPresentImage;
+
+/* Push constants shared by every filter pass; see vulkan_present.hlsl. */
+typedef struct VulkanPresentConstants {
+    uint32_t con[4][4];
+    int32_t lim[4];
+} VulkanPresentConstants;
+
+enum VulkanPresentPipeline {
+    VULKAN_PRESENT_PIPELINE_BOX,
+    VULKAN_PRESENT_PIPELINE_CATMULL,
+    VULKAN_PRESENT_PIPELINE_EASU,
+    VULKAN_PRESENT_PIPELINE_RCAS,
+    VULKAN_PRESENT_PIPELINE_COUNT
+};
+
+/* Colour formats of the picture-sized filter images. */
+#define VULKAN_PRESENT_OUTPUT_FORMAT VK_FORMAT_B8G8R8A8_UNORM
+/* EASU's intermediate, the R10G10B10A2_UNORM the D3D11 passes use. */
+#define VULKAN_PRESENT_EASU_FORMAT VK_FORMAT_A2B10G10R10_UNORM_PACK32
+
+enum VulkanPresentSetting {
+    VULKAN_PRESENT_SETTING_LINEAR,
+    VULKAN_PRESENT_SETTING_POINT,
+    VULKAN_PRESENT_SETTING_FSR1
+};
 
 typedef struct VulkanPresentBuffer {
     VkBuffer buffer;
@@ -116,6 +179,17 @@ typedef struct VulkanPresentState {
     VkFence fence;
     VulkanPresentBuffer cpu_upload;
     VulkanPresentImage cpu_image;
+    VkShaderModule filter_vs;
+    VkShaderModule filter_ps[VULKAN_PRESENT_PIPELINE_COUNT];
+    VkSampler filter_sampler;
+    VkDescriptorSetLayout filter_set_layout;
+    VkPipelineLayout filter_layout;
+    VkPipeline filter_pipelines[VULKAN_PRESENT_PIPELINE_COUNT];
+    VkDescriptorPool filter_pool;
+    VkDescriptorSet filter_sets[2];
+    VulkanPresentImage filter_output;
+    VulkanPresentImage filter_easu;
+    uint64_t filter_frames[BRUTEFORCE_VULKAN_PRESENT_FILTER_COUNT];
 #ifdef BRUTEFORCE_VULKAN_TESTING
     VulkanPresentBuffer test_output;
     uint32_t test_output_width;
@@ -139,7 +213,12 @@ typedef struct VulkanPresentState {
     int initialized;
     int stopping;
     int vsync;
-    int point_filter;
+    enum VulkanPresentSetting present_filter;
+    float present_sharpness;
+    GpuUpscaleConfig upscale;
+#ifdef BRUTEFORCE_VULKAN_TESTING
+    int test_force_scaled;
+#endif
 } VulkanPresentState;
 
 static VulkanPresentState s_present;
@@ -214,6 +293,9 @@ static int memory_type(uint32_t bits, VkMemoryPropertyFlags required,
 
 static void destroy_image(VulkanPresentImage *image)
 {
+    if (image->view)
+        s_present.fn.DestroyImageView(
+            s_present.device.device, image->view, NULL);
     if (image->image)
         s_present.fn.DestroyImage(
             s_present.device.device, image->image, NULL);
@@ -223,10 +305,16 @@ static void destroy_image(VulkanPresentImage *image)
     memset(image, 0, sizeof *image);
 }
 
-static int create_image(uint32_t width, uint32_t height,
-                        VulkanPresentImage *image)
+/* Sources and the CPU image are also sampled by the filter passes. */
+#define VULKAN_PRESENT_SOURCE_USAGE (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | \
+                                     VK_IMAGE_USAGE_TRANSFER_DST_BIT | \
+                                     VK_IMAGE_USAGE_SAMPLED_BIT)
+
+static int create_image(uint32_t width, uint32_t height, VkFormat format,
+                        VkImageUsageFlags usage, VulkanPresentImage *image)
 {
     VkImageCreateInfo info = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
+    VkImageViewCreateInfo view = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
     VkMemoryRequirements requirements;
     VkMemoryAllocateInfo allocation = {
         VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO
@@ -236,7 +324,7 @@ static int create_image(uint32_t width, uint32_t height,
 
     memset(image, 0, sizeof *image);
     info.imageType = VK_IMAGE_TYPE_2D;
-    info.format = VK_FORMAT_B8G8R8A8_UNORM;
+    info.format = format;
     info.extent.width = width;
     info.extent.height = height;
     info.extent.depth = 1;
@@ -244,8 +332,7 @@ static int create_image(uint32_t width, uint32_t height,
     info.arrayLayers = 1;
     info.samples = VK_SAMPLE_COUNT_1_BIT;
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                 VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    info.usage = usage;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     result = s_present.fn.CreateImage(
@@ -279,6 +366,23 @@ static int create_image(uint32_t width, uint32_t height,
         destroy_image(image);
         return 0;
     }
+    if (usage & (VK_IMAGE_USAGE_SAMPLED_BIT |
+                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) {
+        view.image = image->image;
+        view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view.format = format;
+        view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        view.subresourceRange.levelCount = 1;
+        view.subresourceRange.layerCount = 1;
+        result = s_present.fn.CreateImageView(
+            s_present.device.device, &view, NULL, &image->view);
+        if (result != VK_SUCCESS) {
+            present_error("creating a presentation image view", result);
+            destroy_image(image);
+            return 0;
+        }
+    }
+    image->format = format;
     image->width = width;
     image->height = height;
     image->layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -383,6 +487,29 @@ static void image_barrier(VkCommandBuffer command, VkImage image,
         0, NULL, 0, NULL, 1, &barrier);
 }
 
+/*
+ * RECOMP_PRESENT_FSR_SHARPNESS uses the same 0-2 stops as the D3D11
+ * presenter. That presenter logs a bad value and uses the default; this one
+ * rejects it, as Vulkan startup does for RECOMP_GPU_FSR_SHARPNESS.
+ */
+static int parse_present_sharpness(const char *value, float *sharpness)
+{
+    char *end;
+    double stops;
+    *sharpness = GPU_UPSCALE_FSR1_DEFAULT_SHARPNESS;
+    if (!value || !*value)
+        return 1;
+    stops = strtod(value, &end);
+    if (end == value || *end ||
+        !(stops >= 0.0 && stops <= GPU_UPSCALE_FSR1_MAX_SHARPNESS)) {
+        fprintf(stderr, "[GPU-Vulkan-WSI] RECOMP_PRESENT_FSR_SHARPNESS must be"
+                        " a number of stops from 0 to 2\n");
+        return 0;
+    }
+    *sharpness = (float)stops;
+    return 1;
+}
+
 static int parse_options(void)
 {
     const char *vsync = getenv("RECOMP_PRESENT_VSYNC");
@@ -397,13 +524,17 @@ static int parse_options(void)
                         " linear, point or fsr1\n");
         return 0;
     }
-    /* The launchers set fsr1 for the D3D11 presenter; this one keeps linear,
-     * as the Vulkan resolve does for RECOMP_GPU_UPSCALE=fsr1. */
-    if (filter && strcmp(filter, "fsr1") == 0)
-        fprintf(stderr, "[GPU-Vulkan-WSI] RECOMP_PRESENT_FILTER=fsr1 is implemented only"
-                        " by the D3D11 presenter; using linear\n");
+    if (!parse_present_sharpness(getenv("RECOMP_PRESENT_FSR_SHARPNESS"),
+                                 &s_present.present_sharpness) ||
+        !gpu_scale_parse_upscale(getenv("RECOMP_GPU_UPSCALE"),
+                                 getenv("RECOMP_GPU_FSR_SHARPNESS"),
+                                 &s_present.upscale))
+        return 0;
     s_present.vsync = !vsync || strcmp(vsync, "0") != 0;
-    s_present.point_filter = filter && strcmp(filter, "point") == 0;
+    s_present.present_filter =
+        filter && strcmp(filter, "point") == 0 ? VULKAN_PRESENT_SETTING_POINT :
+        filter && strcmp(filter, "fsr1") == 0 ? VULKAN_PRESENT_SETTING_FSR1 :
+        VULKAN_PRESENT_SETTING_LINEAR;
     return 1;
 }
 
@@ -476,6 +607,30 @@ static int load_functions(void)
     LOAD_DEVICE(CmdCopyImage, CmdCopyImage);
     LOAD_DEVICE(CmdCopyImageToBuffer, CmdCopyImageToBuffer);
     LOAD_DEVICE(CmdCopyBufferToImage, CmdCopyBufferToImage);
+    LOAD_DEVICE(CreateImageView, CreateImageView);
+    LOAD_DEVICE(DestroyImageView, DestroyImageView);
+    LOAD_DEVICE(CreateSampler, CreateSampler);
+    LOAD_DEVICE(DestroySampler, DestroySampler);
+    LOAD_DEVICE(CreateShaderModule, CreateShaderModule);
+    LOAD_DEVICE(DestroyShaderModule, DestroyShaderModule);
+    LOAD_DEVICE(CreateDescriptorSetLayout, CreateDescriptorSetLayout);
+    LOAD_DEVICE(DestroyDescriptorSetLayout, DestroyDescriptorSetLayout);
+    LOAD_DEVICE(CreatePipelineLayout, CreatePipelineLayout);
+    LOAD_DEVICE(DestroyPipelineLayout, DestroyPipelineLayout);
+    LOAD_DEVICE(CreateGraphicsPipelines, CreateGraphicsPipelines);
+    LOAD_DEVICE(DestroyPipeline, DestroyPipeline);
+    LOAD_DEVICE(CreateDescriptorPool, CreateDescriptorPool);
+    LOAD_DEVICE(DestroyDescriptorPool, DestroyDescriptorPool);
+    LOAD_DEVICE(AllocateDescriptorSets, AllocateDescriptorSets);
+    LOAD_DEVICE(UpdateDescriptorSets, UpdateDescriptorSets);
+    LOAD_DEVICE(CmdBeginRendering, CmdBeginRendering);
+    LOAD_DEVICE(CmdEndRendering, CmdEndRendering);
+    LOAD_DEVICE(CmdBindPipeline, CmdBindPipeline);
+    LOAD_DEVICE(CmdBindDescriptorSets, CmdBindDescriptorSets);
+    LOAD_DEVICE(CmdPushConstants, CmdPushConstants);
+    LOAD_DEVICE(CmdSetViewport, CmdSetViewport);
+    LOAD_DEVICE(CmdSetScissor, CmdSetScissor);
+    LOAD_DEVICE(CmdDraw, CmdDraw);
 #undef LOAD_DEVICE
 #undef LOAD_INSTANCE
     return 1;
@@ -760,9 +915,12 @@ static int recreate_swapchain(void)
     s_present.extent = requested;
     s_present.swapchain_generations++;
     fprintf(stderr, "[GPU-Vulkan-WSI] swap chain %ux%u images=%u mode=%d"
-                    " filter=%s\n",
+                    " filter=%s upscale=%s\n",
             requested.width, requested.height, image_count, (int)present_mode,
-            s_present.point_filter ? "point" : "linear");
+            s_present.present_filter == VULKAN_PRESENT_SETTING_POINT ? "point" :
+            s_present.present_filter == VULKAN_PRESENT_SETTING_FSR1 ? "fsr1" :
+            "linear",
+            s_present.upscale.filter == GPU_UPSCALE_FSR1 ? "fsr1" : "catmull");
     return 1;
 
 allocation_failed:
@@ -799,7 +957,8 @@ static int ensure_cpu_source(uint32_t width, uint32_t height)
     return create_host_buffer(
                bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                &s_present.cpu_upload) &&
-           create_image(width, height, &s_present.cpu_image);
+           create_image(width, height, VK_FORMAT_B8G8R8A8_UNORM,
+                        VULKAN_PRESENT_SOURCE_USAGE, &s_present.cpu_image);
 }
 
 #ifdef BRUTEFORCE_VULKAN_TESTING
@@ -886,7 +1045,8 @@ BruteforceVulkanPresentSource *bruteforce_vulkan_present_begin_source(
     if (!source->image.image || source->image.width != width ||
         source->image.height != height) {
         destroy_image(&source->image);
-        if (!create_image(width, height, &source->image))
+        if (!create_image(width, height, VK_FORMAT_B8G8R8A8_UNORM,
+                          VULKAN_PRESENT_SOURCE_USAGE, &source->image))
             present_abort("allocating a bounded presentation source",
                           VK_ERROR_OUT_OF_DEVICE_MEMORY);
     }
@@ -1029,6 +1189,298 @@ static int provider_output_size(void *context, uint32_t *width,
     return 1;
 }
 
+static void destroy_filter_resources(void)
+{
+    unsigned i;
+    destroy_image(&s_present.filter_output);
+    destroy_image(&s_present.filter_easu);
+    for (i = 0; i < VULKAN_PRESENT_PIPELINE_COUNT; ++i) {
+        if (s_present.filter_pipelines[i])
+            s_present.fn.DestroyPipeline(
+                s_present.device.device, s_present.filter_pipelines[i], NULL);
+        if (s_present.filter_ps[i])
+            s_present.fn.DestroyShaderModule(
+                s_present.device.device, s_present.filter_ps[i], NULL);
+        s_present.filter_pipelines[i] = VK_NULL_HANDLE;
+        s_present.filter_ps[i] = VK_NULL_HANDLE;
+    }
+    if (s_present.filter_vs)
+        s_present.fn.DestroyShaderModule(
+            s_present.device.device, s_present.filter_vs, NULL);
+    if (s_present.filter_pool)
+        s_present.fn.DestroyDescriptorPool(
+            s_present.device.device, s_present.filter_pool, NULL);
+    if (s_present.filter_layout)
+        s_present.fn.DestroyPipelineLayout(
+            s_present.device.device, s_present.filter_layout, NULL);
+    if (s_present.filter_set_layout)
+        s_present.fn.DestroyDescriptorSetLayout(
+            s_present.device.device, s_present.filter_set_layout, NULL);
+    if (s_present.filter_sampler)
+        s_present.fn.DestroySampler(
+            s_present.device.device, s_present.filter_sampler, NULL);
+    s_present.filter_vs = VK_NULL_HANDLE;
+    s_present.filter_pool = VK_NULL_HANDLE;
+    s_present.filter_layout = VK_NULL_HANDLE;
+    s_present.filter_set_layout = VK_NULL_HANDLE;
+    s_present.filter_sampler = VK_NULL_HANDLE;
+    s_present.filter_sets[0] = s_present.filter_sets[1] = VK_NULL_HANDLE;
+}
+
+static int create_shader_module(const uint32_t *code, size_t size,
+                                VkShaderModule *module)
+{
+    VkShaderModuleCreateInfo info = {
+        VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO
+    };
+    VkResult result;
+    info.codeSize = size;
+    info.pCode = code;
+    result = s_present.fn.CreateShaderModule(
+        s_present.device.device, &info, NULL, module);
+    if (result != VK_SUCCESS) {
+        present_error("creating a presentation filter shader", result);
+        return 0;
+    }
+    return 1;
+}
+
+static int format_supports(VkFormat format, VkFormatFeatureFlags required)
+{
+    VkFormatProperties properties;
+    s_present.fn.GetPhysicalDeviceFormatProperties(
+        s_present.device.physical_device, format, &properties);
+    return (properties.optimalTilingFeatures & required) == required;
+}
+
+/*
+ * The box, Catmull-Rom, EASU and RCAS passes. Each draws a full-screen
+ * triangle with dynamic rendering into one picture-sized image, sampling one
+ * image through set 0 (the source, or EASU's intermediate for RCAS).
+ */
+static int create_filter_resources(void)
+{
+    static const struct {
+        const uint32_t *code;
+        size_t size;
+        const char *entry;
+        VkFormat format;
+    } passes[VULKAN_PRESENT_PIPELINE_COUNT] = {
+        { bruteforce_vk_present_box_ps, BRUTEFORCE_VK_PRESENT_BOX_PS_SIZE,
+          "present_box_ps", VULKAN_PRESENT_OUTPUT_FORMAT },
+        { bruteforce_vk_present_catmull_ps,
+          BRUTEFORCE_VK_PRESENT_CATMULL_PS_SIZE, "present_catmull_ps",
+          VULKAN_PRESENT_OUTPUT_FORMAT },
+        { bruteforce_vk_present_easu_ps, BRUTEFORCE_VK_PRESENT_EASU_PS_SIZE,
+          "present_easu_ps", VULKAN_PRESENT_EASU_FORMAT },
+        { bruteforce_vk_present_rcas_ps, BRUTEFORCE_VK_PRESENT_RCAS_PS_SIZE,
+          "present_rcas_ps", VULKAN_PRESENT_OUTPUT_FORMAT },
+    };
+    VkSamplerCreateInfo sampler = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+    VkDescriptorSetLayoutBinding bindings[2];
+    VkDescriptorSetLayoutCreateInfo set_layout = {
+        VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO
+    };
+    VkPushConstantRange push;
+    VkPipelineLayoutCreateInfo layout = {
+        VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO
+    };
+    VkDescriptorPoolSize pool_sizes[2];
+    VkDescriptorPoolCreateInfo pool = {
+        VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO
+    };
+    VkDescriptorSetLayout set_layouts[2];
+    VkDescriptorSetAllocateInfo allocate = {
+        VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO
+    };
+    VkPipelineShaderStageCreateInfo stages[2];
+    VkPipelineVertexInputStateCreateInfo vertex_input = {
+        VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
+    };
+    VkPipelineInputAssemblyStateCreateInfo assembly = {
+        VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO
+    };
+    VkPipelineViewportStateCreateInfo viewport = {
+        VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO
+    };
+    VkPipelineRasterizationStateCreateInfo raster = {
+        VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO
+    };
+    VkPipelineMultisampleStateCreateInfo multisample = {
+        VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO
+    };
+    VkPipelineColorBlendAttachmentState attachment;
+    VkPipelineColorBlendStateCreateInfo blend = {
+        VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO
+    };
+    static const VkDynamicState dynamic_states[2] = {
+        VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR
+    };
+    VkPipelineDynamicStateCreateInfo dynamic = {
+        VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
+    };
+    VkPipelineRenderingCreateInfo rendering = {
+        VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO
+    };
+    VkGraphicsPipelineCreateInfo pipeline = {
+        VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO
+    };
+    VkResult result;
+    unsigned i;
+
+    if (!format_supports(VULKAN_PRESENT_OUTPUT_FORMAT,
+                         VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                         VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                         VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
+                         VK_FORMAT_FEATURE_BLIT_SRC_BIT) ||
+        !format_supports(VULKAN_PRESENT_EASU_FORMAT,
+                         VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                         VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) {
+        fprintf(stderr, "[GPU-Vulkan-WSI] the device cannot sample and render"
+                        " the presentation filter formats\n");
+        return 0;
+    }
+    if (present_test_failure("filter-resources")) {
+        fprintf(stderr, "[GPU-Vulkan-WSI] injected presentation filter"
+                        " failure\n");
+        return 0;
+    }
+    if (!create_shader_module(bruteforce_vk_present_vs,
+                              BRUTEFORCE_VK_PRESENT_VS_SIZE,
+                              &s_present.filter_vs))
+        goto failed;
+    for (i = 0; i < VULKAN_PRESENT_PIPELINE_COUNT; ++i)
+        if (!create_shader_module(passes[i].code, passes[i].size,
+                                  &s_present.filter_ps[i]))
+            goto failed;
+
+    sampler.magFilter = VK_FILTER_LINEAR;
+    sampler.minFilter = VK_FILTER_LINEAR;
+    sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sampler.maxLod = VK_LOD_CLAMP_NONE;
+    result = s_present.fn.CreateSampler(
+        s_present.device.device, &sampler, NULL, &s_present.filter_sampler);
+    if (result != VK_SUCCESS) {
+        present_error("creating the presentation filter sampler", result);
+        goto failed;
+    }
+
+    memset(bindings, 0, sizeof bindings);
+    bindings[0].binding = 0;
+    bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    bindings[0].descriptorCount = 1;
+    bindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[1].binding = 1;
+    bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+    bindings[1].descriptorCount = 1;
+    bindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[1].pImmutableSamplers = &s_present.filter_sampler;
+    set_layout.bindingCount = 2;
+    set_layout.pBindings = bindings;
+    result = s_present.fn.CreateDescriptorSetLayout(
+        s_present.device.device, &set_layout, NULL,
+        &s_present.filter_set_layout);
+    if (result != VK_SUCCESS) {
+        present_error("creating the presentation filter set layout", result);
+        goto failed;
+    }
+    push.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    push.offset = 0;
+    push.size = sizeof(VulkanPresentConstants);
+    layout.setLayoutCount = 1;
+    layout.pSetLayouts = &s_present.filter_set_layout;
+    layout.pushConstantRangeCount = 1;
+    layout.pPushConstantRanges = &push;
+    result = s_present.fn.CreatePipelineLayout(
+        s_present.device.device, &layout, NULL, &s_present.filter_layout);
+    if (result != VK_SUCCESS) {
+        present_error("creating the presentation filter layout", result);
+        goto failed;
+    }
+
+    /* One set for the first pass's source, one for RCAS's intermediate. */
+    pool_sizes[0].type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    pool_sizes[0].descriptorCount = 2;
+    pool_sizes[1].type = VK_DESCRIPTOR_TYPE_SAMPLER;
+    pool_sizes[1].descriptorCount = 2;
+    pool.maxSets = 2;
+    pool.poolSizeCount = 2;
+    pool.pPoolSizes = pool_sizes;
+    result = s_present.fn.CreateDescriptorPool(
+        s_present.device.device, &pool, NULL, &s_present.filter_pool);
+    if (result != VK_SUCCESS) {
+        present_error("creating the presentation filter pool", result);
+        goto failed;
+    }
+    set_layouts[0] = set_layouts[1] = s_present.filter_set_layout;
+    allocate.descriptorPool = s_present.filter_pool;
+    allocate.descriptorSetCount = 2;
+    allocate.pSetLayouts = set_layouts;
+    result = s_present.fn.AllocateDescriptorSets(
+        s_present.device.device, &allocate, s_present.filter_sets);
+    if (result != VK_SUCCESS) {
+        present_error("allocating the presentation filter sets", result);
+        goto failed;
+    }
+
+    memset(stages, 0, sizeof stages);
+    stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = s_present.filter_vs;
+    stages[0].pName = "present_vs";
+    stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    viewport.viewportCount = 1;
+    viewport.scissorCount = 1;
+    raster.polygonMode = VK_POLYGON_MODE_FILL;
+    raster.cullMode = VK_CULL_MODE_NONE;
+    raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    raster.lineWidth = 1.0f;
+    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    memset(&attachment, 0, sizeof attachment);
+    attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT |
+                                VK_COLOR_COMPONENT_G_BIT |
+                                VK_COLOR_COMPONENT_B_BIT |
+                                VK_COLOR_COMPONENT_A_BIT;
+    blend.attachmentCount = 1;
+    blend.pAttachments = &attachment;
+    dynamic.dynamicStateCount = 2;
+    dynamic.pDynamicStates = dynamic_states;
+    rendering.colorAttachmentCount = 1;
+    pipeline.pNext = &rendering;
+    pipeline.stageCount = 2;
+    pipeline.pStages = stages;
+    pipeline.pVertexInputState = &vertex_input;
+    pipeline.pInputAssemblyState = &assembly;
+    pipeline.pViewportState = &viewport;
+    pipeline.pRasterizationState = &raster;
+    pipeline.pMultisampleState = &multisample;
+    pipeline.pColorBlendState = &blend;
+    pipeline.pDynamicState = &dynamic;
+    pipeline.layout = s_present.filter_layout;
+    for (i = 0; i < VULKAN_PRESENT_PIPELINE_COUNT; ++i) {
+        stages[1].module = s_present.filter_ps[i];
+        stages[1].pName = passes[i].entry;
+        rendering.pColorAttachmentFormats = &passes[i].format;
+        result = s_present.fn.CreateGraphicsPipelines(
+            s_present.device.device, VK_NULL_HANDLE, 1, &pipeline, NULL,
+            &s_present.filter_pipelines[i]);
+        if (result != VK_SUCCESS) {
+            present_error("creating a presentation filter pipeline", result);
+            goto failed;
+        }
+    }
+    return 1;
+
+failed:
+    destroy_filter_resources();
+    return 0;
+}
+
 static void destroy_provider_resources(void)
 {
     if (s_present.device.device && s_present.fn.DeviceWaitIdle) {
@@ -1039,6 +1491,7 @@ static void destroy_provider_resources(void)
     destroy_sources();
     destroy_image(&s_present.cpu_image);
     destroy_buffer(&s_present.cpu_upload);
+    destroy_filter_resources();
 #ifdef BRUTEFORCE_VULKAN_TESTING
     destroy_buffer(&s_present.test_output);
     s_present.test_output_width = 0;
@@ -1140,7 +1593,7 @@ static int provider_initialize(void *context, void *window,
         present_error("creating the presentation fence", result);
         return -1;
     }
-    if (!ensure_cpu_source(width, height))
+    if (!ensure_cpu_source(width, height) || !create_filter_resources())
         return -1;
     swapchain_result = recreate_swapchain();
     if (swapchain_result < 0)
@@ -1195,26 +1648,59 @@ static int prepare_cpu_source(VkCommandBuffer command, const uint32_t *pixels,
     return 1;
 }
 
-static void fitted_blit(VkCommandBuffer command, VkImage source,
-                        uint32_t source_width, uint32_t source_height,
-                        VkImage destination)
+/* The source's aspect fitted into the swap chain, centred. */
+static void fit_picture(uint32_t source_width, uint32_t source_height,
+                        VkOffset2D *offset, VkExtent2D *picture)
 {
-    VkImageBlit blit;
-    uint32_t width;
-    uint32_t height;
-    int32_t x;
-    int32_t y;
-    memset(&blit, 0, sizeof blit);
     if ((uint64_t)s_present.extent.width * source_height <=
         (uint64_t)s_present.extent.height * source_width) {
-        width = s_present.extent.width;
-        height = (uint32_t)((uint64_t)width * source_height / source_width);
+        picture->width = s_present.extent.width;
+        picture->height = (uint32_t)((uint64_t)picture->width * source_height /
+                                     source_width);
     } else {
-        height = s_present.extent.height;
-        width = (uint32_t)((uint64_t)height * source_width / source_height);
+        picture->height = s_present.extent.height;
+        picture->width = (uint32_t)((uint64_t)picture->height * source_width /
+                                    source_height);
     }
-    x = (int32_t)(s_present.extent.width - width) / 2;
-    y = (int32_t)(s_present.extent.height - height) / 2;
+    offset->x = (int32_t)(s_present.extent.width - picture->width) / 2;
+    offset->y = (int32_t)(s_present.extent.height - picture->height) / 2;
+}
+
+/* See BruteforceVulkanPresentFilter. */
+static BruteforceVulkanPresentFilter choose_filter(
+    int scaled_source, uint32_t source_width, uint32_t source_height,
+    uint32_t picture_width, uint32_t picture_height, float *sharpness)
+{
+    int same = source_width == picture_width && source_height == picture_height;
+    int larger = source_width > picture_width || source_height > picture_height;
+    *sharpness = 0.0f;
+    if (scaled_source) {
+        if (same)
+            return BRUTEFORCE_VULKAN_PRESENT_FILTER_COPY;
+        if (larger)
+            return BRUTEFORCE_VULKAN_PRESENT_FILTER_BOX;
+        if (s_present.upscale.filter != GPU_UPSCALE_FSR1)
+            return BRUTEFORCE_VULKAN_PRESENT_FILTER_CATMULL;
+        *sharpness = s_present.upscale.sharpness;
+        return BRUTEFORCE_VULKAN_PRESENT_FILTER_FSR1;
+    }
+    if (s_present.present_filter == VULKAN_PRESENT_SETTING_POINT)
+        return BRUTEFORCE_VULKAN_PRESENT_FILTER_POINT;
+    if (s_present.present_filter == VULKAN_PRESENT_SETTING_FSR1 &&
+        !same && !larger) {
+        *sharpness = s_present.present_sharpness;
+        return BRUTEFORCE_VULKAN_PRESENT_FILTER_FSR1;
+    }
+    return BRUTEFORCE_VULKAN_PRESENT_FILTER_LINEAR;
+}
+
+static void blit_picture(VkCommandBuffer command, VkImage source,
+                         uint32_t source_width, uint32_t source_height,
+                         VkImage destination, VkOffset2D offset,
+                         VkExtent2D picture, VkFilter filter)
+{
+    VkImageBlit blit;
+    memset(&blit, 0, sizeof blit);
     blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     blit.srcSubresource.layerCount = 1;
     blit.srcOffsets[1].x = (int32_t)source_width;
@@ -1222,16 +1708,225 @@ static void fitted_blit(VkCommandBuffer command, VkImage source,
     blit.srcOffsets[1].z = 1;
     blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     blit.dstSubresource.layerCount = 1;
-    blit.dstOffsets[0].x = x;
-    blit.dstOffsets[0].y = y;
-    blit.dstOffsets[1].x = x + (int32_t)width;
-    blit.dstOffsets[1].y = y + (int32_t)height;
+    blit.dstOffsets[0].x = offset.x;
+    blit.dstOffsets[0].y = offset.y;
+    blit.dstOffsets[1].x = offset.x + (int32_t)picture.width;
+    blit.dstOffsets[1].y = offset.y + (int32_t)picture.height;
     blit.dstOffsets[1].z = 1;
     s_present.fn.CmdBlitImage(
         command, source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
         destination, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        1, &blit, s_present.point_filter ? VK_FILTER_NEAREST
-                                         : VK_FILTER_LINEAR);
+        1, &blit, filter);
+}
+
+/* Make or keep a picture-sized filter target. */
+static int ensure_filter_image(VulkanPresentImage *image, VkFormat format,
+                               VkImageUsageFlags usage, VkExtent2D picture)
+{
+    if (image->image && image->width == picture.width &&
+        image->height == picture.height)
+        return 1;
+    /* Every earlier use completed: each present waits for its fence. */
+    destroy_image(image);
+    if (present_test_failure("filter-image"))
+        return 0;
+    return create_image(picture.width, picture.height, format, usage, image);
+}
+
+/*
+ * One full-screen triangle from the image in set into target, which is
+ * discarded first and left readable by the next pass or the final blit.
+ */
+static void record_filter_pass(VkCommandBuffer command,
+                               enum VulkanPresentPipeline pass,
+                               VkDescriptorSet set, VulkanPresentImage *target,
+                               const VulkanPresentConstants *constants,
+                               VkImageLayout final_layout)
+{
+    VkRenderingAttachmentInfo color = {
+        VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO
+    };
+    VkRenderingInfo rendering = { VK_STRUCTURE_TYPE_RENDERING_INFO };
+    VkViewport viewport;
+    VkRect2D area;
+
+    image_barrier(command, target->image, VK_IMAGE_LAYOUT_UNDEFINED,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                  VK_PIPELINE_STAGE_TRANSFER_BIT |
+                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  0, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    area.offset.x = area.offset.y = 0;
+    area.extent.width = target->width;
+    area.extent.height = target->height;
+    color.imageView = target->view;
+    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    rendering.renderArea = area;
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &color;
+    memset(&viewport, 0, sizeof viewport);
+    viewport.width = (float)target->width;
+    viewport.height = (float)target->height;
+    viewport.maxDepth = 1.0f;
+    s_present.fn.CmdBeginRendering(command, &rendering);
+    s_present.fn.CmdSetViewport(command, 0, 1, &viewport);
+    s_present.fn.CmdSetScissor(command, 0, 1, &area);
+    s_present.fn.CmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                 s_present.filter_pipelines[pass]);
+    s_present.fn.CmdBindDescriptorSets(
+        command, VK_PIPELINE_BIND_POINT_GRAPHICS, s_present.filter_layout,
+        0, 1, &set, 0, NULL);
+    s_present.fn.CmdPushConstants(
+        command, s_present.filter_layout,
+        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+        0, sizeof *constants, constants);
+    s_present.fn.CmdDraw(command, 3, 1, 0, 0);
+    s_present.fn.CmdEndRendering(command);
+    image_barrier(command, target->image,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, final_layout,
+                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  final_layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                      ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                      : VK_PIPELINE_STAGE_TRANSFER_BIT,
+                  VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                  final_layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                      ? VK_ACCESS_SHADER_READ_BIT
+                      : VK_ACCESS_TRANSFER_READ_BIT);
+    target->layout = final_layout;
+}
+
+static void bind_filter_source(VkDescriptorSet set, VkImageView view)
+{
+    VkDescriptorImageInfo image;
+    VkWriteDescriptorSet write = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+    image.sampler = VK_NULL_HANDLE;
+    image.imageView = view;
+    image.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    write.dstSet = set;
+    write.dstBinding = 0;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    write.pImageInfo = &image;
+    s_present.fn.UpdateDescriptorSets(
+        s_present.device.device, 1, &write, 0, NULL);
+}
+
+static uint32_t float_bits(float value)
+{
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+
+static int filter_pass(BruteforceVulkanPresentFilter filter)
+{
+    return filter == BRUTEFORCE_VULKAN_PRESENT_FILTER_BOX ||
+           filter == BRUTEFORCE_VULKAN_PRESENT_FILTER_CATMULL ||
+           filter == BRUTEFORCE_VULKAN_PRESENT_FILTER_FSR1;
+}
+
+/*
+ * Fits the source into the swap chain, chooses its filter and makes the
+ * picture-sized images that filter draws into. Runs before a swap-chain
+ * image is acquired, so a failure leaves nothing acquired or recorded.
+ * Returns 1, 0 when the picture is empty (the frame is skipped, as for a
+ * minimized window) or -1 when a filter image cannot be made.
+ */
+static int prepare_filter(int scaled_source, uint32_t source_width,
+                          uint32_t source_height,
+                          BruteforceVulkanPresentFilter *filter,
+                          float *sharpness, VkOffset2D *offset,
+                          VkExtent2D *picture)
+{
+    const VkImageUsageFlags output_usage =
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    const VkImageUsageFlags easu_usage =
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    if (!source_width || !source_height)
+        return -1;
+    fit_picture(source_width, source_height, offset, picture);
+    if (!picture->width || !picture->height)
+        return 0;
+    *filter = choose_filter(scaled_source, source_width, source_height,
+                            picture->width, picture->height, sharpness);
+    if (!filter_pass(*filter))
+        return 1;
+    if (!ensure_filter_image(&s_present.filter_output,
+                             VULKAN_PRESENT_OUTPUT_FORMAT, output_usage,
+                             *picture) ||
+        (*filter == BRUTEFORCE_VULKAN_PRESENT_FILTER_FSR1 &&
+         !ensure_filter_image(&s_present.filter_easu,
+                              VULKAN_PRESENT_EASU_FORMAT, easu_usage,
+                              *picture))) {
+        fprintf(stderr, "[GPU-Vulkan-WSI] cannot make a %ux%u presentation"
+                        " filter image\n", picture->width, picture->height);
+        return -1;
+    }
+    return 1;
+}
+
+/*
+ * Box, Catmull-Rom or EASU+RCAS from source into the picture-sized output
+ * image that prepare_filter made, which the caller blits 1:1 into the swap
+ * chain. The source is in TRANSFER_SRC layout and is returned to it.
+ */
+static void record_filter(VkCommandBuffer command, VulkanPresentImage *source,
+                          BruteforceVulkanPresentFilter filter, float sharpness,
+                          VkExtent2D picture)
+{
+    VulkanPresentConstants constants;
+
+    image_barrier(command, source->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                  VK_PIPELINE_STAGE_TRANSFER_BIT,
+                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                  VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    bind_filter_source(s_present.filter_sets[0], source->view);
+    memset(&constants, 0, sizeof constants);
+    if (filter == BRUTEFORCE_VULKAN_PRESENT_FILTER_FSR1) {
+        /* The whole source is EASU's input viewport, as on D3D11. */
+        FsrEasuCon(constants.con[0], constants.con[1], constants.con[2],
+                   constants.con[3],
+                   (AF1)source->width, (AF1)source->height,
+                   (AF1)source->width, (AF1)source->height,
+                   (AF1)picture.width, (AF1)picture.height);
+        record_filter_pass(command, VULKAN_PRESENT_PIPELINE_EASU,
+                           s_present.filter_sets[0], &s_present.filter_easu,
+                           &constants, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        bind_filter_source(s_present.filter_sets[1],
+                           s_present.filter_easu.view);
+        memset(&constants, 0, sizeof constants);
+        FsrRcasCon(constants.con[0], sharpness);
+        constants.lim[0] = (int32_t)picture.width - 1;
+        constants.lim[1] = (int32_t)picture.height - 1;
+        record_filter_pass(command, VULKAN_PRESENT_PIPELINE_RCAS,
+                           s_present.filter_sets[1], &s_present.filter_output,
+                           &constants, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    } else {
+        constants.con[0][0] = float_bits((float)source->width);
+        constants.con[0][1] = float_bits((float)source->height);
+        constants.con[0][2] = float_bits(1.0f / source->width);
+        constants.con[0][3] = float_bits(1.0f / source->height);
+        constants.con[1][0] = float_bits((float)picture.width);
+        constants.con[1][1] = float_bits((float)picture.height);
+        constants.con[1][2] = float_bits(1.0f / picture.width);
+        constants.con[1][3] = float_bits(1.0f / picture.height);
+        record_filter_pass(command,
+                           filter == BRUTEFORCE_VULKAN_PRESENT_FILTER_BOX
+                               ? VULKAN_PRESENT_PIPELINE_BOX
+                               : VULKAN_PRESENT_PIPELINE_CATMULL,
+                           s_present.filter_sets[0], &s_present.filter_output,
+                           &constants, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    }
+    image_barrier(command, source->image,
+                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                  VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                  VK_ACCESS_TRANSFER_READ_BIT);
 }
 
 static int provider_present(void *context, const uint32_t *pixels,
@@ -1254,9 +1949,15 @@ static int provider_present(void *context, const uint32_t *pixels,
         VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER
     };
 #endif
-    VkImage source_image;
+    VulkanPresentImage *source_image;
     uint32_t source_width;
     uint32_t source_height;
+    BruteforceVulkanPresentFilter filter;
+    VkOffset2D picture_offset;
+    VkExtent2D picture;
+    float sharpness;
+    int scaled_source;
+    int prepared;
     uint32_t image_index = 0;
     VkResult acquire_result;
     VkResult submit_result;
@@ -1291,6 +1992,21 @@ static int provider_present(void *context, const uint32_t *pixels,
         return -1;
     }
 #endif
+    route_native = source != NULL;
+    source_width = route_native ? source->image.width : width;
+    source_height = route_native ? source->image.height : height;
+    /* A native frame at a requested render scale stands in for the D3D11
+     * resolve to the output picture; every other frame for its presenter. */
+    scaled_source = route_native && gpu_scale_requested();
+#ifdef BRUTEFORCE_VULKAN_TESTING
+    scaled_source = scaled_source || s_present.test_force_scaled;
+#endif
+    prepared = prepare_filter(scaled_source, source_width, source_height,
+                              &filter, &sharpness, &picture_offset, &picture);
+    if (prepared <= 0) {
+        release_source(source);
+        return prepared;
+    }
     acquire_result = present_test_failure("acquire-surface-lost")
         ? VK_ERROR_SURFACE_LOST_KHR
         : s_present.fn.AcquireNextImageKHR(
@@ -1301,6 +2017,21 @@ static int provider_present(void *context, const uint32_t *pixels,
         if (swapchain_result <= 0) {
             release_source(source);
             return swapchain_result;
+        }
+#ifdef BRUTEFORCE_VULKAN_TESTING
+        if (!ensure_test_output(
+                s_present.extent.width, s_present.extent.height)) {
+            release_source(source);
+            return -1;
+        }
+#endif
+        /* The new extent can change the picture; nothing is acquired yet. */
+        prepared = prepare_filter(scaled_source, source_width,
+                                  source_height, &filter, &sharpness,
+                                  &picture_offset, &picture);
+        if (prepared <= 0) {
+            release_source(source);
+            return prepared;
         }
         acquire_result = s_present.fn.AcquireNextImageKHR(
             s_present.device.device, s_present.swapchain, UINT64_MAX,
@@ -1322,29 +2053,27 @@ static int provider_present(void *context, const uint32_t *pixels,
         release_source(source);
         return -1;
     }
-    route_native = source != NULL;
     if (route_native) {
-        source_image = source->image.image;
-        source_width = source->image.width;
-        source_height = source->image.height;
+        source_image = &source->image;
     } else {
         if (!prepare_cpu_source(
                 s_present.command, pixels, width, height)) {
             release_source(source);
             return -1;
         }
-        source_image = s_present.cpu_image.image;
-        source_width = width;
-        source_height = height;
+        source_image = &s_present.cpu_image;
     }
+    if (filter_pass(filter))
+        record_filter(s_present.command, source_image, filter, sharpness,
+                      picture);
+    /* The source stage is the acquire semaphore's wait stage, so the layout
+     * transition is ordered after the presentation engine releases the
+     * image (synchronization validation reports a hazard otherwise). */
     image_barrier(
         s_present.command, s_present.swap_images[image_index],
         s_present.swap_layouts[image_index],
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        s_present.swap_layouts[image_index] == VK_IMAGE_LAYOUT_UNDEFINED
-            ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT
-            : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-        VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
         VK_ACCESS_TRANSFER_WRITE_BIT);
     memset(&range, 0, sizeof range);
     range.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -1353,8 +2082,25 @@ static int provider_present(void *context, const uint32_t *pixels,
     s_present.fn.CmdClearColorImage(
         s_present.command, s_present.swap_images[image_index],
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
-    fitted_blit(s_present.command, source_image, source_width,
-                source_height, s_present.swap_images[image_index]);
+    /* The clear and the blit both write the picture: without this, a driver
+     * may overlap them (the AMD iGPU did), leaving cleared blocks. */
+    image_barrier(
+        s_present.command, s_present.swap_images[image_index],
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    if (filter_pass(filter))
+        blit_picture(s_present.command, s_present.filter_output.image,
+                     picture.width, picture.height,
+                     s_present.swap_images[image_index], picture_offset,
+                     picture, VK_FILTER_NEAREST);
+    else
+        blit_picture(s_present.command, source_image->image, source_width,
+                     source_height, s_present.swap_images[image_index],
+                     picture_offset, picture,
+                     filter == BRUTEFORCE_VULKAN_PRESENT_FILTER_LINEAR
+                         ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
 #ifdef BRUTEFORCE_VULKAN_TESTING
     image_barrier(
         s_present.command, s_present.swap_images[image_index],
@@ -1456,6 +2202,7 @@ static int provider_present(void *context, const uint32_t *pixels,
         s_present.extent.width = 0;
         s_present.extent.height = 0;
     }
+    s_present.filter_frames[filter]++;
     if (route_native) {
         s_present.native_frames++;
     } else {
@@ -1574,6 +2321,27 @@ int bruteforce_vulkan_present_unregister(void)
 int bruteforce_vulkan_present_test_parse_options(void)
 {
     return parse_options();
+}
+
+BruteforceVulkanPresentFilter bruteforce_vulkan_present_test_choose_filter(
+    int scaled_source, uint32_t source_width, uint32_t source_height,
+    uint32_t picture_width, uint32_t picture_height, float *sharpness)
+{
+    float ignored;
+    return choose_filter(scaled_source, source_width, source_height,
+                         picture_width, picture_height,
+                         sharpness ? sharpness : &ignored);
+}
+
+void bruteforce_vulkan_present_test_force_scaled(int force)
+{
+    s_present.test_force_scaled = force;
+}
+
+void bruteforce_vulkan_present_test_filter_frames(
+    uint64_t frames[BRUTEFORCE_VULKAN_PRESENT_FILTER_COUNT])
+{
+    memcpy(frames, s_present.filter_frames, sizeof s_present.filter_frames);
 }
 
 void bruteforce_vulkan_present_test_fail(const char *stage)

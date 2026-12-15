@@ -494,6 +494,7 @@ typedef struct VulkanState {
     int zpass_enabled;
     int zpass_async;
     int texture_mips;
+    int texture_aniso;
     int native_present;
     int present_registered;
     int installed;
@@ -638,6 +639,69 @@ static int parse_device_option(uint32_t *index, int *specified,
     }
     *specified = 1;
     *index = (uint32_t)value;
+    return 1;
+}
+
+/* Renderer options that the Direct3D 11 backend reads and this one does not
+ * implement (F-V1). Setting one of them to 1 fails startup instead of being
+ * ignored; 0, or leaving it unset, matches what Vulkan does. */
+static const struct {
+    const char *name;
+    const char *reason;
+} s_unsupported_options[] = {
+    { "RECOMP_GPU_TEX_DECODE",
+      "Vulkan decodes guest textures on the CPU" },
+    { "RECOMP_GPU_DEPTH_TEXTURE",
+      "the experimental depth-texture alias is implemented only for Direct3D 11" },
+    { "RECOMP_GPU_STENCIL_ALIAS",
+      "the experimental packed-stencil alias is implemented only for Direct3D 11" },
+};
+
+/* Options that have no Vulkan meaning: they are validated and then ignored,
+ * with one log line when set to 1, so a shared launcher environment works. */
+static const struct {
+    const char *name;
+    const char *reason;
+} s_inapplicable_options[] = {
+    { "RECOMP_GPU_PSCACHE",
+      "Vulkan shaders are SPIR-V compiled at build time, so there is no HLSL"
+      " compile cache" },
+    { "RECOMP_GPU_DIRECT_PRESENT",
+      "shared Direct3D 11 presentation does not apply; RECOMP_VULKAN_PRESENT"
+      " selects Vulkan presentation" },
+};
+
+static int check_option_support(BruteforceRendererStartupResult *error)
+{
+    const char *zpass = getenv("RECOMP_GPU_ZPASS");
+    int value;
+    size_t i;
+
+    for (i = 0; i < sizeof s_unsupported_options / sizeof s_unsupported_options[0]; i++) {
+        if (!parse_bool_option(s_unsupported_options[i].name, 0, &value, error))
+            return 0;
+        if (value) {
+            *error = bruteforce_renderer_startup_result(
+                BRUTEFORCE_RENDERER_STARTUP_INVALID_CONFIGURATION, "options",
+                "%s=1 is not supported by the Vulkan renderer: %s; set it to 0 or"
+                " leave it unset", s_unsupported_options[i].name,
+                s_unsupported_options[i].reason);
+            return 0;
+        }
+    }
+    for (i = 0; i < sizeof s_inapplicable_options / sizeof s_inapplicable_options[0]; i++) {
+        if (!parse_bool_option(s_inapplicable_options[i].name, 0, &value, error))
+            return 0;
+        if (value)
+            fprintf(stderr, "[GPU-Vulkan] %s=1 is ignored: %s\n",
+                    s_inapplicable_options[i].name, s_inapplicable_options[i].reason);
+    }
+    if (zpass && *zpass && strcmp(zpass, "sync") != 0 && strcmp(zpass, "async") != 0) {
+        *error = bruteforce_renderer_startup_result(
+            BRUTEFORCE_RENDERER_STARTUP_INVALID_CONFIGURATION, "options",
+            "RECOMP_GPU_ZPASS must be sync or async, not \"%s\"", zpass);
+        return 0;
+    }
     return 1;
 }
 
@@ -2517,8 +2581,10 @@ static VkSampler create_sampler(const Nv2aTexture *texture,
     GpuTextureFilterState state;
     VkSampler sampler = VK_NULL_HANDLE;
     unsigned warnings = gpu_texture_filter_state(
-        &state, texture->filter, control0, levels, s_vk.texture_mips, 0);
+        &state, texture->filter, control0, levels, s_vk.texture_mips,
+        s_vk.texture_aniso);
     float bias_limit = s_vk.properties.limits.maxSamplerLodBias;
+    float aniso_limit = s_vk.properties.limits.maxSamplerAnisotropy;
 
     if (state.lod_bias > bias_limit) {
         state.lod_bias = bias_limit;
@@ -2557,6 +2623,12 @@ static VkSampler create_sampler(const Nv2aTexture *texture,
     info.mipLodBias = state.lod_bias;
     info.minLod = state.min_lod;
     info.maxLod = state.max_lod;
+    if (state.max_anisotropy > 1) {
+        /* Startup required samplerAnisotropy, whose limit is at least 16. */
+        info.anisotropyEnable = VK_TRUE;
+        info.maxAnisotropy = (float)state.max_anisotropy < aniso_limit
+                           ? (float)state.max_anisotropy : aniso_limit;
+    }
     info.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
     if (s_vk.fn.CreateSampler(s_vk.device, &info, NULL, &sampler) != VK_SUCCESS)
         runtime_failure("creating a texture sampler", VK_ERROR_OUT_OF_DEVICE_MEMORY);
@@ -5333,6 +5405,9 @@ static int device_suitable(VkPhysicalDevice device, uint32_t *queue_family,
         snprintf(reason, reason_size, "shader clip distances are unavailable");
     else if (!features.features.occlusionQueryPrecise)
         snprintf(reason, reason_size, "precise occlusion queries are unavailable");
+    else if (s_vk.texture_aniso && !features.features.samplerAnisotropy)
+        snprintf(reason, reason_size,
+                 "samplerAnisotropy is unavailable (RECOMP_GPU_ANISO=1)");
     else if (!has_queue)
         snprintf(reason, reason_size, "no graphics queue is available");
     else if (s_vk.native_present &&
@@ -5705,6 +5780,7 @@ BruteforceRendererStartupResult bruteforce_vulkan_install(void *context)
     VkDeviceQueueCreateInfo queue = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
     VkDeviceCreateInfo device = { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
     VkPhysicalDeviceFeatures enabled_features = {0};
+    char rejection[160] = "no physical device matched";
     BruteforceRendererStartupResult result;
     uint32_t loader_version = VK_API_VERSION_1_0;
     uint32_t requested_device;
@@ -5727,8 +5803,10 @@ BruteforceRendererStartupResult bruteforce_vulkan_install(void *context)
     memset(&s_vk, 0, sizeof s_vk);
     if (!parse_bool_option("RECOMP_VULKAN_VALIDATION", 0, &s_vk.validation, &result) ||
         !parse_bool_option("RECOMP_GPU_MIPS", 0, &s_vk.texture_mips, &result) ||
+        !parse_bool_option("RECOMP_GPU_ANISO", 0, &s_vk.texture_aniso, &result) ||
         !parse_bool_option("RECOMP_VULKAN_PRESENT", 0, &s_vk.native_present, &result) ||
-        !parse_device_option(&requested_device, &requested, &result))
+        !parse_device_option(&requested_device, &requested, &result) ||
+        !check_option_support(&result))
         return result;
     if (!gpu_scale_prepare_config(&scale))
         return startup_result(BRUTEFORCE_RENDERER_STARTUP_INVALID_CONFIGURATION,
@@ -5739,9 +5817,19 @@ BruteforceRendererStartupResult bruteforce_vulkan_install(void *context)
         return startup_result(BRUTEFORCE_RENDERER_STARTUP_INVALID_CONFIGURATION,
                               "configuration", VK_SUCCESS,
                               "RECOMP_GPU_UPSCALE or RECOMP_GPU_FSR_SHARPNESS is invalid");
-    if (upscale.filter == GPU_UPSCALE_FSR1)
-        fprintf(stderr, "[GPU-SCALE] RECOMP_GPU_UPSCALE=fsr1 is implemented only for"
-                        " Direct3D 11; Vulkan keeps its existing filter\n");
+    /* The Vulkan presenter draws the upscale; without it, readback hands the
+     * guest-sized frame to the framework presenter, which never sees it. */
+    if (upscale.filter == GPU_UPSCALE_FSR1 && !s_vk.native_present)
+        fprintf(stderr, "[GPU-SCALE] RECOMP_GPU_UPSCALE=fsr1 applies on Vulkan only"
+                        " with RECOMP_VULKAN_PRESENT=1; the CPU-presented route"
+                        " uses RECOMP_PRESENT_FILTER\n");
+    /* As on D3D11, anisotropy applies only to sampled guest mip chains; without
+     * them it is inactive and does not require samplerAnisotropy. */
+    if (s_vk.texture_aniso && !s_vk.texture_mips) {
+        fprintf(stderr, "[GPU-MIPS] RECOMP_GPU_ANISO=1 is inactive without"
+                        " RECOMP_GPU_MIPS=1\n");
+        s_vk.texture_aniso = 0;
+    }
     s_vk.zpass_async = zpass && strcmp(zpass, "async") == 0;
     s_vk.vsh_verify.enabled = vsh_verify && atoi(vsh_verify) > 0;
     if (test_failure("loader"))
@@ -5864,7 +5952,6 @@ BruteforceRendererStartupResult bruteforce_vulkan_install(void *context)
         VkFormat depth16;
         VkFormat depth_stencil;
         uint32_t family;
-        char rejection[160];
         int score;
         if (requested && i != requested_device)
             continue;
@@ -5886,12 +5973,14 @@ BruteforceRendererStartupResult bruteforce_vulkan_install(void *context)
         }
     }
     if (chosen == UINT32_MAX) {
-        result = startup_result(
+        /* Name the last rejection so the player sees which feature is
+         * missing, such as samplerAnisotropy for RECOMP_GPU_ANISO=1. */
+        result = bruteforce_renderer_startup_result(
             requested ? BRUTEFORCE_RENDERER_STARTUP_INITIALIZATION_FAILED
                       : BRUTEFORCE_RENDERER_STARTUP_UNAVAILABLE,
-            "physical-device", VK_SUCCESS,
+            "physical-device",
             "no device supports Vulkan 1.3 dynamic rendering and the required"
-            " geometry/color/depth features");
+            " features; last rejection: %s", rejection);
         goto failed;
     }
     s_vk.physical_device = devices[chosen];
@@ -5903,6 +5992,7 @@ BruteforceRendererStartupResult bruteforce_vulkan_install(void *context)
     enabled_features.geometryShader = VK_TRUE;
     enabled_features.shaderClipDistance = VK_TRUE;
     enabled_features.occlusionQueryPrecise = VK_TRUE;
+    enabled_features.samplerAnisotropy = s_vk.texture_aniso ? VK_TRUE : VK_FALSE;
     queue.queueFamilyIndex = s_vk.queue_family;
     queue.queueCount = 1;
     queue.pQueuePriorities = &priority;
@@ -5962,7 +6052,8 @@ BruteforceRendererStartupResult bruteforce_vulkan_install(void *context)
     fprintf(stderr, "[GPU] Vulkan backend registered (RECOMP_GPU=vulkan)\n");
     fprintf(stderr, "[GPU-Vulkan] device=\"%s\" vendor=0x%04X device=0x%04X"
                     " api=%u.%u.%u driver=0x%08X queue=%u DXC=%s"
-                    " validation=%s mips=%s presentation=%s scale=%.3f\n",
+                    " validation=%s mips=%s presentation=%s scale=%.3f"
+                    " zpass=%s texture-decode=cpu anisotropy=%s\n",
             s_vk.properties.deviceName, s_vk.properties.vendorID,
             s_vk.properties.deviceID,
             VK_API_VERSION_MAJOR(s_vk.properties.apiVersion),
@@ -5971,7 +6062,9 @@ BruteforceRendererStartupResult bruteforce_vulkan_install(void *context)
             s_vk.properties.driverVersion, s_vk.queue_family,
             BRUTEFORCE_VULKAN_DXC_ID, s_vk.validation ? "on" : "off",
             s_vk.texture_mips ? "on" : "off",
-            s_vk.native_present ? "native" : "cpu", gpu_scale_value());
+            s_vk.native_present ? "native" : "cpu", gpu_scale_value(),
+            s_vk.zpass_async ? "async" : "sync",
+            s_vk.texture_aniso ? "8x" : "off");
     if (gpu_scale_native() && !gpu_scale_fixed_output(NULL, NULL) &&
         !s_vk.present_registered)
         fprintf(stderr, "[GPU-SCALE] Vulkan native scale follows the"
@@ -5981,6 +6074,9 @@ BruteforceRendererStartupResult bruteforce_vulkan_install(void *context)
         fprintf(stderr, "[GPU-MIPS] Vulkan guest mip chains enabled;"
                         " linear textures and render-target aliases remain"
                         " level 0\n");
+    if (s_vk.texture_aniso)
+        fprintf(stderr, "[GPU-MIPS] Vulkan 8x anisotropic filtering enabled for"
+                        " eligible mipped samplers\n");
     if (s_vk.zpass_async)
         fprintf(stderr, "[GPU-Vulkan] ordered asynchronous visibility reports"
                         " enabled (RECOMP_GPU_ZPASS=async)\n");
@@ -6013,6 +6109,11 @@ int bruteforce_vulkan_test_installed(void)
 long bruteforce_vulkan_test_validation_errors(void)
 {
     return InterlockedCompareExchange(&s_vk.validation_errors, 0, 0);
+}
+
+int bruteforce_vulkan_test_texture_aniso(void)
+{
+    return s_vk.texture_aniso;
 }
 
 void bruteforce_vulkan_test_clear(const Nv2aSurface *surface,

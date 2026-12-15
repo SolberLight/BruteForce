@@ -1014,6 +1014,90 @@ moved. Open items for F6 and F7 are listed in NEXTSTEPS.
    itself. Until then the renderer remains an upstream-quality downstream
    exemplar.
 
+## F-V. Vulkan as a first-class renderer choice
+
+1. **F-V1: Confirm the option matrix (done 2026-12-14; synthetic, no
+   retail run).** `bruteforce_vulkan_install` now checks the D3D11-path
+   options before loading Vulkan. `RECOMP_GPU_TEX_DECODE`,
+   `RECOMP_GPU_ANISO`, `RECOMP_GPU_DEPTH_TEXTURE` and
+   `RECOMP_GPU_STENCIL_ALIAS` set to `1` stop startup at stage `options`
+   with a readable reason. `RECOMP_GPU_PSCACHE` and
+   `RECOMP_GPU_DIRECT_PRESENT` are validated and ignored with one log line.
+   An unknown `RECOMP_GPU_ZPASS` value fails closed. `fsr1` keeps its logged
+   linear fallback until F-V3. The startup line adds `zpass=`,
+   `texture-decode=cpu` and `anisotropy=off`. New probes in
+   [vulkan_test.c](../tests/vulkan_test.c) pin every class without a device,
+   and the successful startup runs with launcher-shaped values. The
+   confirmed matrix is in
+   [RENDERING](RENDERING.md#vulkan-option-support).
+   Validation: the fixture passed without validation on the RTX 5070 on
+   2026-12-14, including the scaled and native children. With
+   `RECOMP_VULKAN_VALIDATION=1`, both this change and the unchanged
+   baseline fail on that machine. The Vulkan loader reports a stale
+   implicit-layer registration (a missing Epic Online Services overlay
+   manifest) through the debug messenger, and the fixture counts it as a
+   validation error; see
+   [DEVELOPMENT](DEVELOPMENT.md#tests). The clean run followed the same
+   day. With `VK_IMPLICIT_LAYER_PATH` pointing at an empty folder, the
+   loader skips implicit layers, and the whole fixture passed with
+   validation on the RTX 5070 and the Radeon iGPU. That run was on the F-V3
+   step 1 tree below, with synchronization validation as well.
+2. **F-V3 step 1: Vulkan presentation filters (done 2026-12-14; synthetic,
+   no retail run).** The Vulkan presenter now draws each frame as D3D11
+   would. A native frame at a requested render scale gets the resolve's
+   choice: exact copy, box when reducing, otherwise Catmull-Rom or
+   `RECOMP_GPU_UPSCALE=fsr1`. Every other frame gets
+   `RECOMP_PRESENT_FILTER` (`linear`, `point`, or `fsr1` where enlarged),
+   with `RECOMP_PRESENT_FSR_SHARPNESS`. New
+   [vulkan_present.hlsl](../src/gpu/vulkan_present.hlsl) ports the box and
+   Catmull-Rom passes and includes the unmodified FSR 1 headers;
+   `compile_vulkan_shaders.py` compiles it with `-HV 2018` and refuses
+   modified headers. The passes render into picture-sized images (an
+   A2B10G10R10 EASU intermediate) and a 1:1 blit places the result in the
+   swap chain. Startup no longer logs a fallback for `fsr1` when the Vulkan
+   presenter is on. The design is in
+   [RENDERING](RENDERING.md#vulkan-presentation-filters).
+   - *Fixes found on the way.* A missing `<math.h>` made `FsrRcasCon`
+     store a zero sharpness. Two presenter synchronization defects predate
+     this step: a clear and blit of the swap-chain image without a barrier,
+     which left black blocks on the AMD iGPU, and an acquire layout
+     transition that did not wait for the acquire semaphore.
+   - *Tests.* The fixture checks the filter choice for every case,
+     including invalid sharpness and upscale values. It compares FSR 1 at
+     2.5x, 3.125x and 6.25x, Catmull-Rom at 2.5x, box at 0.625x and a 1:1
+     copy against the production D3D11 passes on WARP, to within 2/255
+     with 1 channel in 2,000 allowed up to 8/255. Injected failures cover
+     a filter image (presentation stops before acquiring) and the filter
+     resources (initialization fails and the provider is not left active).
+     New Python tests cover the compiler's header check and flags.
+   - *Validation.* Passed on the RTX 5070 and the Radeon iGPU with core and
+     synchronization validation, scaled and native children included, and
+     without validation. The production executable builds. Results are in
+     [FINDINGS](FINDINGS.md#2026-12-14-vulkan-presentation-filters-against-d3d11).
+     Retail review is part of F-V2's run.
+3. **F-V3 step 2: Vulkan anisotropic filtering (done 2026-12-14; synthetic,
+   no retail run).** `RECOMP_GPU_ANISO=1` no longer fails closed on
+   Vulkan. With `RECOMP_GPU_MIPS=1`, eligible samplers (linear
+   minification and magnification with a usable mip range) get 8x
+   anisotropy, capped at `maxSamplerAnisotropy`. The shared filter state
+   now makes the mip mode linear for those samplers, matching
+   `D3D11_FILTER_ANISOTROPIC`; D3D11 output is unchanged. Startup requires
+   the `samplerAnisotropy` feature only when the option is active. Without
+   mips the option is inactive and logged, as on D3D11. When no device is
+   suitable, the startup reason now names the last rejection, such as the
+   missing feature, instead of a fixed list. The startup line reports
+   `anisotropy=8x` or `off`.
+   - *Tests.* A new probe draws a 32x32 chain (level 0 red, level 1 green,
+     the rest blue) on an 8x32 target, so each pixel covers four texels
+     across and one down. Without anisotropy the centre samples level 2
+     (blue); with it, level 0 (red). The fixture also checks the option
+     is inactive without mips and rejects invalid values. A D3D11 mip-test
+     case pins the linear mip mode in the shared filter state.
+   - *Validation.* The Vulkan fixture passed on the RTX 5070 and the
+     Radeon iGPU with core and synchronization validation; both drivers
+     returned exact red (`0xFFFF0000`) and blue (`0xFF0000FF`) centres. The
+     D3D11 mip tests passed.
+
 ## G. Asset formats
 
 - G1 (done 2026-11-23): traced the game's BXML reader (`0x254860`,

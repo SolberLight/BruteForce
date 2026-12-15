@@ -12,6 +12,7 @@ void bruteforce_vulkan_shutdown(void);
 
 int bruteforce_vulkan_test_installed(void);
 long bruteforce_vulkan_test_validation_errors(void);
+int bruteforce_vulkan_test_texture_aniso(void);
 void bruteforce_vulkan_test_clear(const Nv2aSurface *surface,
                                   const Nv2aRenderState *state, uint32_t flags,
                                   uint32_t color, uint32_t zstencil);

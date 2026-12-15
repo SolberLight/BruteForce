@@ -465,8 +465,9 @@ at its initial value, matching D3D11 without its shared presenter.
 Visibility queries record a per-query divisor of the guest AA factor times
 the physical-to-logical area ratio, so counts remain guest-screen pixels.
 Native presentation receives the physical image unchanged through the
-existing completed-image queue; the provider's fitted blit performs the final
-scaling. The validation-enabled NVIDIA and AMD fixture runs a scale-2 child
+existing completed-image queue. The provider draws the final picture with
+the D3D11 resolve's filter choice: box, Catmull-Rom or FSR 1; see
+[Vulkan presentation filters](#vulkan-presentation-filters). The validation-enabled NVIDIA and AMD fixture runs a scale-2 child
 process covering clears, exact half-surface coverage, sub-guest-pixel
 coverage, CPU-written seeding, window clipping, normalized visibility,
 physical depth testing, full and subregion aliases, clear rectangles and the
@@ -593,7 +594,8 @@ D3D11 paths are unchanged.
 The default-off downstream Vulkan provider now implements that split behind
 `RECOMP_VULKAN_PRESENT=1`. The host service creates the window while the
 provider owns its Win32 Vulkan surface, swap chain, acquisition, resize,
-aspect-fitted final blit, VSync mode and presentation. The backend and
+the aspect-fitted final picture and its filter, VSync mode and
+presentation. The backend and
 provider share the selected instance, device, graphics queue and queue
 family; one lock supplies Vulkan's required external queue synchronization.
 The backend copies the finished color image during flip readback and still
@@ -618,6 +620,60 @@ coalesced, forced or stale source drops. The existing 300-flip backend
 diagnostic also counts native-source publication suppressed for pending clean
 guest uploads. These counters attribute the early movie route without
 changing synchronization or requiring continuous capture.
+
+#### Vulkan presentation filters
+
+Implemented 2026-12-14 (NEXTSTEPS F-V3 step 1). On D3D11 two places scale a
+frame. The backend's resolve draws a frame rendered at a requested render
+scale into a shared frame of the output picture's size. The framework
+presenter then stretches every other frame: CPU, pinned and PVIDEO frames,
+and GPU frames at scale 1. The Vulkan provider does both jobs in one place,
+so it makes the same choice per frame:
+
+| Frame | Picture vs. frame | Filter |
+| --- | --- | --- |
+| Native, render scale requested | Equal | Exact copy |
+| Native, render scale requested | Larger on either axis | Box downsample |
+| Native, render scale requested | Smaller on both axes | Catmull-Rom, or FSR 1 with `RECOMP_GPU_UPSCALE=fsr1` (`RECOMP_GPU_FSR_SHARPNESS`) |
+| CPU, or native at scale 1 | Any | `RECOMP_PRESENT_FILTER`: `linear` or `point` blit; `fsr1` only where the frame is enlarged and not reduced on either axis (`RECOMP_PRESENT_FSR_SHARPNESS`), otherwise linear |
+
+The box and Catmull-Rom passes are SPIR-V ports of the D3D11 resolve's
+passes, in [vulkan_present.hlsl](../src/gpu/vulkan_present.hlsl). EASU and
+RCAS include the same unmodified FSR 1 headers through the same 32-bit
+callbacks; `compile_vulkan_shaders.py` compiles them with DXC's `-HV 2018`
+and refuses modified headers. Each pass draws a full-screen triangle with
+dynamic rendering into a picture-sized image: B8G8R8A8 for the output, and
+the A2B10G10R10 EASU intermediate that matches D3D11's R10G10B10A2. A 1:1
+blit then places the output in the cleared swap-chain image, so the swap
+chain keeps transfer-only usage. Before the change the provider drew every
+frame with a linear or point blit, so scaled native frames were drawn linear
+where D3D11 uses Catmull-Rom or box.
+
+The filter's pipelines, sampler and descriptor sets are made when the
+provider initializes; a failure fails initialization. The picture-sized
+images are made before a swap-chain image is acquired, and when the
+swap chain is recreated. An allocation failure stops presentation as other
+presentation allocations do, with nothing acquired. Nothing falls back to
+another filter silently. An empty picture skips the frame, as a minimized
+window does. Each present still waits for its fence, so the images and
+descriptor sets are reused without further synchronization.
+
+Two synchronization defects in the presenter's existing transfer path were
+fixed with this work. They predate the filters and affected every Vulkan
+presentation:
+
+- The swap-chain image was cleared and then blitted with no barrier between
+  the two transfer writes. The AMD Radeon iGPU overlapped them and left
+  cleared blocks across the picture; NVIDIA happened to serialize them. The
+  earlier flat-colour fixture checked only the centre pixel, which hid it.
+- The swap-chain image's first layout transition used `TOP_OF_PIPE` or
+  `BOTTOM_OF_PIPE` as its source stage, so it was not ordered after the
+  acquire semaphore's `TRANSFER` wait. Synchronization validation reported
+  a write-after-read hazard; the source stage is now `TRANSFER`.
+
+Both GPUs now pass the fixture with core and synchronization validation.
+The comparison with D3D11 and its tolerance are in
+[FINDINGS](FINDINGS.md#2026-12-14-vulkan-presentation-filters-against-d3d11).
 
 The provider lifecycle/CPU-fallback seam and its downstream Vulkan
 image/synchronization implementation are complete for the synthetic
@@ -897,7 +953,8 @@ vendored headers embedded in the binary, only when FSR is selected (about 60
 ms once, on WARP and on an RTX 5070). They are created with the scaled
 resolve resources. If either fails, both are released and the configuration
 is not committed. The CPU reference path and guest readback are
-unaffected. Vulkan validates the options but keeps its own filter.
+unaffected. The Vulkan presenter draws the same passes from SPIR-V; see
+[Vulkan presentation filters](#vulkan-presentation-filters).
 
 For review, `upscale_diag_d3d11.c` can bracket the resolve with timestamp
 queries (`RECOMP_GPU_UPSCALE_TIMING=1`) and read them in later frames
@@ -1158,10 +1215,13 @@ evidence, but differs from xemu v0.8.139's raw-integer clamp handling and is
 not yet validated against NV2A hardware. See
 [FINDINGS](./FINDINGS.md#experimental-mipmap-sampling-synthetic-evidence-2026-11-11).
 
-`RECOMP_GPU_ANISO=1` is a separate, default-off D3D11-only 8x enhancement,
+`RECOMP_GPU_ANISO=1` is a separate, default-off D3D11/Vulkan 8x enhancement,
 active only when mips are enabled and both spatial filters are linear with a
-usable mip range. D3D11 anisotropy can also change the underlying mip
-filtering. Full effective D3D11 sampler descriptors, including LOD clamps and
+usable mip range. `D3D11_FILTER_ANISOTROPIC` also filters between mips
+linearly; the shared filter state makes Vulkan's separate mip mode linear in
+that case too, so a nearest-mip title filter becomes linear on both. Vulkan
+requires the `samplerAnisotropy` device feature only when the option is
+active, and caps the ratio at the device's `maxSamplerAnisotropy`. Full effective D3D11 sampler descriptors, including LOD clamps and
 bias, key its sampler cache; Vulkan currently creates bounded transient
 samplers per draw. The CPU reference still samples level zero, so enabled
 mips and anisotropy are intentional image differences, not proof of G4
@@ -1419,8 +1479,9 @@ deferred; the smokes are not performance evidence and all switches remain
 default-off.
 
 Window size and fullscreen determine native mode's output picture. The
-point/linear display filter applies to the CPU route and scale-1 fallback;
-the scaled GPU final pass owns its reconstruction. None of these controls
+point/linear/FSR 1 display filter applies to the CPU route and scale-1
+frames; the scaled GPU final pass owns its reconstruction, on D3D11 and on
+Vulkan alike. None of these controls
 adds widescreen or unlocks the title's frame rate. Presentation VSync and
 the optional guest flip-pacing mechanism are distinct. See
 [USER_GUIDE.md](./USER_GUIDE.md#launcher) for current controls and
@@ -1439,13 +1500,53 @@ setting-to-environment mapping.
 | Renderer | D3D11 hardware | The launcher and graphical `build.py` runs select D3D11 unless `RECOMP_GPU` explicitly selects `vulkan`, `cpu` or `null`. Vulkan is a non-default bring-up path with CPU-transformed extended draws; CPU remains the correctness reference, and `null` is a probe. `RECOMP_D3D11_WARP=1` selects the D3D11 software device. |
 | Internal resolution | 2160p (`RECOMP_GPU_SCALE=4.5`) | Native, 1440p, 1080p, 720p and 480p guest are available for D3D11. The CPU renderer remains at guest resolution. The executable without a launcher, and the benchmarks, keep scale 1. |
 | Vertex programs / texture decoding | GPU / GPU where supported | CPU fallbacks remain; `RECOMP_GPU_VSH=0` and `RECOMP_GPU_TEX_DECODE=0` are comparison switches. |
-| Guest mipmaps / anisotropy | On / off | The Graphics tab's one choice sets `RECOMP_GPU_MIPS=1` (supported supplied chains on D3D11 and Vulkan) and optionally `RECOMP_GPU_ANISO=1` (eligible D3D11 samplers). The executable without a launcher, and the benchmarks, keep both off. |
+| Guest mipmaps / anisotropy | On / off | The Graphics tab's one choice sets `RECOMP_GPU_MIPS=1` (supported supplied chains on D3D11 and Vulkan) and optionally `RECOMP_GPU_ANISO=1` (eligible samplers on D3D11 and Vulkan). The executable without a launcher, and the benchmarks, keep both off. |
 | Visibility | Asynchronous | The executable without a launcher stays synchronous; `RECOMP_GPU_ZPASS=sync` is the comparison path. |
 | Clean readback elision | Off | `RECOMP_GPU_SKIP_CLEAN_READBACK=1` is an environment-only experiment; dirty and diagnostic frames retain readback. |
 | Persistent pixel-shader cache | On | The executable without a launcher leaves it off; `RECOMP_GPU_PSCACHE=0` disables it. |
 | Window clip / near plane | Off / HUD-safe | HUD-safe retains non-additive UI and clips zero-depth additive draws. Legacy/inherit and full screen-zero remain comparison modes. Face culling is off unless separately enabled. |
 | Depth alias / stencil alias / shared presentation | Off / off / on (automatic at 4K) | Scaled modes reject both alias options and enable shared presentation automatically; at 480p shared presentation is off unless chosen. |
 | Window / upscaling / VSync | Windowed / 2x smooth / on | Display size is separate from a fixed internal-resolution preset; native mode follows its 4:3 picture. Upscaling sets the presenter filter and the D3D11 resolve's upscale together; FSR 1 (sharpening 0.2) is the experimental option. |
+
+### Vulkan option support
+
+Confirmed 2026-12-14 (F-V1) by startup-only probes in
+[vulkan_test.c](../tests/vulkan_test.c), which reach the options check
+before the Vulkan loader and so run without a device. The launchers do not
+offer Vulkan yet; F-V4 will disable the unsupported options for it. Each
+option the D3D11 path reads falls into one of four classes:
+
+- **Works:** honoured by the Vulkan backend.
+- **Fallback:** accepted and drawn another way, with a log line. Since F-V3
+  step 1, only `RECOMP_GPU_UPSCALE=fsr1` without the Vulkan presenter is in
+  this class.
+- **Fails closed:** `1` stops startup at stage `options` with
+  `INVALID_CONFIGURATION`, a readable reason and no fallback; `0` or unset
+  is accepted.
+- **Ignored:** has no Vulkan meaning; the value is validated, and `1`
+  logs one `[GPU-Vulkan] ... is ignored` line.
+
+| Variable | Vulkan class | Behaviour and pinning test |
+| --- | --- | --- |
+| `RECOMP_GPU_SCALE`, `RECOMP_GPU_OUTPUT` | Works | Fixed and native scales; native follows the window only with `RECOMP_VULKAN_PRESENT=1`. Scaled and native child fixtures; invalid values fail closed. |
+| `RECOMP_GPU_UPSCALE`, `RECOMP_GPU_FSR_SHARPNESS` | Works with `RECOMP_VULKAN_PRESENT=1`; otherwise Fallback | The presenter draws scaled native frames with Catmull-Rom or FSR 1, box when reducing (F-V3, 2026-12-14). Without the Vulkan presenter, readback hands guest-sized frames to the framework presenter, and `fsr1` logs that it does not apply. Invalid filters and sharpness fail closed. Filter-choice and WARP comparison fixtures. |
+| `RECOMP_PRESENT_FILTER`, `RECOMP_PRESENT_FSR_SHARPNESS` | Works | Vulkan WSI draws `linear`, `point` and `fsr1` (enlarged frames only), as the D3D11 presenter does. An invalid sharpness fails closed here, where the D3D11 presenter logs it and uses 0.2. Pinned by the presenter's production parser and the filter fixtures. |
+| `RECOMP_PRESENT_VSYNC` | Works | FIFO, or mailbox/immediate; invalid values fail. |
+| `RECOMP_GPU_VSH` | Works | The framework gathers inputs for both backends; constant-writing programs stay on the CPU. Gathered-VSH draw and readback fixtures. |
+| `RECOMP_WINDOW_CLIP` | Works | The backend advertises `NV2A_BACKEND_CAP_WINDOW_CLIP`; window-clip fixtures cover base, extended and GPU-VSH draws. |
+| `RECOMP_GPU_ZPASS` | Works | `sync` or `async`; any other value fails closed on Vulkan (D3D11 still treats it as `sync`). Async visibility fixture. |
+| `RECOMP_GPU_MIPS` | Works | Supplied chains; linear textures and render-target aliases stay at level 0. |
+| `RECOMP_GPU_ANISO` | Works with `RECOMP_GPU_MIPS=1`; otherwise inactive | 8x on eligible mipped samplers, with linear mip filtering as on D3D11 (F-V3, 2026-12-14). Startup then requires `samplerAnisotropy`, and a device without it is rejected with that reason. Alone, it logs that it is inactive. Oblique mip-probe fixture; invalid values fail closed. |
+| `RECOMP_GPU_TEX_DECODE` | Fails closed | Vulkan decodes textures on the CPU, which unset or `0` describes. |
+| `RECOMP_GPU_DEPTH_TEXTURE`, `RECOMP_GPU_STENCIL_ALIAS` | Fails closed | Experimental and D3D11-only. |
+| `RECOMP_GPU_PSCACHE` | Ignored | Shaders are SPIR-V compiled at build time; there is no `VkPipelineCache` persistence. |
+| `RECOMP_GPU_DIRECT_PRESENT` | Ignored | `RECOMP_VULKAN_PRESENT` selects Vulkan presentation. |
+
+The successful fixture startup runs with the values a launcher sends for
+options that are off or don't apply on Vulkan (`fsr1`, `0` for the
+fails-closed options, and `1` for the ignored ones). The startup line now
+reports `zpass=`, `texture-decode=cpu` and `anisotropy=` (`off` or `8x`)
+alongside the device, mips, presentation and scale.
 
 The launcher starts the tutorial configuration. To compare the renderers
 from the command line after building, set `RECOMP_GPU` to `cpu`, `d3d11` or

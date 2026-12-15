@@ -14,6 +14,7 @@
 #include "video/gpu_present.h"
 #include "video/present_provider.h"
 #include "gpu/render_scale.h"
+#include "vulkan_filter_reference.h"
 
 typedef void (*recomp_func_t)(void);
 recomp_func_t recomp_lookup(uint32_t va) { (void)va; return NULL; }
@@ -719,6 +720,90 @@ static int run_render_test(void)
           "300 draws use two full batches and one readback batch");
     CHECK(max_batch_operations == 128,
           "bounded command batch reaches but does not exceed 128 operations");
+    return 1;
+}
+
+/*
+ * F-V3: anisotropic filtering. A 32x32 mip chain whose level 0 is red, level
+ * 1 green and the rest blue is drawn onto an 8x32 surface, so one pixel
+ * covers four texels across and one down. Isotropic trilinear filtering
+ * selects LOD 2 (blue); 8x anisotropy samples along the long axis at about
+ * LOD 0 (red). Drivers approximate the footprint, so only the dominant
+ * channel at the centre is checked.
+ */
+static int run_aniso_probe_test(int expect_aniso)
+{
+    enum { SIZE = 32, LEVELS = 6, TARGET_W = 8, TARGET_H = 32 };
+    const uint32_t color_va = XBOX_CONTIG_BASE + 0x78000;
+    const uint32_t texture_va = XBOX_CONTIG_BASE + 0x79000;
+    Nv2aSurface surface;
+    Nv2aRenderState state = default_state();
+    Nv2aVertex quad[6];
+    Nv2aTexture texture;
+    Nv2aBatch batch;
+    uint32_t *pixels =
+        (uint32_t *)((uintptr_t)color_va + xbox_GetMemoryOffset());
+    uint32_t *texels =
+        (uint32_t *)((uintptr_t)texture_va + xbox_GetMemoryOffset());
+    uint32_t centre, red, blue;
+    unsigned level, size, i, offset = 0;
+
+    for (level = 0, size = SIZE; level < LEVELS; ++level, size /= 2) {
+        uint32_t color = level == 0 ? 0xFFFF0000u
+                       : level == 1 ? 0xFF00FF00u : 0xFF0000FFu;
+        for (i = 0; i < size * size; ++i)
+            texels[offset + i] = color;
+        offset += size * size;
+    }
+    memset(&texture, 0, sizeof texture);
+    texture.offset = texture_va;
+    texture.width = texture.height = SIZE;
+    texture.color = 0x06;
+    texture.addr_u = texture.addr_v = 3;
+    texture.levels = LEVELS;
+    /* Linear magnification, linear minification with linear mip filtering. */
+    texture.filter = (6u << 16) | (2u << 24);
+    memset(&surface, 0, sizeof surface);
+    surface.color_va = color_va;
+    surface.width = TARGET_W;
+    surface.height = TARGET_H;
+    surface.pitch = TARGET_W * 4;
+    surface.bytes_per_pixel = 4;
+    surface.aa_sx = surface.aa_sy = 1;
+    memset(quad, 0, sizeof quad);
+    quad[0].x = 0.0f;      quad[0].y = 0.0f;      quad[0].u = 0.0f;  quad[0].v = 0.0f;
+    quad[1].x = TARGET_W;  quad[1].y = 0.0f;      quad[1].u = SIZE;  quad[1].v = 0.0f;
+    quad[2].x = 0.0f;      quad[2].y = TARGET_H;  quad[2].u = 0.0f;  quad[2].v = SIZE;
+    quad[3] = quad[1];
+    quad[4].x = TARGET_W;  quad[4].y = TARGET_H;  quad[4].u = SIZE;  quad[4].v = SIZE;
+    quad[5] = quad[2];
+    for (i = 0; i < 6; ++i) {
+        quad[i].rhw = 1.0f;
+        quad[i].diffuse = 0xFFFFFFFF;
+    }
+    memset(&batch, 0, sizeof batch);
+    batch.vertices = quad;
+    batch.count = 6;
+    batch.state = &state;
+    batch.texture = &texture;
+    /* CONTROL0: LOD clamps 0.0 to 5.0 in 4.8 fixed point. */
+    nv2a_pb_exec_method(0, 0x1B0C, (0u << 18) | (0x500u << 6));
+    bruteforce_vulkan_test_clear(&surface, &state, 0xF0, 0xFF000000, 0);
+    bruteforce_vulkan_test_draw(&surface, &batch);
+    nv2a_pb_exec_method(0, 0x1B0C, 0);
+    CHECK(bruteforce_vulkan_test_readback(color_va),
+          "read back the anisotropy probe");
+    centre = pixels[(TARGET_H / 2) * TARGET_W + TARGET_W / 2];
+    red = (centre >> 16) & 0xFFu;
+    blue = centre & 0xFFu;
+    printf("Vulkan anisotropy probe (%s): centre 0x%08X\n",
+           expect_aniso ? "8x" : "off", centre);
+    if (expect_aniso)
+        CHECK(red > blue,
+              "8x anisotropy samples the oblique footprint near level 0");
+    else
+        CHECK(blue > red,
+              "isotropic trilinear filtering samples the oblique footprint at level 2");
     return 1;
 }
 
@@ -1582,6 +1667,401 @@ static int run_native_tests(const char *xbe_path)
     return 1;
 }
 
+/* F-V1: each option the Direct3D 11 backend reads either works on Vulkan,
+ * fails startup when requested, or is validated and ignored with a log
+ * line. These probes stop before the loader, so they need no device. */
+static int expect_invalid_option(const char *name, const char *value)
+{
+    BruteforceRendererStartupResult result;
+    int ok;
+    if (_putenv_s(name, value) != 0) {
+        fprintf(stderr, "FAIL: set %s=%s\n", name, value);
+        return 0;
+    }
+    result = bruteforce_vulkan_install(NULL);
+    ok = result.status == BRUTEFORCE_RENDERER_STARTUP_INVALID_CONFIGURATION &&
+         strcmp(result.stage, "options") == 0 &&
+         strstr(result.reason, name) != NULL &&
+         !bruteforce_vulkan_test_installed();
+    if (!ok)
+        fprintf(stderr, "FAIL: %s=%s should stop Vulkan startup at options;"
+                        " got status %d at %s: %s\n",
+                name, value, (int)result.status, result.stage, result.reason);
+    _putenv_s(name, "");
+    return ok;
+}
+
+static int run_option_matrix_tests(void)
+{
+    static const char *const unsupported[] = {
+        "RECOMP_GPU_TEX_DECODE",
+        "RECOMP_GPU_DEPTH_TEXTURE", "RECOMP_GPU_STENCIL_ALIAS",
+    };
+    static const char *const inapplicable[] = {
+        "RECOMP_GPU_PSCACHE", "RECOMP_GPU_DIRECT_PRESENT",
+    };
+    size_t i;
+    for (i = 0; i < sizeof unsupported / sizeof unsupported[0]; i++) {
+        CHECK(expect_invalid_option(unsupported[i], "1"),
+              "an unsupported Vulkan option fails closed when requested");
+        CHECK(expect_invalid_option(unsupported[i], "invalid"),
+              "an unsupported Vulkan option still rejects invalid values");
+    }
+    for (i = 0; i < sizeof inapplicable / sizeof inapplicable[0]; i++)
+        CHECK(expect_invalid_option(inapplicable[i], "invalid"),
+              "an inapplicable Vulkan option rejects invalid values");
+    CHECK(expect_invalid_option("RECOMP_GPU_ANISO", "invalid"),
+          "an invalid anisotropy value fails before Vulkan startup");
+    CHECK(expect_invalid_option("RECOMP_GPU_ZPASS", "fast"),
+          "an unknown visibility mode fails before Vulkan startup");
+    return 1;
+}
+
+/* With set, the values a launcher sends for options that are off or do not
+ * apply on Vulkan, which the successful startup must accept; otherwise
+ * clear them. */
+static int set_launcher_option_values(int set)
+{
+    const char *off = set ? "0" : "";
+    const char *on = set ? "1" : "";
+    /* fsr1 is accepted and drawn with the existing filter until F-V3. */
+    return _putenv_s("RECOMP_GPU_UPSCALE", set ? "fsr1" : "") == 0 &&
+           _putenv_s("RECOMP_GPU_TEX_DECODE", off) == 0 &&
+           _putenv_s("RECOMP_GPU_ANISO", off) == 0 &&
+           _putenv_s("RECOMP_GPU_DEPTH_TEXTURE", off) == 0 &&
+           _putenv_s("RECOMP_GPU_STENCIL_ALIAS", off) == 0 &&
+           _putenv_s("RECOMP_GPU_PSCACHE", on) == 0 &&
+           _putenv_s("RECOMP_GPU_DIRECT_PRESENT", on) == 0;
+}
+
+/*
+ * F-V3: the presenter's filter choice, and its box, Catmull-Rom and FSR 1
+ * passes against the D3D11 resolve's passes on WARP, on one synthetic image
+ * with ramps, hard diagonal edges, a one-pixel checkerboard and a line.
+ */
+#define FILTER_SOURCE_WIDTH 64
+#define FILTER_SOURCE_HEIGHT 48
+/*
+ * Accepted difference against WARP, in 8-bit steps. EASU's edge direction
+ * and RCAS's limits compare floats, and WARP rounds differently from GPUs,
+ * so a few edge channels may flip: at most 1 in FILTER_OUTLIER_RATIO
+ * channels may exceed FILTER_TOLERANCE, and none FILTER_OUTLIER_LIMIT.
+ * Against D3D11 on the same NVIDIA GPU every channel was within 1.
+ */
+#define FILTER_TOLERANCE 2
+#define FILTER_OUTLIER_LIMIT 8
+#define FILTER_OUTLIER_RATIO 2000
+
+static uint32_t filter_pattern(uint32_t x, uint32_t y)
+{
+    uint32_t r = x * 255 / (FILTER_SOURCE_WIDTH - 1);
+    uint32_t g = y * 255 / (FILTER_SOURCE_HEIGHT - 1);
+    uint32_t b = (x + 2 * y) % 23 < 11 ? 0xE0 : 0x20;
+    if (x >= 40 && x < 56 && y >= 8 && y < 24)
+        r = g = b = ((x ^ y) & 1) ? 0xFF : 0x00;
+    if (y == 36)
+        r = g = b = 0xFF;
+    return 0xFF000000u | r << 16 | g << 8 | b;
+}
+
+static int check_filter_choices(void)
+{
+    float sharpness;
+    CHECK(_putenv_s("RECOMP_PRESENT_FILTER", "fsr1") == 0 &&
+          _putenv_s("RECOMP_PRESENT_FSR_SHARPNESS", "1.5") == 0 &&
+          _putenv_s("RECOMP_GPU_UPSCALE", "fsr1") == 0 &&
+          _putenv_s("RECOMP_GPU_FSR_SHARPNESS", "0.5") == 0 &&
+          bruteforce_vulkan_present_test_parse_options(),
+          "select FSR 1 for both presentation filters");
+    CHECK(bruteforce_vulkan_present_test_choose_filter(1, 64, 48, 64, 48, NULL) ==
+              BRUTEFORCE_VULKAN_PRESENT_FILTER_COPY,
+          "an equal-size scaled source is copied");
+    CHECK(bruteforce_vulkan_present_test_choose_filter(1, 64, 48, 63, 96, NULL) ==
+              BRUTEFORCE_VULKAN_PRESENT_FILTER_BOX &&
+          bruteforce_vulkan_present_test_choose_filter(1, 64, 48, 128, 47, NULL) ==
+              BRUTEFORCE_VULKAN_PRESENT_FILTER_BOX,
+          "a scaled source larger on either axis is box-filtered");
+    CHECK(bruteforce_vulkan_present_test_choose_filter(
+              1, 64, 48, 64, 49, &sharpness) ==
+              BRUTEFORCE_VULKAN_PRESENT_FILTER_FSR1 && sharpness == 0.5f,
+          "an enlarged scaled source takes RECOMP_GPU_UPSCALE and its sharpness");
+    CHECK(bruteforce_vulkan_present_test_choose_filter(
+              0, 64, 48, 65, 48, &sharpness) ==
+              BRUTEFORCE_VULKAN_PRESENT_FILTER_FSR1 && sharpness == 1.5f,
+          "an enlarged presenter frame takes RECOMP_PRESENT_FILTER's sharpness");
+    CHECK(bruteforce_vulkan_present_test_choose_filter(0, 64, 48, 64, 48, NULL) ==
+              BRUTEFORCE_VULKAN_PRESENT_FILTER_LINEAR &&
+          bruteforce_vulkan_present_test_choose_filter(0, 64, 48, 32, 24, NULL) ==
+              BRUTEFORCE_VULKAN_PRESENT_FILTER_LINEAR &&
+          bruteforce_vulkan_present_test_choose_filter(0, 64, 48, 128, 47, NULL) ==
+              BRUTEFORCE_VULKAN_PRESENT_FILTER_LINEAR,
+          "presenter FSR 1 draws 1:1 and reduced frames linear");
+    CHECK(_putenv_s("RECOMP_GPU_UPSCALE", "catmull") == 0 &&
+          _putenv_s("RECOMP_PRESENT_FILTER", "point") == 0 &&
+          bruteforce_vulkan_present_test_parse_options(),
+          "select Catmull-Rom and point presentation");
+    CHECK(bruteforce_vulkan_present_test_choose_filter(1, 64, 48, 128, 96, NULL) ==
+              BRUTEFORCE_VULKAN_PRESENT_FILTER_CATMULL,
+          "an enlarged scaled source takes Catmull-Rom by default");
+    CHECK(bruteforce_vulkan_present_test_choose_filter(0, 64, 48, 128, 96, NULL) ==
+              BRUTEFORCE_VULKAN_PRESENT_FILTER_POINT &&
+          bruteforce_vulkan_present_test_choose_filter(0, 64, 48, 32, 24, NULL) ==
+              BRUTEFORCE_VULKAN_PRESENT_FILTER_POINT,
+          "point presentation applies to every presenter frame");
+    CHECK(_putenv_s("RECOMP_PRESENT_FSR_SHARPNESS", "2.5") == 0 &&
+          !bruteforce_vulkan_present_test_parse_options() &&
+          _putenv_s("RECOMP_PRESENT_FSR_SHARPNESS", "sharp") == 0 &&
+          !bruteforce_vulkan_present_test_parse_options() &&
+          _putenv_s("RECOMP_PRESENT_FSR_SHARPNESS", "") == 0 &&
+          _putenv_s("RECOMP_GPU_UPSCALE", "lanczos") == 0 &&
+          !bruteforce_vulkan_present_test_parse_options(),
+          "invalid presenter sharpness and upscale filters are rejected");
+    CHECK(_putenv_s("RECOMP_GPU_UPSCALE", "") == 0 &&
+          _putenv_s("RECOMP_GPU_FSR_SHARPNESS", "") == 0, "clear upscale options");
+    return 1;
+}
+
+/* Set BRUTEFORCE_VULKAN_FILTER_DUMP to a folder to keep both pictures. */
+static void dump_filter_picture(const char *name, const char *backend,
+                                const uint32_t *pixels, uint32_t width,
+                                uint32_t height)
+{
+    const char *folder = getenv("BRUTEFORCE_VULKAN_FILTER_DUMP");
+    char path[MAX_PATH];
+    char file[96];
+    FILE *output;
+    uint32_t i;
+    size_t j;
+    if (!folder || !*folder)
+        return;
+    snprintf(file, sizeof file, "%s-%ux%u-%s.ppm", name, width, height, backend);
+    for (j = 0; file[j]; ++j)
+        if (file[j] == ' ')
+            file[j] = '_';
+    snprintf(path, sizeof path, "%s\\%s", folder, file);
+    output = fopen(path, "wb");
+    if (!output)
+        return;
+    fprintf(output, "P6\n%u %u\n255\n", width, height);
+    for (i = 0; i < width * height; ++i) {
+        unsigned char rgb[3];
+        rgb[0] = (unsigned char)(pixels[i] >> 16);
+        rgb[1] = (unsigned char)(pixels[i] >> 8);
+        rgb[2] = (unsigned char)pixels[i];
+        fwrite(rgb, 1, 3, output);
+    }
+    fclose(output);
+}
+
+/* Sizes the popup's client to exactly width x height. */
+static int size_popup(HWND window, uint32_t width, uint32_t height)
+{
+    RECT client;
+    if (!SetWindowPos(window, NULL, 0, 0, (int)width, (int)height,
+                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE))
+        return 0;
+    pump_window_messages();
+    return GetClientRect(window, &client) &&
+           (uint32_t)client.right == width && (uint32_t)client.bottom == height;
+}
+
+/*
+ * Presents the pattern into a width x height client, which the picture fills,
+ * and compares the swap chain with the D3D11 reference within the tolerance.
+ */
+static int compare_filter(HWND window, const uint32_t *pattern,
+                          uint32_t width, uint32_t height,
+                          BruteforceVulkanPresentFilter expected,
+                          enum GpuScaleBlitMode mode, float sharpness,
+                          const char *name)
+{
+    static uint32_t reference[400 * 300];
+    uint64_t before[BRUTEFORCE_VULKAN_PRESENT_FILTER_COUNT];
+    uint64_t after[BRUTEFORCE_VULKAN_PRESENT_FILTER_COUNT];
+    const uint32_t *pixels;
+    uint32_t output_width;
+    uint32_t output_height;
+    uint32_t i;
+    unsigned worst = 0;
+    unsigned differing = 0;
+    unsigned outliers = 0;
+
+    CHECK(width * height <= sizeof reference / sizeof reference[0],
+          "the reference picture fits");
+    CHECK(size_popup(window, width, height), "size the filter fixture client");
+    bruteforce_vulkan_present_test_filter_frames(before);
+    CHECK(recomp_present_provider_present(
+              pattern, FILTER_SOURCE_WIDTH, FILTER_SOURCE_HEIGHT, 0, 0) == 1,
+          "present the filter pattern");
+    bruteforce_vulkan_present_test_filter_frames(after);
+    CHECK(after[expected] == before[expected] + 1,
+          "the presenter chose the expected filter");
+    CHECK(bruteforce_vulkan_present_test_output(&pixels, &output_width,
+                                                &output_height) &&
+          output_width == width && output_height == height,
+          "read the filtered swap chain");
+    if (expected == BRUTEFORCE_VULKAN_PRESENT_FILTER_COPY) {
+        for (i = 0; i < width * height; ++i)
+            CHECK(pixels[i] == pattern[i], "a copied picture is exact");
+        printf("Vulkan presenter %s: exact\n", name);
+        return 1;
+    }
+    CHECK(vulkan_filter_reference(pattern, FILTER_SOURCE_WIDTH,
+                                  FILTER_SOURCE_HEIGHT, width, height, mode,
+                                  sharpness, reference),
+          "render the D3D11 WARP reference");
+    for (i = 0; i < width * height; ++i) {
+        unsigned shift;
+        for (shift = 0; shift < 24; shift += 8) {
+            int a = (int)((pixels[i] >> shift) & 0xFFu);
+            int b = (int)((reference[i] >> shift) & 0xFFu);
+            unsigned diff = (unsigned)(a > b ? a - b : b - a);
+            if (diff > worst)
+                worst = diff;
+            if (diff)
+                differing++;
+            if (diff > FILTER_TOLERANCE)
+                outliers++;
+        }
+    }
+    dump_filter_picture(name, "vulkan", pixels, width, height);
+    dump_filter_picture(name, "d3d11-warp", reference, width, height);
+    printf("Vulkan presenter %s %ux%u against D3D11: max %u/255,"
+           " %u of %u channels differ, %u over %u/255\n",
+           name, width, height, worst, differing, width * height * 3,
+           outliers, FILTER_TOLERANCE);
+    CHECK(worst <= FILTER_OUTLIER_LIMIT &&
+          (uint64_t)outliers * FILTER_OUTLIER_RATIO <= (uint64_t)width * height * 3,
+          "the Vulkan filter matches the D3D11 filter within tolerance");
+    return 1;
+}
+
+static int run_present_filter_test(void)
+{
+    static const char class_name[] = "BruteForceVulkanFilterFixture";
+    static uint32_t pattern[FILTER_SOURCE_WIDTH * FILTER_SOURCE_HEIGHT];
+    WNDCLASSA window_class;
+    HWND window;
+    uint32_t x;
+    uint32_t y;
+
+    for (y = 0; y < FILTER_SOURCE_HEIGHT; ++y)
+        for (x = 0; x < FILTER_SOURCE_WIDTH; ++x)
+            pattern[y * FILTER_SOURCE_WIDTH + x] = filter_pattern(x, y);
+    CHECK(check_filter_choices(), "choose presentation filters");
+    memset(&window_class, 0, sizeof window_class);
+    window_class.lpfnWndProc = vulkan_present_window_proc;
+    window_class.hInstance = GetModuleHandleA(NULL);
+    window_class.lpszClassName = class_name;
+    CHECK(RegisterClassA(&window_class) != 0, "register the filter fixture window");
+    /* Topmost: the swap chain is clipped, so pixels another window covers
+     * may be undefined when read back. */
+    window = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                             class_name, "Vulkan filter fixture",
+                             WS_POPUP, 0, 0, 160, 120, NULL, NULL,
+                             window_class.hInstance, NULL);
+    CHECK(window != NULL, "create the filter fixture window");
+    ShowWindow(window, SW_SHOWNOACTIVATE);
+    pump_window_messages();
+    CHECK(recomp_present_provider_initialize(
+              window, FILTER_SOURCE_WIDTH, FILTER_SOURCE_HEIGHT) == 1,
+          "initialize the presenter for the filter fixture");
+
+    /* The presenter's own stretch: RECOMP_PRESENT_FILTER=fsr1. */
+    CHECK(_putenv_s("RECOMP_PRESENT_FILTER", "fsr1") == 0 &&
+          bruteforce_vulkan_present_test_parse_options(),
+          "select presenter FSR 1 at the default sharpness");
+    CHECK(compare_filter(window, pattern, 160, 120,
+                         BRUTEFORCE_VULKAN_PRESENT_FILTER_FSR1,
+                         GPU_SCALE_BLIT_FSR1,
+                         GPU_UPSCALE_FSR1_DEFAULT_SHARPNESS, "FSR 1 2.5x"),
+          "compare presenter FSR 1");
+    CHECK(size_popup(window, 40, 30) &&
+          recomp_present_provider_present(
+              pattern, FILTER_SOURCE_WIDTH, FILTER_SOURCE_HEIGHT, 0, 0) == 1,
+          "present a reduced frame with presenter FSR 1 selected");
+
+    /* The resolve's choice, as for a native frame at a render scale. */
+    bruteforce_vulkan_present_test_force_scaled(1);
+    CHECK(_putenv_s("RECOMP_GPU_UPSCALE", "") == 0 &&
+          bruteforce_vulkan_present_test_parse_options(),
+          "select the default Catmull-Rom upscale");
+    CHECK(compare_filter(window, pattern, 160, 120,
+                         BRUTEFORCE_VULKAN_PRESENT_FILTER_CATMULL,
+                         GPU_SCALE_BLIT_CATMULL_ROM, 0.0f, "Catmull-Rom 2.5x"),
+          "compare Catmull-Rom");
+    CHECK(compare_filter(window, pattern, 40, 30,
+                         BRUTEFORCE_VULKAN_PRESENT_FILTER_BOX,
+                         GPU_SCALE_BLIT_BOX, 0.0f, "box 0.625x"),
+          "compare box downsampling");
+    CHECK(compare_filter(window, pattern, 64, 48,
+                         BRUTEFORCE_VULKAN_PRESENT_FILTER_COPY,
+                         GPU_SCALE_BLIT_BILINEAR, 0.0f, "copy 1x"),
+          "compare an exact copy");
+    CHECK(_putenv_s("RECOMP_GPU_UPSCALE", "fsr1") == 0 &&
+          _putenv_s("RECOMP_GPU_FSR_SHARPNESS", "1") == 0 &&
+          bruteforce_vulkan_present_test_parse_options(),
+          "select the FSR 1 upscale at one stop");
+    CHECK(compare_filter(window, pattern, 200, 150,
+                         BRUTEFORCE_VULKAN_PRESENT_FILTER_FSR1,
+                         GPU_SCALE_BLIT_FSR1, 1.0f, "FSR 1 3.125x"),
+          "compare resolve FSR 1 at a fractional scale");
+    CHECK(compare_filter(window, pattern, 400, 300,
+                         BRUTEFORCE_VULKAN_PRESENT_FILTER_FSR1,
+                         GPU_SCALE_BLIT_FSR1, 1.0f, "FSR 1 6.25x"),
+          "compare resolve FSR 1 at a large scale");
+
+    /* A filter image that cannot be made stops presentation, as other
+     * presentation allocations do; nothing falls back silently. */
+    CHECK(size_popup(window, 160, 120), "resize for the failure case");
+    bruteforce_vulkan_present_test_fail("filter-image");
+    CHECK(recomp_present_provider_present(
+              pattern, FILTER_SOURCE_WIDTH, FILTER_SOURCE_HEIGHT, 0, 0) == -1,
+          "a missing filter image stops presentation");
+    bruteforce_vulkan_present_test_force_scaled(0);
+    CHECK(_putenv_s("RECOMP_GPU_UPSCALE", "") == 0 &&
+          _putenv_s("RECOMP_GPU_FSR_SHARPNESS", "") == 0 &&
+          _putenv_s("RECOMP_PRESENT_FILTER", "") == 0,
+          "clear the filter options");
+    CHECK(bruteforce_vulkan_test_validation_errors() == 0,
+          "presentation filters reported no validation errors");
+    recomp_present_provider_shutdown();
+    CHECK(!recomp_present_provider_active(), "shut down the filter fixture");
+    vulkan_filter_reference_release();
+    DestroyWindow(window);
+    UnregisterClassA(class_name, window_class.hInstance);
+    return 1;
+}
+
+/* Filter resources are made with the presenter; a failure is fatal there. */
+static int run_present_filter_failure_test(void)
+{
+    static const char class_name[] = "BruteForceVulkanFilterFailure";
+    WNDCLASSA window_class;
+    HWND window;
+    memset(&window_class, 0, sizeof window_class);
+    window_class.lpfnWndProc = vulkan_present_window_proc;
+    window_class.hInstance = GetModuleHandleA(NULL);
+    window_class.lpszClassName = class_name;
+    CHECK(RegisterClassA(&window_class) != 0, "register the failure window");
+    window = CreateWindowExA(WS_EX_TOOLWINDOW, class_name, "Vulkan filter failure",
+                             WS_POPUP, 0, 0, 64, 48, NULL, NULL,
+                             window_class.hInstance, NULL);
+    CHECK(window != NULL, "create the failure window");
+    ShowWindow(window, SW_SHOWNOACTIVATE);
+    pump_window_messages();
+    bruteforce_vulkan_present_test_fail("filter-resources");
+    CHECK(recomp_present_provider_initialize(window, 64, 48) == -1,
+          "a filter resource failure fails presenter initialization");
+    CHECK(!recomp_present_provider_active(),
+          "a failed presenter is not left active");
+    CHECK(bruteforce_vulkan_test_validation_errors() == 0,
+          "the failed presenter reported no validation errors");
+    DestroyWindow(window);
+    UnregisterClassA(class_name, window_class.hInstance);
+    return 1;
+}
+
 static int run_tests(const char *xbe_path)
 {
     BruteforceRendererStartupResult result;
@@ -1650,6 +2130,7 @@ static int run_tests(const char *xbe_path)
           "invalid mip option does not register");
     CHECK(_putenv_s("RECOMP_GPU_MIPS", "0") == 0,
           "disable mip sampling for startup failure tests");
+    CHECK(run_option_matrix_tests(), "pin the Vulkan option matrix");
     CHECK(_putenv_s("BRUTEFORCE_VULKAN_TEST_FAIL", "loader") == 0,
           "set failure injection");
     result = bruteforce_vulkan_install(NULL);
@@ -1682,6 +2163,8 @@ static int run_tests(const char *xbe_path)
           "enable FIFO Vulkan presentation");
     CHECK(_putenv_s("RECOMP_PRESENT_FILTER", "point") == 0,
           "enable point-filtered Vulkan presentation");
+    CHECK(set_launcher_option_values(1),
+          "send the launcher values for options Vulkan leaves off or ignores");
     result = bruteforce_vulkan_install(NULL);
     if (result.status == BRUTEFORCE_RENDERER_STARTUP_UNAVAILABLE) {
         fprintf(stderr, "SKIP: Vulkan unavailable at %s: %s\n",
@@ -1692,11 +2175,16 @@ static int run_tests(const char *xbe_path)
     CHECK(result.status == BRUTEFORCE_RENDERER_STARTUP_SUCCESS, result.reason);
     CHECK(bruteforce_vulkan_test_installed(), "successful startup registers");
     CHECK(run_render_test(), "run Vulkan rendering fixture");
+    CHECK(!bruteforce_vulkan_test_texture_aniso(),
+          "RECOMP_GPU_ANISO=0 leaves anisotropy off");
+    CHECK(run_aniso_probe_test(0), "run the isotropic mip probe");
     CHECK(run_presentation_test(), "run Vulkan presentation fixture");
     CHECK(bruteforce_vulkan_test_validation_errors() == 0,
           "Vulkan validation reported no errors");
     bruteforce_vulkan_shutdown();
     CHECK(!bruteforce_vulkan_test_installed(), "shutdown removes registration");
+    CHECK(set_launcher_option_values(0),
+          "clear the launcher values for options Vulkan leaves off or ignores");
     CHECK(_putenv_s("RECOMP_VULKAN_PRESENT", "") == 0,
           "disable Vulkan presentation provider");
     CHECK(_putenv_s("RECOMP_PRESENT_VSYNC", "") == 0,
@@ -1716,6 +2204,42 @@ static int run_tests(const char *xbe_path)
     bruteforce_vulkan_shutdown();
     CHECK(_putenv_s("RECOMP_GPU_ZPASS", "") == 0,
           "clear asynchronous Vulkan visibility reports");
+    CHECK(_putenv_s("RECOMP_GPU_ANISO", "1") == 0 &&
+          _putenv_s("RECOMP_GPU_MIPS", "0") == 0,
+          "request anisotropy without mip sampling");
+    result = bruteforce_vulkan_install(NULL);
+    CHECK(result.status == BRUTEFORCE_RENDERER_STARTUP_SUCCESS, result.reason);
+    CHECK(!bruteforce_vulkan_test_texture_aniso(),
+          "anisotropy is inactive without mip sampling, as on D3D11");
+    bruteforce_vulkan_shutdown();
+    CHECK(_putenv_s("RECOMP_GPU_MIPS", "1") == 0, "enable mip sampling for anisotropy");
+    result = bruteforce_vulkan_install(NULL);
+    if (result.status == BRUTEFORCE_RENDERER_STARTUP_UNAVAILABLE &&
+        strstr(result.reason, "samplerAnisotropy")) {
+        printf("SKIP: anisotropy probe: %s\n", result.reason);
+    } else {
+        CHECK(result.status == BRUTEFORCE_RENDERER_STARTUP_SUCCESS, result.reason);
+        CHECK(bruteforce_vulkan_test_texture_aniso(),
+              "RECOMP_GPU_ANISO=1 with mips enables anisotropy");
+        CHECK(run_aniso_probe_test(1), "run the anisotropic mip probe");
+        CHECK(bruteforce_vulkan_test_validation_errors() == 0,
+              "anisotropic sampling reported no validation errors");
+        bruteforce_vulkan_shutdown();
+    }
+    CHECK(_putenv_s("RECOMP_GPU_ANISO", "") == 0, "clear the anisotropy option");
+    CHECK(_putenv_s("RECOMP_VULKAN_PRESENT", "1") == 0,
+          "enable the presenter for the filter fixture");
+    result = bruteforce_vulkan_install(NULL);
+    CHECK(result.status == BRUTEFORCE_RENDERER_STARTUP_SUCCESS, result.reason);
+    CHECK(run_present_filter_test(), "run the Vulkan presentation filter fixture");
+    bruteforce_vulkan_shutdown();
+    result = bruteforce_vulkan_install(NULL);
+    CHECK(result.status == BRUTEFORCE_RENDERER_STARTUP_SUCCESS, result.reason);
+    CHECK(run_present_filter_failure_test(),
+          "run the Vulkan presentation filter failure fixture");
+    bruteforce_vulkan_shutdown();
+    CHECK(_putenv_s("RECOMP_VULKAN_PRESENT", "") == 0,
+          "disable the presenter after the filter fixture");
     xbox_MemoryLayoutShutdown();
     CHECK(_putenv_s("RECOMP_GPU_MIPS", "") == 0,
           "clear Vulkan mip sampling");
