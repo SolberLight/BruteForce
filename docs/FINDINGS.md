@@ -132,7 +132,7 @@ These are the other project's results, not reproduced here.
 | Area | Their finding | Our state |
 | --- | --- | --- |
 | Widescreen | The camera's projection object holds horizontal half-extent `+0x24` (1.0), vertical `+0x28` (0.75) and aspect `+0x2C` (4:3, forced at `0x6BA87` and `0x172CC1`). `0x6AB30` builds the projection from the viewport and `+0x24`; `0x6AD00` builds the left/right culling planes from `+0x24`, `0x6AD90` the top/bottom ones from `+0x28`. The gameplay camera rewrites `+0x28 = +0x24 × 0.75` every frame, so a widened object must be undone per object or the view grows each frame. Their wide mode is off by default because the view pulled back after each sprint; world-cell culling was not examined; the HUD is narrowed by a screen-space (`w = 1`) heuristic. | Input for [NEXTSTEPS E](NEXTSTEPS.md#e-true-hor-widescreen-camera-diagnostic-implemented-mode-pending) step 2; our trace saw only caller `0x0006BE90`. |
-| Heap size and mission E01 | The big-block heap is sized from `MmQueryStatistics` through `GlobalMemoryStatus` (`0x2F2937`), used by `0x68020`: free memory minus the small pools minus 1.5 MB. With a fixed 12,000 available pages, E01's `objects-e01.ipn` (0x395A84 bytes) did not fit; the load was skipped without an error and later crashed at `0x2B97D3`, `0x2D5DCB` or `0x2C8B4A`. About 13,623 pages (a 35 MB heap) worked. | Patch 0007 reports the remaining guest RAM, so it should pass, but only the tutorial has been run. Upstream `main` reports about 8,192 pages. |
+| Heap size and mission E01 | The big-block heap is sized from `MmQueryStatistics` through `GlobalMemoryStatus` (`0x2F2937`), used by `0x68020`: free memory minus the small pools minus 1.5 MB. With a fixed 12,000 available pages, E01's `objects-e01.ipn` (0x395A84 bytes) did not fit; the load was skipped without an error and later crashed at `0x2B97D3`, `0x2D5DCB` or `0x2C8B4A`. About 13,623 pages (a 35 MB heap) worked. | Boot sizing measured here: patch 0007 reports 13,444 pages, 179 below their working value ([below](#2026-12-15-big-block-heap-size-at-boot)). E01 has not been loaded. Upstream `main` reports about 8,192 pages. |
 | Cutscene depth of field | In Rescue Brutus, the "and Brutus" shot reads the depth buffer as colour format `0x12` and blends three blur levels by it. That format sees the Z24S8 word as A = depth high, R = mid, G = low, B = stencil; the glow pass's `0x41` reads A = stencil. A wrong read darkens the shot. | Our stencil alias covers `0x41` only and is off by default; the cutscene has not been checked on D3D11. |
 | Aim assist | Lock-on links its target through `0xC4E70` / `0xC4EC0` (weak reference at character `+0x634` / `+0x638`); while set, stick turning is ignored at `0x11E5F4`. Stick friction (×0.75 while `+0x7DC > 0`) and magnetism toward the target under the reticle (`+0x5E4`) are applied at `0x13389D`. | Patch 0058's direct mouse look does not touch these. |
 | Game clock | XAPI `QueryPerformanceCounter` (`0x2F2986`) is a bare `rdtsc`, `QueryPerformanceFrequency` (`0x2F2997`) returns 733,333,333, and Bink has its own `rdtsc` timer at `0x377780`. Unscaled, game time ran about 5× fast. | Not checked here; our movies have not been reported fast. |
@@ -147,6 +147,39 @@ read as white with alpha, the glow chain samples a linear texture inside a
 drawn surface, and visibility counts must be exact and retired in order (a
 minimum of one let the sun's glare show through mountains; marking a report
 done early made the glow flicker).
+
+## 2026-12-15 big-block heap size at boot
+
+**One retail boot, generation `20261215-202859-dc0ced82`, Release,
+`--experimental-tutorial --no-audio`, stopped after 45 seconds.**
+
+Static reading: `0x68020` has one caller, the 640x480 graphics initializer
+`0x68340`, so the heap is sized once per boot and not per mission. It reads
+`GlobalMemoryStatus` into a 0x20-byte frame, subtracts the page-rounded sizes
+of the fixed pools described at `0x3FFB84`-`0x3FFC08` and 0x170000 bytes, and
+returns the remainder divided by 16. `0x68340` passes that count to
+`0x2376B0` for the heap at `0x3FFB80`.
+
+A title-side hook (`sub_00068020` in
+[recomp_manual.c](../src/recomp_manual.c)) logs one `[HEAP-SIZE]` line after
+the game's own call, without changing guest state. Observed:
+
+| Value | Here (patch 0007) | Review: worked | Review: failed |
+| --- | ---: | ---: | ---: |
+| Available pages | 13,444 | about 13,623 | 12,000 |
+| Big-block heap, bytes | 36,384,768 | 37,117,952 (derived) | 30,470,144 (derived) |
+
+Total pages were 16,384 (64 MB retail), and the pools plus the 0x170000
+reserve took 18,681,856 bytes. The review's heap sizes are derived by
+assuming the same pool sizes. Their 13,623 pages then give 35.4 MiB, which
+matches their "35 MB". Our heap is 733,184 bytes smaller than their working
+heap and 5,914,624 bytes larger than their failing heap.
+
+Inference, not tested: E01 probably fits, because our heap is much closer to
+their working value than to their failing one. Their run gives no failure
+threshold between the two, and this run did not load E01. Patch 0007 counts
+allocations made before the call, so the figure may differ with other
+options or saves.
 
 ## 2026-12-14 Vulkan presentation filters against D3D11
 

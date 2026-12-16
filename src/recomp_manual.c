@@ -30,6 +30,7 @@
 #define BRUTEFORCE_DAC_RAMP_BYTES (256u * 3u)
 
 typedef void (*recomp_func_t)(void);
+extern void sub_00068020_gen(void);
 extern void sub_0006EE30_gen(void);
 extern void sub_00372180_gen(void);
 extern void sub_00377F80_gen(void);
@@ -562,6 +563,43 @@ void sub_0006EE30(void)
         errno = saved_errno;
         SetLastError(last_error);
     }
+}
+
+/* 0x68020, called once from the graphics initializer 0x68340, reads
+ * GlobalMemoryStatus (0x2F2937) into a 0x20-byte frame and returns
+ * (dwAvailPhys - fixed pools - 0x170000) / 16, the unit count that 0x2376B0
+ * gives the big-block heap at 0x3FFB80. Log what the game saw; the guest is
+ * not changed. MEMORYSTATUS: +0x08 dwTotalPhys, +0x0C dwAvailPhys. */
+#define HEAP_SIZE_FRAME 0x20u
+#define HEAP_SIZE_RESERVE 0x170000u
+
+void sub_00068020(void)
+{
+    const uint32_t entry_esp = g_esp;
+    uint32_t status[HEAP_SIZE_FRAME / 4u];
+    DWORD last_error;
+    int saved_errno;
+
+    sub_00068020_gen();
+    last_error = GetLastError();
+    saved_errno = errno;
+    if (entry_esp >= HEAP_SIZE_FRAME &&
+        camera_trace_read(entry_esp - HEAP_SIZE_FRAME, status, sizeof(status))) {
+        const uint32_t units = g_eax;
+        const uint64_t heap = (uint64_t)units * 16u;
+        const uint32_t avail = status[3];
+        fprintf(stderr, "[HEAP-SIZE] GlobalMemoryStatus total=%u pages avail=%u pages "
+                        "(%u bytes); big-block heap=%llu bytes (%u units); "
+                        "pools~%lld bytes\n",
+                status[2] / 4096u, avail / 4096u, avail, (unsigned long long)heap,
+                units, (long long)avail - HEAP_SIZE_RESERVE - (long long)heap);
+    } else {
+        fprintf(stderr, "[HEAP-SIZE] cannot read the GlobalMemoryStatus frame at 0x%08X; "
+                        "heap units=%u\n", entry_esp - HEAP_SIZE_FRAME, g_eax);
+    }
+    (void)fflush(stderr);
+    errno = saved_errno;
+    SetLastError(last_error);
 }
 
 static uint32_t registered_miniport;

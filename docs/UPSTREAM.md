@@ -725,7 +725,11 @@ filed or accepted.
     value, and that with 12,000 available pages mission E01's object data
     did not load and the mission crashed later; about 13,623 pages worked
     ([FINDINGS](FINDINGS.md#other-findings-from-the-review)). Upstream
-    `main`'s 8,192 pages would be below that. Not reproduced here.
+    `main`'s 8,192 pages would be below that. Not reproduced here. With
+    this patch, one retail boot on 2026-12-15 reported 13,444 available
+    pages at the heap-sizing call, a 36,384,768-byte heap
+    ([FINDINGS](FINDINGS.md#2026-12-15-big-block-heap-size-at-boot)).
+    E01 itself has not been loaded.
     *Change:*
     [0007-account-guest-memory.patch](../patches/xboxrecomp/0007-account-guest-memory.patch)
     conservatively counts the image, declared initial stack commitment,

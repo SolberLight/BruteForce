@@ -96,6 +96,12 @@ host with a diagnostic. Generated unresolved direct-call stubs still use the
 toolkit's behavior and are logged when reached; a stub hit is a correctness
 issue, not evidence that the game is working.
 
+Every boot logs one `[HEAP-SIZE]` line to stderr. It gives the total and
+available pages the game read from `GlobalMemoryStatus` and the size of the
+big-block heap the game made from them. A mission whose data does not fit
+can skip loading it without an error
+([FINDINGS](FINDINGS.md#2026-12-15-big-block-heap-size-at-boot)).
+
 `BRUTEFORCE_DAC_TRACE=1` enables a title-specific diagnostic at the candidate
 DAC-ramp writer. It logs the entry's guest addresses, runtime base and a
 snapshot of its three 256-byte RGB planes to stderr; unset or `0` leaves it

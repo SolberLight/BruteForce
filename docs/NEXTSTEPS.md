@@ -681,8 +681,12 @@ is their observation until checked here:
 
 - **Mission E01 heap.** The game sizes its big-block heap from
   `MmQueryStatistics`; with 12,000 available pages E01's object data did not
-  load and the mission crashed later. Load E01 with patch 0007 and record
-  the pages reported at the heap-sizing call (`0x68020`). This also gives
+  load and the mission crashed later. The heap is sized once per boot. On
+  2026-12-15 patch 0007 reported 13,444 pages at `0x68020`, a
+  36,384,768-byte heap. Their working value was about 13,623 pages
+  ([FINDINGS](FINDINGS.md#2026-12-15-big-block-heap-size-at-boot)).
+  Remaining: load E01 and confirm that `objects-e01.ipn` loads and the
+  mission runs. This needs a route past the tutorial. This also gives
   [UPSTREAM](UPSTREAM.md) item 6a a second load point.
 - **Rescue Brutus depth of field.** Check whether the "and Brutus" cutscene
   shot goes dark on D3D11: it reads the depth buffer as colour format `0x12`,
