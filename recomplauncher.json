@@ -23,14 +23,14 @@
     "args": ["--play", "--config", "Release", "--data", "{data}"]
   },
   "system": {
-    "windows": { "version": "10", "graphics": { "d3d11": "11_0" } }
+    "windows": { "version": "10", "graphics": { "d3d11": "11_0", "vulkan": "1.3" } }
   },
   "config": [
     {
       "id": "main",
       "format": "json",
       "file": [{ "path": "{data}/settings.json" }],
-      "new": { "version": "6", "settings/renderer": "\"d3d11\"" }
+      "new": { "version": "7", "settings/renderer": "\"d3d11\"" }
     }
   ],
   "saves": [
@@ -46,7 +46,8 @@
   "exit_codes": {
     "9009": "Python 3.10 or later wasn't found. Install it from python.org, then close and reopen RecompLauncher so it sees the new Python, and set up again.",
     "120": "The game's build is missing or out of date. Press Set Up Again on the game's page.",
-    "121": "These settings can't be used together: scaled resolutions don't work with the depth or stencil aliases. Change one of them and play again."
+    "121": "These settings can't be used together: scaled resolutions don't work with the depth or stencil aliases. Change one of them and play again.",
+    "122": "Vulkan couldn't start on this PC. The reason is in the game's log (Logs). Choose Direct3D 11 under Renderer and play again; Vulkan needs a Vulkan 1.3 graphics driver."
   },
   "looks": {
     "allowed": false,
@@ -278,12 +279,13 @@
     },
     {
       "id": "renderer", "label": "Renderer", "group": "Graphics",
-      "help": "Direct3D 11 uses your graphics card. CPU is the slower reference renderer.",
+      "help": "Direct3D 11 uses your graphics card. Vulkan also does, and is experimental: it needs a Vulkan 1.3 graphics driver, and if it can't start, the game stops and says why. CPU is the slower reference renderer.",
       "choices": [
-        { "label": "Direct3D 11", "set": { "settings/renderer": "\"d3d11\"" } },
-        { "label": "CPU", "set": { "settings/renderer": "\"cpu\"" } }
+        { "label": "Direct3D 11", "set": { "settings/renderer": "\"d3d11\"", "settings/hardware_renderer": "\"1\"" } },
+        { "label": "Vulkan (experimental)", "set": { "settings/renderer": "\"vulkan\"", "settings/hardware_renderer": "\"1\"" } },
+        { "label": "CPU", "set": { "settings/renderer": "\"cpu\"", "settings/hardware_renderer": "\"0\"" } }
       ],
-      "defaults": { "settings/renderer": "\"d3d11\"" }
+      "defaults": { "settings/renderer": "\"d3d11\"", "settings/hardware_renderer": "\"1\"" }
     },
     {
       "id": "resolution", "label": "Resolution", "group": "Graphics",
@@ -296,12 +298,12 @@
         { "label": "4K", "set": { "settings/resolution": "\"4.5\"" } },
         { "label": "Native", "set": { "settings/resolution": "\"native\"" } }
       ],
-      "defaults": { "settings/resolution": "\"4.5\"", "settings/renderer": "\"d3d11\"" },
-      "when": { "settings/renderer": "\"d3d11\"" }
+      "defaults": { "settings/resolution": "\"4.5\"", "settings/hardware_renderer": "\"1\"" },
+      "when": { "settings/hardware_renderer": "\"1\"" }
     },
     {
       "id": "shader_cache", "label": "Shader cache", "group": "Graphics",
-      "help": "Keeps compiled shaders between sessions, so scenes you've seen don't pause to compile them again.",
+      "help": "Keeps compiled shaders between sessions, so scenes you've seen don't pause to compile them again. Direct3D 11 only: Vulkan's shaders are compiled when the game is built.",
       "choices": [
         { "label": "On", "set": { "settings/shader_cache": "\"1\"" } },
         { "label": "Off", "set": { "settings/shader_cache": "\"0\"" } }
@@ -317,8 +319,8 @@
         { "label": "Mipmaps + 8x anisotropic", "set": { "settings/texture_filtering": "\"aniso\"" } },
         { "label": "Off", "set": { "settings/texture_filtering": "\"0\"" } }
       ],
-      "defaults": { "settings/texture_filtering": "\"mips\"", "settings/renderer": "\"d3d11\"" },
-      "when": { "settings/renderer": "\"d3d11\"" }
+      "defaults": { "settings/texture_filtering": "\"mips\"", "settings/hardware_renderer": "\"1\"" },
+      "when": { "settings/hardware_renderer": "\"1\"" }
     },
     {
       "id": "gpu_vsh", "label": "Vertex programs", "group": "Graphics", "advanced": true,
@@ -327,12 +329,12 @@
         { "label": "GPU", "set": { "settings/gpu_vsh": "\"1\"" } },
         { "label": "CPU", "set": { "settings/gpu_vsh": "\"0\"" } }
       ],
-      "defaults": { "settings/gpu_vsh": "\"1\"", "settings/renderer": "\"d3d11\"" },
-      "when": { "settings/renderer": "\"d3d11\"" }
+      "defaults": { "settings/gpu_vsh": "\"1\"", "settings/hardware_renderer": "\"1\"" },
+      "when": { "settings/hardware_renderer": "\"1\"" }
     },
     {
       "id": "gpu_textures", "label": "Texture decoding", "group": "Graphics", "advanced": true,
-      "help": "Decodes textures on your graphics card. CPU is for comparison.",
+      "help": "Decodes textures on your graphics card. CPU is for comparison. Direct3D 11 only: Vulkan decodes textures on the CPU.",
       "choices": [
         { "label": "GPU", "set": { "settings/gpu_textures": "\"1\"" } },
         { "label": "CPU", "set": { "settings/gpu_textures": "\"0\"" } }
@@ -347,8 +349,8 @@
         { "label": "Asynchronous", "set": { "settings/visibility": "\"async\"" } },
         { "label": "Synchronous", "set": { "settings/visibility": "\"sync\"" } }
       ],
-      "defaults": { "settings/visibility": "\"async\"", "settings/renderer": "\"d3d11\"" },
-      "when": { "settings/renderer": "\"d3d11\"" }
+      "defaults": { "settings/visibility": "\"async\"", "settings/hardware_renderer": "\"1\"" },
+      "when": { "settings/hardware_renderer": "\"1\"" }
     },
     {
       "id": "audio", "label": "Game audio", "group": "Audio",
@@ -391,7 +393,7 @@
     },
     {
       "id": "depth_texture", "label": "Depth texture aliases", "group": "Experimental",
-      "help": "Only at 480p. Allows supported depth aliases.",
+      "help": "Only at 480p. Allows supported depth aliases. Direct3D 11 only.",
       "choices": [
         { "label": "Off", "set": { "settings/depth_texture": "\"0\"" } },
         { "label": "On", "set": { "settings/depth_texture": "\"1\"" } }
@@ -401,7 +403,7 @@
     },
     {
       "id": "stencil_alias", "label": "Depth/stencil aliases", "group": "Experimental",
-      "help": "Only at 480p. May darken glow; not checked against the console.",
+      "help": "Only at 480p. May darken glow; not checked against the console. Direct3D 11 only.",
       "choices": [
         { "label": "Off", "set": { "settings/stencil_alias": "\"0\"" } },
         { "label": "On", "set": { "settings/stencil_alias": "\"1\"" } }
@@ -411,7 +413,7 @@
     },
     {
       "id": "direct_present", "label": "Shared GPU presentation", "group": "Experimental",
-      "help": "Shows a GPU copy of the frame when it can. Always on above 480p.",
+      "help": "Shows a GPU copy of the frame when it can. Always on above 480p. Direct3D 11 only: Vulkan presents its own frames.",
       "choices": [
         { "label": "Off", "set": { "settings/direct_present": "\"0\"" } },
         { "label": "On", "set": { "settings/direct_present": "\"1\"" } }

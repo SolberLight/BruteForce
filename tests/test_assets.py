@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import assets  # noqa: E402
 from bfassets import FormatError  # noqa: E402
 from bfassets.bundle import iter_members  # noqa: E402
-from bfassets.bxml import EnumValue, StringId, parse_document  # noqa: E402
+from bfassets.bxml import EnumValue, StringId, encode_document, parse_document  # noqa: E402
 from bfassets.bxsd import DAXNS, GLOBAL_GROUP, XS_NS, SchemaSet, parse_schema  # noqa: E402
 from bfassets.names import name_hash  # noqa: E402
 
@@ -276,6 +276,86 @@ def test_document_rejects_bad_name_index_and_undeclared(schema_set):
         parse_document(bxml_bytes(items), schema_set)
 
 
+def test_header_word_and_reserved_byte_are_read(schema_set):
+    data = bytearray(bxml_bytes(synthetic_items()))
+    data[7] = 0x5A
+    data[12:16] = struct.pack("<I", 0x0FF0DF8B)
+    doc = parse_document(bytes(data), schema_set)
+    assert (doc.reserved, doc.header_word) == (0x5A, 0x0FF0DF8B)
+
+
+def same_document(a, b):
+    return ((a.version, a.flags, a.namespaces, a.names, a.root, a.reserved, a.header_word)
+            == (b.version, b.flags, b.namespaces, b.names, b.root, b.reserved, b.header_word))
+
+
+@pytest.mark.parametrize("compress", [True, False])
+def test_encode_round_trips_one_block(schema_set, compress):
+    data = bytearray(bxml_bytes(synthetic_items()))
+    data[12:16] = struct.pack("<I", 0x1234ABCD)
+    doc = parse_document(bytes(data), schema_set)
+    encoded = encode_document(doc, schema_set, compress=compress)
+    again = parse_document(encoded, schema_set)
+    assert again.blocks == 1
+    assert same_document(doc, again)
+    check_document(again)
+
+
+def test_encode_splits_blocks_and_keeps_values_with_their_block(schema_set):
+    doc = parse_document(bxml_bytes(synthetic_items(), split=9), schema_set)
+    for limit in (5, 6, 7, 20):  # 5: two tokens a block; 20: one flag group
+        for compress in (True, False):
+            encoded = encode_document(doc, schema_set, max_block_words=limit, compress=compress)
+            again = parse_document(encoded, schema_set)
+            assert again.blocks > 1
+            assert again.declared_words == again.emitted_words
+            assert same_document(doc, again)
+
+
+def test_encode_uses_back_references_within_a_block():
+    from bfassets.bxml import _matches
+    words = [7, 8, 9, 7, 8, 9, 7, 8, 9, 1, 1, 1, 1, 1]
+    parsed = list(_matches(words, 0))
+    assert parsed[3][0] and parsed[3][2] == 6  # overlapping copy of 7 8 9
+    assert sum(span for _, _, span in parsed) == len(words)
+
+    # Decode the parse as the game does: ring slot 1 holds the first word.
+    ring, pos, out = [0] * 512, 1, []
+    for is_match, word, span in parsed:
+        if is_match:
+            start = word & 0x1FF
+            assert (word >> 9) + 2 == span
+            for k in range(span):
+                ring[pos % 512] = ring[(start + k) % 512]
+                out.append(ring[pos % 512])
+                pos += 1
+        else:
+            ring[pos % 512] = word
+            out.append(word)
+            pos += 1
+    assert out == words
+
+
+def test_encode_extended_counts():
+    from bfassets.bxml import _count_words
+    assert _count_words(0xD, 5) == [0xD005]
+    assert _count_words(0xD, 0x805) == [0xD805, 0x0001]
+    assert _count_words(0x9, 0x800 | (1 << 11) | (3 << 26)) == [0x9800, 0x8001, 0x0003]
+    with pytest.raises(FormatError, match="bit 11"):
+        _count_words(0xD, 0x1000)
+
+
+def test_encode_rejects_unknown_names(schema_set):
+    doc = parse_document(bxml_bytes(synthetic_items()), schema_set)
+    doc.root.attributes.append((H("missing"), 1))
+    with pytest.raises(FormatError, match="no declaration"):
+        encode_document(doc, schema_set)
+    doc = parse_document(bxml_bytes(synthetic_items()), schema_set)
+    doc.root.attributes[1] = (H("title"), 1)  # a string attribute given an int
+    with pytest.raises(AttributeError):
+        encode_document(doc, schema_set)
+
+
 def test_document_rejects_bad_block_length(schema_set):
     data = bytearray(bxml_bytes(synthetic_items()))
     start = 16 + 1 + 24 + 1 + 4 * len(NAME_HASHES)
@@ -317,5 +397,7 @@ def test_cli_verify_and_dump(tmp_path, capsys):
     assert assets.main(["--data", str(data), "dump", "level.tgz", "level/objects-level.xmb",
                         "-o", str(out)]) == 0
     assert '"stringid"' in out.read_text()
+    assert assets.main(["--data", str(data), "verify", "--roundtrip"]) == 0
+    assert "round trip: 1 re-encoded to the same tree" in capsys.readouterr().out
     make_tgz(data / "broken.tgz", [("broken/x.xmb", b"BXML" + b"\x00" * 12)])
     assert assets.main(["--data", str(data), "verify"]) == 1

@@ -220,6 +220,11 @@ VULKAN_REPORT_RE = re.compile(
     r"\([\d.]+ flips/s\)$",
     re.MULTILINE,
 )
+VULKAN_PIPELINE_RE = re.compile(
+    r"^\[GPU-Vulkan-PIPELINE\] created (?P<index>\d+) at flip (?P<flip>\d+) "
+    r"in (?P<elapsed_ms>[\d.]+) ms$",
+    re.MULTILINE,
+)
 PSCACHE_EVENT_RE = re.compile(
     r'^\[GPU-PSCACHE\] (?P<kind>compiled|hit) in (?P<elapsed_ms>[\d.]+) ms$',
     re.MULTILINE,
@@ -618,6 +623,8 @@ def parse_runtime_diagnostics(text):
             "compiled": {"count": 0, "total_ms": 0.0, "max_ms": None},
             "hits": {"count": 0, "total_ms": 0.0, "max_ms": None},
         },
+        # F-V3 step 3: each Vulkan pipeline creation and the flip it fell in.
+        "vulkan_pipelines": {"count": 0, "total_ms": 0.0, "max_ms": None, "events": []},
         "pfb_flush_wait": {
             "enabled": "[PFB-WAIT] event-driven flush wait enabled" in text,
             "snapshots": [],
@@ -742,6 +749,16 @@ def parse_runtime_diagnostics(text):
             "total_ms": round(sum(values), 3),
             "max_ms": round(max(values), 3) if values else None,
         }
+    pipelines = diagnostics["vulkan_pipelines"]
+    for match in VULKAN_PIPELINE_RE.finditer(text):
+        pipelines["events"].append({
+            "index": int(match["index"]), "flip": int(match["flip"]),
+            "elapsed_ms": float(match["elapsed_ms"]),
+        })
+    if pipelines["events"]:
+        times = [event["elapsed_ms"] for event in pipelines["events"]]
+        pipelines.update(count=len(times), total_ms=round(sum(times), 3),
+                         max_ms=round(max(times), 3))
     for match in PFB_FLUSH_WAIT_RE.finditer(text):
         diagnostics["pfb_flush_wait"]["snapshots"].append(
             {key: int(value) for key, value in match.groupdict().items()}

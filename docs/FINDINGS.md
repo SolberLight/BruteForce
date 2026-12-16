@@ -181,6 +181,78 @@ show the old failure. Whether the cutscene goes dark with the alias off, and
 whether it is correct with it on, needs the shot itself. The alias stays
 off by default and D3D11-only; Vulkan still rejects it.
 
+## 2026-12-15 campaign saves and level records
+
+**Static reading of generation `20261215-202859-dc0ced82` and of local
+saves; no game run.** This is groundwork for the campaign level route in
+[NEXTSTEPS D](NEXTSTEPS.md#d-remaining-pipeline-and-compatibility-work).
+
+**Campaign order (observed in data).** `common/campaign-bf.xmb` lists 18
+campaign levels with 39 zone bundles, followed by multiplayer maps that have
+no level id. The order is tutorial, m01, e01, m02, e05, m03, e06 (zones
+`E06`, `E10`), m04, m05, e16, e23, m07, e13, m08, m09, e34, e40 and m14.
+m01 (`M01_a`, `M01_b`) is the Rescue Brutus mission; its opening movies
+include `Brutus_Intro_Final.bik`. E01 is a separate level, the third.
+`python tools\campaign_save.py levels` prints the order with each level's
+zones.
+
+**Save layout (observed).** A campaign save is
+`UDATA\4d53001e\<slot>\campaign.xmb`, a BXML gameflags file that decodes
+exactly against the disc schemas. Unlike the global
+files under `TDATA`, it has no `.sig` beside it. The slot also holds
+`campaign_type.dat`, `SaveMeta.xbx` (`Name=QUICK001`) and `saveimage.xbx`,
+which is a byte copy of the disc's `common/camp-save-image.xbx`. The ten
+local Quick Campaign saves are identical to one another. They differ from
+`common/default-gameflags.xmb` only in two `campaign` counters, `#fa24c672`
+and `#f8ea029f` (1), whose meaning is unknown.
+
+**Level records (read from code).** Under `campaign/#eee5223a/<level id>`,
+each level has `best-score`, `max-score` and eight bools in group
+`#e9f7a818`. The hash of `best-score` matches `#e666afeb`. The gameflags
+manager's vtable at `0x3A2228` reads a record through slot `0x1DC`
+(`sub_00082C10`) and writes one through slot `0x1E0` (`sub_00082E80`). The
+reader packs the bools, in schema order, into bits 0-7 of a byte.
+`sub_00106D10` records a finished mission:
+
+- It keeps the higher best score.
+- The difficulty from `sub_00106B10` sets bit 0 (code 0), bit 2 (code 2)
+  or bit 1 (any other code).
+- With `sub_00106A80` true, it also sets bit 3, 5 or 4 for the same codes.
+- Two other manager queries set bits 6 and 7.
+
+**Mission Select (read from code).** `sub_000F0A30` labels a level with
+English strings resolved from `string-table-en.xmb`:
+
+| Status | Condition |
+| --- | --- |
+| **Locked!** | The level's list item carries a lock byte, or its record is missing. |
+| **In Progress** | A positive value from another manager query, not the record. |
+| **Mission Complete** | The record's bits 0-2 are not all clear. |
+| **Available** | None of the above. |
+
+*Not established:* the lock byte is set by whatever builds the list. The
+current level comes from manager slots `0x1C0`/`0x1B4`, not directly from a
+gameflag. Whether a completed record for the previous level is enough to
+unlock the next is a hypothesis.
+
+**Header word (open).** Game-written BXML saves carry a nonzero u32 at
+offset `0x0C`: `0x0FF0DF8B` in `campaign.xmb` and different values in the
+`TDATA` files. Disc files hold zero there, and the BXML reader at
+`0x254860` does not read it. Its value is the same in saves written on
+different days, and each of the three values has the sign-extended 29-bit
+shape of the game's name hashes. Its derivation was not found. CRC-32 with
+the game's table or the standard one, Adler-32, FNV-1a and byte or word
+sums over the natural ranges of the file, the decompressed tokens or the
+values all failed to match. Whether a loader checks it is unknown.
+
+**Tools (synthetic and local).** `tools\bfassets` can now encode BXML. A
+greedy LZSS parse, which the game's decoder reads like its own, re-encodes
+all 759 disc descriptors and the three local game saves to the same tree.
+The seeded `campaign.xmb` is 4,303 bytes; the game wrote 4,749.
+`tools\campaign_save.py` builds a save root in which the levels before a
+chosen one are completed, and it copies the header word unchanged unless
+told otherwise. No seeded save has been loaded by the game yet.
+
 ## 2026-12-15 big-block heap size at boot
 
 **One retail boot, generation `20261215-202859-dc0ced82`, Release,
@@ -5159,6 +5231,32 @@ regions. Approximate hashes are not exact invalidation. Snapshot elision is
 therefore deferred until the framework can provide exact write notification
 or an equivalently strong mechanism. Multi-run A/B/A remains deferred until
 M5, after native presentation makes acceptance evidence actionable.
+
+### Vulkan pipeline creation in retail runs (F-V3 step 3, 2026-12-15)
+
+This review re-read existing logs and launched no game run. The periodic
+`[GPU-Vulkan]` line has always reported the number of graphics pipelines.
+Four stored Vulkan runs from 2026-11-20 to 2026-12-02 were re-read, among
+them the reduced D3D11/Vulkan pair, a sampled profile, a readback run and a
+scale-2 run. They show the same shape. Startup and the movies use three
+pipelines, or five at scale 2. The first in-game interval adds about 21 more,
+consistent with level load. Play then adds a few in later intervals, for
+example 24, 27, 28 and 30 at flips 9,600 to 11,400 of the reduced pair, and
+the count settles at 30. No run approached the 256-entry table, so the table
+size and its linear key lookup do not matter at this scale. The scene set
+covered only the opening, menus and Basic Controls.
+
+The logs only showed how many pipelines existed after each 300 flips, not
+how long each one took to create. The backend now writes one
+`[GPU-Vulkan-PIPELINE] created <n> at flip <f> in <ms> ms` line per creation,
+which is at most 256 lines a run, and `bench.py` summarizes them as
+`vulkan_pipelines`. In the validated synthetic fixture, 19 creations on each
+adapter took 0.06 to 2.0 ms. Validation inflates these times, so they are
+not retail costs. *Hypothesis, not yet measured:* only the handful of
+creations after level load can cause a first-use hitch. The next Vulkan game
+run supplies their retail times, and those decide whether a persistent
+`VkPipelineCache` is worth having. The driver's own shader cache may already
+hide them on a second launch; this has not been checked.
 
 ### Material index-word census and default-off run executor
 

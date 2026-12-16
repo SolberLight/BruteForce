@@ -51,7 +51,12 @@ This is an experimental Windows release for the North American retail game:
   rules as D3D11, matching it within 2/255 in synthetic tests on NVIDIA and
   AMD. Two older presentation synchronization defects were fixed in that
   work; one left black blocks on the AMD iGPU. None of this has been
-  reviewed in play yet. The launchers do not offer Vulkan yet.
+  reviewed in play yet. Both launchers now offer Vulkan as an experimental
+  renderer with native presentation, disable the options it does not use
+  with the reason shown, and report a failed Vulkan start with its stage
+  and reason (exit code 122 from `--play`). This is covered by launcher
+  tests only; a manual launch to the title from each launcher is still to
+  be done. Direct3D 11 remains the default.
 - A Vulkan-first default with D3D12 startup fallback remains the gated design
   direction. D3D12 and production `auto` selection are not implemented, and
   D3D11 remains selectable through both parity gates.

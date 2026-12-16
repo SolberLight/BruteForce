@@ -128,6 +128,10 @@ static int run_render_test(void)
     uint64_t submissions_before;
     uint64_t submissions_after;
     uint64_t max_batch_operations;
+    unsigned pipelines_before;
+    unsigned pipelines_after;
+    double pipeline_ms;
+    double pipeline_max_ms;
     unsigned i;
 
     memset(&surface, 0, sizeof surface);
@@ -705,8 +709,16 @@ static int run_render_test(void)
           "establish batching stress-test surface");
     bruteforce_vulkan_test_submission_stats(
         &draws_before, &submissions_before, NULL);
+    bruteforce_vulkan_test_pipeline_stats(
+        &pipelines_before, &pipeline_ms, &pipeline_max_ms);
+    CHECK(pipelines_before > 0 && pipeline_ms > 0.0 &&
+          pipeline_max_ms > 0.0 && pipeline_max_ms <= pipeline_ms,
+          "pipeline creation is timed for the first-use trace");
     for (i = 0; i < 300; ++i)
         bruteforce_vulkan_test_draw(&surface, &batch);
+    bruteforce_vulkan_test_pipeline_stats(&pipelines_after, NULL, NULL);
+    CHECK(pipelines_after == pipelines_before,
+          "repeated draws reuse their pipeline without creating another");
     CHECK(bruteforce_vulkan_test_readback(color_va),
           "read back batched draw stress test");
     for (i = 0; i < 16; ++i)

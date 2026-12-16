@@ -138,6 +138,11 @@ class Document:
     blocks: int
     declared_words: list
     emitted_words: list
+    # Header byte 7 and the u32 at 0x0C. The reader at 0x254860 ignores
+    # both; disc files hold zero, but game-written saves hold a per-file
+    # value whose derivation is unknown (docs/ASSETFORMATS.md).
+    reserved: int = 0
+    header_word: int = 0
 
 
 class _Decoder:
@@ -151,6 +156,8 @@ class _Decoder:
             raise FormatError(f"unsupported BXML version {head[4]}.{head[5]}")
         self.version = (head[4] << 8) | head[5]
         self.flags = head[6]
+        self.reserved = head[7]
+        self.header_word = int.from_bytes(head[12:16], "little")
         table = int.from_bytes(head[8:12], "little")
         self.namespaces = [(self._name(), self._name()) for _ in range(self.r.leb128())]
         self.r.seek(table)
@@ -256,7 +263,8 @@ class _Decoder:
             raise FormatError(f"no root declaration for #{name:08x}")
         root = self.element(decl, name, None, 0)
         return Document(self.version, self.flags, self.namespaces, self.names, root,
-                        self.tokens.blocks, self.tokens.declared, self.tokens.emitted)
+                        self.tokens.blocks, self.tokens.declared, self.tokens.emitted,
+                        self.reserved, self.header_word)
 
 
 def parse_document(data, schemas, strict=True):
@@ -276,3 +284,214 @@ def parse_document(data, schemas, strict=True):
             raise FormatError(
                 f"block word counts {doc.declared_words} != emitted {doc.emitted_words}")
     return doc
+
+
+# --- writing -----------------------------------------------------------------
+
+def _leb128(value):
+    if value < 0:
+        raise FormatError(f"negative LEB128 value {value}")
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def _count_words(kind, value):
+    """Token words for an extended count (the inverse of _Decoder._count)."""
+    if value < 0x800:
+        return [(kind << 12) | value]
+    # The reader ORs each continuation into the value from bit 11, so bit 11
+    # of any count of 0x800 or more is always set.
+    if not value & 0x800:
+        raise FormatError(f"count {value:#x} cannot be encoded (bit 11 clear)")
+    words = [(kind << 12) | (value & 0xFFF)]
+    rest = value >> 11
+    while True:
+        chunk = rest & 0x7FFF
+        rest >>= 15
+        words.append(chunk | (0x8000 if rest else 0))
+        if not rest:
+            return words
+
+
+class _Encoder:
+    def __init__(self, schemas, flags):
+        self.schemas = schemas
+        self.flags = flags
+        self.index = {}
+        self.items = []  # (token word, value bytes read right after it)
+
+    def _name_index(self, name):
+        try:
+            return self.index[name]
+        except KeyError:
+            raise FormatError(f"name #{name:08x} is not in the name table") from None
+
+    def _token(self, kind, name):
+        self.items.append(((kind << 12) | self._name_index(name), b""))
+
+    def _counted(self, kind, value, data=b""):
+        words = _count_words(kind, value)
+        self.items.extend((w, b"") for w in words[:-1])
+        self.items.append((words[-1], data))
+
+    def _value(self, decl, value, where):
+        vt = self.schemas.value_type(decl)
+        if vt is None:
+            raise FormatError(f"{where}: no value type in the schema")
+        if vt.code in (STRING, WSTRING):
+            if self.flags & 3 and vt.special == "stringid":
+                if not isinstance(value, StringId):
+                    raise FormatError(f"{where}: expected a StringId")
+                return 1, struct.pack("<I", value.hash)
+            if self.flags & 3 and vt.special == "enum":
+                if not isinstance(value, EnumValue):
+                    raise FormatError(f"{where}: expected an EnumValue")
+                return 1, _leb128(value.index + 1)
+            raw = value.encode("utf-16-le" if vt.code == WSTRING else "latin-1")
+            return 1, _leb128(len(raw)) + raw
+        size = TYPE_SIZE[vt.code]
+        if isinstance(value, (bytes, bytearray)):
+            return len(value) // size, bytes(value)
+        items = list(value) if isinstance(value, (list, tuple)) else [value]
+        fmt = _NUMERIC[vt.code]
+        if vt.code == BOOLEAN:
+            items = [bool(x) for x in items]
+        return len(items), struct.pack(f"<{len(items)}{fmt}", *items)
+
+    def element(self, decl, node, depth):
+        if depth > MAX_DEPTH * 4:
+            raise FormatError("elements nest too deeply")
+        for attr_name, value in node.attributes:
+            attr = self.schemas.member(decl, attr_name)
+            if attr is None:
+                raise FormatError(f"no declaration for attribute #{attr_name:08x}")
+            count, data = self._value(attr, value, f"attribute #{attr_name:08x}")
+            if count != 1:
+                raise FormatError(f"attribute #{attr_name:08x} holds {count} values")
+            self._token(TOKEN_ATTR, attr_name)
+            self.items[-1] = (self.items[-1][0], data)
+        if node.value is not None:
+            count, data = self._value(decl, node.value, f"element #{node.name:08x}")
+            self._counted(TOKEN_VALUE, count, data)
+        for child in node.children:
+            child_decl = self.schemas.member(decl, child.name)
+            if child_decl is None:
+                raise FormatError(f"no declaration for element #{child.name:08x}")
+            if child.marker is not None:
+                self._counted(TOKEN_MARK, child.marker)
+            self._token(TOKEN_START, child.name)
+            self.element(child_decl, child, depth + 1)
+        self.items.append((TOKEN_END << 12, b""))
+
+
+MAX_MATCH = 129
+
+
+def _matches(words, start):
+    """Greedy LZSS parse of a block starting at words[start].
+
+    Yields (is_match, word, tokens covered) until the caller stops. The ring
+    position starts at 1 in each block, so block word j lives in ring slot
+    (1 + j) % 512 until 512 later words overwrite it; a match may overlap
+    the words it produces, as the decoder copies one word at a time.
+    """
+    heads = {}
+    i = start
+    while i < len(words):
+        best_len = best_j = 0
+        if i + 1 < len(words):
+            for j in reversed(heads.get((words[i], words[i + 1]), ())):
+                if i - j > RING_WORDS - 1:
+                    break
+                n = 0
+                while n < MAX_MATCH and i + n < len(words) and words[j + n] == words[i + n]:
+                    n += 1
+                if n > best_len:
+                    best_len, best_j = n, j
+                    if n == MAX_MATCH:
+                        break
+        step = best_len if best_len >= 2 else 1
+        if step > 1:
+            yield True, ((1 + best_j - start) % RING_WORDS) | ((step - 2) << 9), step
+        else:
+            yield False, words[i], 1
+        for k in range(i, i + step):
+            if k + 1 < len(words):
+                heads.setdefault((words[k], words[k + 1]), []).append(k)
+        i += step
+
+
+def _pack_blocks(items, version, max_block_words, compress=True):
+    """LZSS blocks, each followed by the values read inside it."""
+    header = 3 if version == 0x0101 else 2
+    room = max_block_words - header
+    if room < 2:
+        raise FormatError(f"block limit {max_block_words} holds no token")
+    words = [w for w, _ in items]
+    out = bytearray()
+    i = 0
+    while i < len(items):
+        parsed = (_matches(words, i) if compress
+                  else ((False, w, 1) for w in words[i:]))
+        payload, covered = [], 0
+        for n, (is_match, word, span) in enumerate(parsed):
+            extra = 2 if n % 16 == 0 else 1
+            if header + len(payload) + extra > max_block_words:
+                break
+            if n % 16 == 0:
+                payload.append(0)
+                flag_at = len(payload) - 1
+            if is_match:
+                payload[flag_at] |= 1 << (n % 16)
+            payload.append(word)
+            covered += span
+        if not covered:
+            raise FormatError(f"block limit {max_block_words} holds no token")
+        out += struct.pack("<H", header + len(payload))
+        out += struct.pack("<I" if header == 3 else "<H", covered)
+        out += struct.pack(f"<{len(payload)}H", *payload)
+        for _, data in items[i:i + covered]:
+            out += data
+        i += covered
+    return bytes(out)
+
+
+def encode_document(doc, schemas, max_block_words=MAX_BLOCK_WORDS, compress=True):
+    """Write a Document as BXML that parse_document reads back unchanged.
+
+    Tokens are compressed with a greedy LZSS parse (``compress=False``
+    stores only literals); the game's decoder at 0x281D30 accepts either.
+    The parse differs from the game's encoder, so the bytes usually differ
+    from a game-written file even when the tree is the same. Within an
+    element, attributes are written before the value and the children;
+    Element keeps those apart, so a source with another order re-encodes to
+    the same tree but not the same bytes. Header byte 7 and the word at
+    0x0C are copied from the Document.
+    """
+    if not doc.flags & 1:
+        raise FormatError("namespace names stored as strings cannot be re-encoded")
+    if doc.version != 0x0101 and max_block_words > 0xFFFF:
+        raise FormatError("block limit too large for a 16-bit word count")
+    enc = _Encoder(schemas, doc.flags)
+    for i, name in enumerate(doc.names):
+        enc.index.setdefault(name, i)
+    default_ns = dict(doc.namespaces).get(0)
+    decl = schemas.root(default_ns, doc.root.name)
+    if decl is None:
+        raise FormatError(f"no root declaration for #{doc.root.name:08x}")
+    enc._token(TOKEN_START, doc.root.name)
+    enc.element(decl, doc.root, 0)
+
+    spaces = _leb128(len(doc.namespaces)) + b"".join(
+        struct.pack("<II", prefix, uri) for prefix, uri in doc.namespaces)
+    table_offset = 16 + len(spaces)
+    head = (b"BXML" + bytes([doc.version >> 8, doc.version & 0xFF, doc.flags, doc.reserved])
+            + struct.pack("<II", table_offset, doc.header_word))
+    names = _leb128(len(doc.names)) + struct.pack(f"<{len(doc.names)}I", *doc.names)
+    return head + spaces + names + _pack_blocks(enc.items, doc.version, max_block_words,
+                                                compress)

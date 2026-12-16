@@ -240,8 +240,9 @@ leaves this behavior off; other values log an error and leave it off. Windows
 API failures are reported and retried on subsequent state updates. This is
 not a launcher default and has only synthetic window-state coverage so far.
 
-The Graphics tab selects the default D3D11 renderer or the CPU reference,
-internal resolution, GPU or CPU vertex and texture processing, the
+The Graphics tab selects the default D3D11 renderer, the experimental
+Vulkan renderer (see [Vulkan in the launchers](#vulkan-in-the-launchers))
+or the CPU reference, internal resolution, GPU or CPU vertex and texture processing, the
 persistent pixel shader cache (on by default) and visibility reports
 (asynchronous by default). Internal-resolution choices are
 **Native (match output)**, 2160p, 1440p, 1080p, 720p and the default
@@ -265,12 +266,12 @@ Synchronous or Off again to keep it; it is then retained. Settings version 5
 files (up to release v0.1.3) likewise saved 480p, the old default, as a choice,
 so when they are loaded 480p becomes 4K, unless the depth or stencil aliases
 are on, which need 480p. The launcher writes the upgraded file back
-(settings version 6), so this happens once and a later choice of 480p is
+(settings version 7), so this happens once and a later choice of 480p is
 kept, also when RecompLauncher edits the file. Graphical
 `build.py` runs also default to D3D11 unless `RECOMP_GPU` explicitly selects
 another path. The individual GPU paths have the limitations below.
 The planned Vulkan-first default and D3D12 startup fallback are design work
-only; they add no current launcher choice or runtime dependency.
+only; Direct3D 11 stays the default and nothing falls back automatically.
 
 The guest-visible EEPROM video preference defaults to NTSC 4:3 480i/60.
 Set either option to the exact value `1` before launch to advertise widescreen
@@ -353,6 +354,35 @@ the launched process only; unrelated environment variables are inherited.
 An invalid settings file is reported and left unchanged. Choose the build
 configuration that matches the most recent build.
 
+### Vulkan in the launchers
+
+Both launchers offer **Vulkan (experimental)** as a renderer. It needs a
+graphics driver with Vulkan 1.3; the build supplies everything else. The
+launcher sets `RECOMP_GPU=vulkan` with native Vulkan presentation
+(`RECOMP_VULKAN_PRESENT=1`). Internal resolution, vertex programs,
+visibility reports, mipmaps and anisotropic filtering, upscaling, VSync and
+the window options work as on Direct3D 11. These options are disabled for
+Vulkan, with the reason shown beside them, and are sent as off:
+
+| Option | Why it is off on Vulkan |
+| --- | --- |
+| Texture decoding | Vulkan decodes textures on the CPU. |
+| Persistent pixel-shader cache | Vulkan's shaders are compiled when the game is built. |
+| Shared GPU presentation | Vulkan presents its own frames. |
+| Depth texture and packed depth/stencil aliases | Direct3D 11 only while experimental. |
+
+Your saved choices for those options are kept for when you switch back to
+Direct3D 11. If Vulkan cannot start, the game stops before it runs; it never
+falls back to another renderer. The launcher window then shows the stage and
+reason from the game's log, and `--play` prints them and returns exit code
+122. Choose Direct3D 11 to play without Vulkan. Retail review of Vulkan
+presentation is still open; see [STATUS](STATUS.md).
+
+Settings version 7 adds `hardware_renderer`, which the launcher always
+derives from the renderer (`0` for CPU, `1` otherwise) so that RecompLauncher
+can grey out the options that need a hardware renderer. An older file gains
+it the next time the launcher or `--play` reads it.
+
 ## Data folder
 
 Settings, saves, caches and the headless play log share one folder. It is
@@ -420,8 +450,9 @@ Both launcher steps run `Brute Force.cmd` with arguments. Without arguments,
   the same tutorial configuration as the launcher window with the saved
   settings and waits for the game to close, returning its exit code. It
   writes the game's output to `logs\bruteforce.log` in the data folder, or to
-  `--log <file>`. Exit code 120 means the build is missing or stale, and 121
-  means the saved settings are invalid or conflict.
+  `--log <file>`. Exit code 120 means the build is missing or stale, 121
+  means the saved settings are invalid or conflict, and 122 means the
+  Vulkan renderer could not start (the reason is printed and in the log).
 
 RecompLauncher passes its own `recompdata` folder as the
 [data folder](#data-folder), so a launcher install keeps its settings, saves,
@@ -1349,6 +1380,9 @@ total time, and maximum request time from `[GPU-PSCACHE]` events. Cold compile
 timing excludes cache writes; warm hit timing includes lookup and pixel-shader
 creation. Multi-second loading transitions can dominate a whole-run maximum,
 so do not report that maximum as a shader hitch without event evidence.
+On Vulkan, `vulkan_pipelines` gives the count, total time and maximum time of
+graphics-pipeline creation. It also lists each `[GPU-Vulkan-PIPELINE]` event
+with its flip, so a creation during play can be told apart from one at load.
 
 Use `--profile-callers` for a complete G3 diagnostic. It enables the
 profiler's more expensive stack walk and attributes kernel waits to their
@@ -1830,6 +1864,38 @@ not general interrupt or `POPF` emulation. The generated sequence is checked
 before build and run. If the guest entry returns with USB active, the host
 terminates the process rather than unmapping memory that guest worker threads
 could still access; clean in-process restart is not supported.
+
+### Seeded campaign saves
+
+`tools\campaign_save.py` prepares a save root that should let a test start
+a chosen campaign level from Mission Select without playing the levels
+before it. The game has not loaded a seeded save yet, so treat this as
+experimental; see
+[FINDINGS](FINDINGS.md#2026-12-15-campaign-saves-and-level-records).
+
+```powershell
+# The campaign levels, their keys and zone bundles.
+python tools\campaign_save.py levels
+
+# Copy a game-written campaign save (start a Quick Campaign once first) and
+# complete every level before e01.
+$seed = Join-Path $env:TEMP ("bruteforce-seed-" + [guid]::NewGuid().ToString("N"))
+python tools\campaign_save.py seed --next e01 --out $seed
+
+# Use it for one run, then inspect what the game wrote back.
+$env:BRUTEFORCE_SAVE_ROOT = $seed
+$env:RECOMP_SAVE_DIR = $seed
+python tools\build.py run --experimental-tutorial
+python tools\campaign_save.py show "$seed\UDATA\4d53001e\<slot>\campaign.xmb"
+```
+
+`seed` reads the data folder's saves unless `--from` names another save
+root. It copies the title files, the `TDATA` files and one save slot (the
+first, or `--slot`), and it refuses a non-empty `--out`. `--difficulty`
+picks the completion bit (default 1). `--header-word zero` clears the header
+word that is otherwise kept. `--set campaign/#f8ea029f=2` changes any
+gameflag; path parts are names or `#` hashes. The seed is local game-derived
+data; keep it out of the repository.
 
 All disc files, locally derived analysis, generated sources, downloaded
 tooling, and build products are excluded by `.gitignore`. Do not distribute

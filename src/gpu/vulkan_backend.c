@@ -462,6 +462,8 @@ typedef struct VulkanState {
     uint64_t present_sources_suppressed;
     VulkanPipeline pipelines[VULKAN_MAX_PIPELINES];
     unsigned pipeline_count;
+    double pipeline_create_ms;
+    double pipeline_create_max_ms;
     uint64_t clears;
     uint64_t draws;
     uint64_t readbacks;
@@ -2264,6 +2266,8 @@ static VkPipeline create_pipeline(const VulkanPipelineKey *key, VkResult *creati
 static VkPipeline cache_pipeline(const VulkanPipelineKey *key, VkResult *creation_result)
 {
     VkPipeline pipeline;
+    double started;
+    double elapsed;
     unsigned i;
     if (creation_result)
         *creation_result = VK_SUCCESS;
@@ -2275,9 +2279,19 @@ static VkPipeline cache_pipeline(const VulkanPipelineKey *key, VkResult *creatio
             *creation_result = VK_ERROR_TOO_MANY_OBJECTS;
         return VK_NULL_HANDLE;
     }
+    started = monotonic_ms();
     pipeline = create_pipeline(key, creation_result);
     if (!pipeline)
         return VK_NULL_HANDLE;
+    /* One line per pipeline, at most VULKAN_MAX_PIPELINES in a run: the flip
+     * says whether creation happened at load or as a first-use hitch in play
+     * (docs/NEXTSTEPS.md, F-V3 step 3). */
+    elapsed = monotonic_ms() - started;
+    s_vk.pipeline_create_ms += elapsed;
+    if (elapsed > s_vk.pipeline_create_max_ms)
+        s_vk.pipeline_create_max_ms = elapsed;
+    fprintf(stderr, "[GPU-Vulkan-PIPELINE] created %u at flip %llu in %.3f ms\n",
+            s_vk.pipeline_count + 1, (unsigned long long)s_vk.flips, elapsed);
     s_vk.pipelines[s_vk.pipeline_count].key = *key;
     s_vk.pipelines[s_vk.pipeline_count].pipeline = pipeline;
     s_vk.pipeline_count++;
@@ -6214,6 +6228,17 @@ void bruteforce_vulkan_test_submission_stats(
         *submissions = s_vk.submissions;
     if (max_batch_operations)
         *max_batch_operations = s_vk.max_batch_operations;
+}
+
+void bruteforce_vulkan_test_pipeline_stats(unsigned *count, double *total_ms,
+                                           double *max_ms)
+{
+    if (count)
+        *count = s_vk.pipeline_count;
+    if (total_ms)
+        *total_ms = s_vk.pipeline_create_ms;
+    if (max_ms)
+        *max_ms = s_vk.pipeline_create_max_ms;
 }
 
 void bruteforce_vulkan_test_zpass_poll_stats(uint64_t *deferred)

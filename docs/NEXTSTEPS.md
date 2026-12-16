@@ -686,7 +686,8 @@ is their observation until checked here:
   36,384,768-byte heap. Their working value was about 13,623 pages
   ([FINDINGS](FINDINGS.md#2026-12-15-big-block-heap-size-at-boot)).
   Remaining: load E01 and confirm that `objects-e01.ipn` loads and the
-  mission runs. This needs a route past the tutorial. This also gives
+  mission runs. E01 is the third campaign level, after m01; it needs the
+  campaign level route below. This also gives
   [UPSTREAM](UPSTREAM.md) item 6a a second load point.
 - **Rescue Brutus depth of field.** Check whether the "and Brutus" cutscene
   shot goes dark on D3D11: it reads the depth buffer as colour format `0x12`,
@@ -697,8 +698,32 @@ is their observation until checked here:
   covers `0x12` and `0x1E`. Its synthetic fixture matches the CPU path
   ([FINDINGS](FINDINGS.md#2026-12-15-depth-read-as-linear-colour-synthetic)).
   Remaining: run the shot on CPU and on D3D11 with the alias off and on, and
-  compare. This needs a route into mission 1, the same blocker as the E01
-  load.
+  compare. This needs the campaign level route below, into m01.
+- **Campaign level route.** Every
+  campaign level should be testable without playing through the ones before
+  it. The campaign has 18 levels and 39 zone bundles
+  (`campaign_save.py levels`). Steps:
+  1. *Done 2026-12-15, static:* the per-level records in `campaign.xmb`,
+     their completion bits, and the Mission Select status logic
+     ([FINDINGS](FINDINGS.md#2026-12-15-campaign-saves-and-level-records)).
+  2. *Done 2026-12-15, synthetic:* a BXML encoder (all 759 descriptors and
+     the local saves round-trip to the same tree) and `tools\campaign_save.py`,
+     which seeds a save root with the levels before a chosen level completed.
+  3. *Open, needs one operator-reviewed run (approval required):* load a
+     seeded save with `--next e01` and read Mission Select's status for m01,
+     e01 and m02. This settles two unknowns. First, whether a completed
+     record alone unlocks the next level. Second, whether the game accepts a
+     rewritten file while the header word at `0x0C`, which is not derived
+     yet, is kept unchanged; if not, try `--header-word zero`. Then run
+     `campaign_save.py show` on the save the game writes back.
+  4. A bench option that seeds the save, scripts the menu route to a level,
+     and detects the world. It records load errors and holds for a fixed
+     time under scripted input. Zones after a level's first (`_b`, `_x`,
+     ...) are reached by playing on, or later by a title-side start-zone
+     hook if a save cannot select them.
+
+  A sweep of every level needs a run per level and renderer, so each sweep
+  needs approval beyond the three-run limit.
 - **Aim assist under mouse aim.** Decide with the user whether mouse aim
   should switch off lock-on and stick friction/magnetism (addresses in
   FINDINGS) before changing anything.
@@ -1169,24 +1194,42 @@ Steps, in order:
    3. Persistent `VkPipelineCache`, keyed on the driver and device UUID, the
       DXC identity and the binding ABI (part of F4's cache identity), only
       if a bounded trace shows first-use pipeline hitches. Otherwise record
-      it as not needed.
+      it as not needed. *Trace in place 2026-12-15:* stored retail logs show
+      about 30 pipelines a run, most created at level load and a few during
+      play. Each creation now logs its flip and time, and `bench.py`
+      summarizes them
+      ([FINDINGS](FINDINGS.md#vulkan-pipeline-creation-in-retail-runs-f-v3-step-3-2026-12-15)).
+      Still open: the retail creation times, taken from F-V2's
+      operator-reviewed run with no extra game run, and then the decision.
    4. GPU texture decode only if F-V6 attributes the gap to the 17.59%
       texture-snapshot cost or to CPU decode. Until then, the launchers
       disable the option for Vulkan.
    5. Depth-texture and packed-stencil aliases stay unsupported on Vulkan
       while they are experimental on D3D11. The launchers disable them for
       Vulkan, and explicit variables fail closed.
-4. **F-V4: Launcher integration (exposed as experimental first).** In
-   `tools/launcher.py` and `recomplauncher.json`, add a Vulkan renderer
-   choice labelled Experimental until F-V7. Replace the single `gpu_only`
-   flag with availability per backend, matching F-V1's matrix. Set
-   `RECOMP_VULKAN_PRESENT`, bump the settings version without overwriting
-   saved explicit choices, add the Vulkan 1.3 requirement to the
-   RecompLauncher manifest, and show the structured startup stage and
-   reason from `renderer_startup` when Vulkan fails. Extend the launcher
-   tests to cover the mapping, the migration and the disabled options.
-   *Gate:* launcher tests pass, and one manual launch per launcher reaches
-   the title on Vulkan.
+4. **F-V4: Launcher integration (exposed as experimental first; code and
+   tests done 2026-12-14, manual launches open).** Both launchers offer
+   **Vulkan (experimental)**, labelled so until F-V7. Each setting now lists
+   the renderers it applies to, replacing `gpu_only`: resolution, vertex
+   programs, visibility and texture filtering apply to D3D11 and Vulkan;
+   texture decode, the shader cache, shared presentation and both aliases
+   are D3D11-only, are disabled for Vulkan with the reason shown, and are
+   sent as `0` so they never reach F-V1's fails-closed or ignored classes.
+   Saved D3D11 choices are kept. The launcher sets
+   `RECOMP_VULKAN_PRESENT=1` for Vulkan. RecompLauncher's `when` takes exact
+   values only, with no "or", so settings version 7 adds a derived
+   `hardware_renderer` key that the launcher always recomputes from the
+   renderer and writes back once on upgrade; no saved choice changes. The
+   manifest declares Vulkan 1.3 under `system.windows.graphics` and
+   validates against the published schema. A failed Vulkan start is read
+   from the game's `[GPU] explicit Vulkan startup ...` line: the window
+   shows the stage and reason, and `--play` prints them and returns 122,
+   which the manifest explains. Launcher tests cover the mapping, the
+   migration, the disabled options and their reasons, the manifest
+   conditions and the failure report (65 passed).
+   *Gate, still open:* one manual launch per launcher reaches the title on
+   Vulkan. That needs a game run with the operator, and can share F-V2's
+   operator-reviewed run.
 5. **F-V5: Matched-frame parity.** Compare matched CPU, D3D11 and Vulkan
    frames for the opening movies, menus, stationary Basic Controls,
    scripted movement, fades, HUD, render-to-texture, PVIDEO and CPU

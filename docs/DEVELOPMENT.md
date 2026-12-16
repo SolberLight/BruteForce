@@ -25,6 +25,14 @@ python -m pytest -q tests\test_build.py tests\test_launcher.py `
   -k "prepare or build_tools or visual_studio or stale or heartbeat or headless or recomplauncher or requested_log or data_folder or settings_follow"
 ```
 
+The launcher's Vulkan choice (option mapping, per-renderer availability and
+reasons, the `hardware_renderer` migration and the startup-failure report)
+has its own selection:
+
+```powershell
+python -m pytest -q tests\test_launcher.py -k "vulkan or renderer or recomplauncher or window_controls"
+```
+
 To validate `recomplauncher.json` itself, check it against the published
 schema at <https://recomplauncher.com/schema/recomplauncher.json> with any
 JSON Schema (draft 7) validator.
@@ -48,12 +56,18 @@ python -m pytest -q tests\test_compare_frames.py
 The asset-format readers in `tools\bfassets` (bundle safety, name hash,
 BXSD schemas, and BXML descriptors with LZSS back-references, multiple
 blocks and interleaved values) have synthetic coverage, including
-truncated, trailing, and malformed inputs. The owned-disc check,
-`python tools\assets.py verify`, is described in
+truncated, trailing, and malformed inputs. So does the BXML encoder: one-
+and multi-block round trips with and without compression, overlapping
+back-references, extended counts and the header fields. The campaign-save
+seeder (`tools\campaign_save.py`) is covered on synthetic campaign and save
+documents: level order, completion bits, the kept or zeroed header word,
+`--set`, the copied save layout and its refusals. The owned-disc check,
+`python tools\assets.py verify` (add `--roundtrip` to re-encode every
+descriptor), is described in
 [ASSETFORMATS.md](./ASSETFORMATS.md#reproduce-the-observations).
 
 ```powershell
-python -m pytest -q tests\test_assets.py
+python -m pytest -q tests\test_assets.py tests\test_campaign_save.py
 ```
 
 The Vulkan source build uses pinned Vulkan-Headers and DXC dependencies.
@@ -118,6 +132,7 @@ rewrites, depth/RGB565 readback, compatible full/self/subregion color aliases,
 clean CPU-written tracked-surface preservation, upload before a later partial
 clear, reported GPU-wins handling for a dirty guest/GPU conflict, and the
 submission wait retained by a guest-coherent full clear,
+timed pipeline creation with no new pipeline for repeated draws,
 inclusive/exclusive window-clip unions, incomplete-axis passthrough, AA-scaled
 inclusive bounds, unaffected clears, suppressed clipped-fragment depth writes,
 and clipping on base, CPU-transformed extended and gathered GPU-VSH draws,

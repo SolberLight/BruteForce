@@ -3,6 +3,8 @@
 Commands:
   verify  Decode every BXSD schema and nonempty BXML descriptor (the
           ASSETFORMATS M0 gate) and report any that do not parse exactly.
+          With --roundtrip, also re-encode each descriptor and check that
+          it decodes to the same tree.
   dump    Write one BXML member as a JSON tree.
   names   Build local name-hash candidates from the executable and bundles.
 
@@ -22,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bfassets import FormatError  # noqa: E402
 from bfassets.bundle import iter_members, read_member  # noqa: E402
-from bfassets.bxml import EnumValue, StringId, parse_document  # noqa: E402
+from bfassets.bxml import EnumValue, StringId, encode_document, parse_document  # noqa: E402
 from bfassets.bxsd import SchemaSet, parse_schema  # noqa: E402
 from bfassets.names import crc_update, label, name_hash  # noqa: E402
 
@@ -55,6 +57,7 @@ def cmd_verify(args):
     schema_set = SchemaSet(s for _, s in schemas)
     print(f"schemas: {len(schemas)} parsed to their end")
     ok = blocks = multi = 0
+    round_ok = identical = 0
     failures = []
     families = Counter()
     for bundle in bundles(args.data):
@@ -64,12 +67,28 @@ def cmd_verify(args):
             except FormatError as error:
                 failures.append((name, str(error)))
                 continue
+            if args.roundtrip:
+                try:
+                    encoded = encode_document(doc, schema_set)
+                    again = parse_document(encoded, schema_set)
+                except FormatError as error:
+                    failures.append((name, f"re-encode: {error}"))
+                    continue
+                before = (doc.root, doc.names, doc.namespaces)
+                if (again.root, again.names, again.namespaces) != before:
+                    failures.append((name, "re-encoded tree differs"))
+                    continue
+                round_ok += 1
+                identical += encoded == data
             ok += 1
             blocks += doc.blocks
             multi += doc.blocks > 1
             families[re.sub(r"[-_].*$|\.xmb$", "", Path(name).name)] += 1
     print(f"descriptors: {ok} parsed exactly, {len(failures)} failed")
     print(f"token blocks: {blocks} ({multi} descriptors use more than one)")
+    if args.roundtrip:
+        print(f"round trip: {round_ok} re-encoded to the same tree "
+              f"({identical} byte-identical)")
     for name, error in failures[:20]:
         print(f"  FAIL {name}: {error}")
     print(f"elapsed: {time.perf_counter() - started:.1f} s")
@@ -196,7 +215,9 @@ def main(argv=None):
     parser.add_argument("--data", type=Path, default=DEFAULT_DATA,
                         help="directory holding the disc's data\\*.tgz bundles")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("verify", help="decode every schema and descriptor")
+    verify = sub.add_parser("verify", help="decode every schema and descriptor")
+    verify.add_argument("--roundtrip", action="store_true",
+                        help="also re-encode each descriptor and compare the trees")
     dump = sub.add_parser("dump", help="write one descriptor as JSON")
     dump.add_argument("bundle", help="bundle file name, for example tutorial.tgz")
     dump.add_argument("member", help="member path, for example tutorial/textures-tutorial.xmb")

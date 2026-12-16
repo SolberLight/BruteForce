@@ -313,6 +313,8 @@ def test_parse_runtime_diagnostics():
         '[GPU-PSCACHE] compiled in 12.500 ms\n'
         '[GPU-PSCACHE] compiled in 7.250 ms\n'
         '[GPU-PSCACHE] hit in 0.375 ms\n'
+        '[GPU-Vulkan-PIPELINE] created 1 at flip 0 in 2.500 ms\n'
+        '[GPU-Vulkan-PIPELINE] created 2 at flip 8123 in 11.250 ms\n'
         '[PFB-WAIT] event-driven flush wait enabled (200 us IRQ backstop)\n'
         '[PFB-WAIT] waits=100 acks=100 event_wakes=95 timer_wakes=20 '
         'spurious_wakes=0 rechecks=15 safe_points=115\n'
@@ -407,6 +409,13 @@ def test_parse_runtime_diagnostics():
     assert diagnostics["shader_cache"] == {
         "compiled": {"count": 2, "total_ms": 19.75, "max_ms": 12.5},
         "hits": {"count": 1, "total_ms": 0.375, "max_ms": 0.375},
+    }
+    assert diagnostics["vulkan_pipelines"] == {
+        "count": 2, "total_ms": 13.75, "max_ms": 11.25,
+        "events": [
+            {"index": 1, "flip": 0, "elapsed_ms": 2.5},
+            {"index": 2, "flip": 8123, "elapsed_ms": 11.25},
+        ],
     }
     assert diagnostics["pfb_flush_wait"] == {
         "enabled": True,

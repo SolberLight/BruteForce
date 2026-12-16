@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -15,7 +16,13 @@ from tkinter import messagebox, ttk
 import build
 
 
-SETTINGS_VERSION = 6
+SETTINGS_VERSION = 7
+
+# The renderers a setting can apply to. A setting used by only some of them is
+# disabled for the others, with the reason from UNUSED_REASONS (F-V4).
+RENDERERS = frozenset({"cpu", "d3d11", "vulkan"})
+HARDWARE = frozenset({"d3d11", "vulkan"})
+D3D11_ONLY = frozenset({"d3d11"})
 
 
 @dataclass(frozen=True)
@@ -26,7 +33,7 @@ class Setting:
     description: str
     choices: tuple[tuple[str, str], ...]
     default: str
-    gpu_only: bool = False
+    renderers: frozenset = RENDERERS
 
 
 SETTINGS = (
@@ -137,39 +144,42 @@ SETTINGS = (
     ),
     Setting(
         "renderer", "Graphics", "Renderer",
-        "Direct3D 11 is the default hardware renderer. CPU remains available as the reference path.",
-        (("cpu", "CPU reference"), ("d3d11", "Direct3D 11 (default)")), "d3d11",
+        "Direct3D 11 is the default hardware renderer. Vulkan is experimental and needs a "
+        "Vulkan 1.3 graphics driver; if it cannot start, the game stops and says why, and "
+        "Direct3D 11 still works. CPU remains available as the reference path.",
+        (("cpu", "CPU reference"), ("d3d11", "Direct3D 11 (default)"),
+         ("vulkan", "Vulkan (experimental)")), "d3d11",
     ),
     Setting(
         "resolution", "Graphics", "Internal resolution",
-        "Render D3D11 surfaces at the guest resolution, a fixed picture height, or the window's native 4:3 picture. 4K is the default; choose a lower setting if the game runs slowly. A height above the window's is averaged down, which smooths jagged edges (supersampling).",
+        "Render the hardware renderer's surfaces at the guest resolution, a fixed picture height, or the window's native 4:3 picture. 4K is the default; choose a lower setting if the game runs slowly. A height above the window's is averaged down, which smooths jagged edges (supersampling).",
         (("native", "Native (match output)"), ("4.5", "2160p (4K, default)"), ("3", "1440p"),
-         ("2.25", "1080p"), ("1.5", "720p"), ("1", "480p (guest)")), "4.5", True,
+         ("2.25", "1080p"), ("1.5", "720p"), ("1", "480p (guest)")), "4.5", HARDWARE,
     ),
     Setting(
         "gpu_vsh", "Graphics", "Vertex programs",
         "Use GPU vertex programs, or keep their transformation on the CPU for comparison.",
-        (("1", "GPU"), ("0", "CPU")), "1", True,
+        (("1", "GPU"), ("0", "CPU")), "1", HARDWARE,
     ),
     Setting(
         "gpu_textures", "Graphics", "Texture decoding",
         "Decode supported textures on the GPU, or use the CPU decoder for comparison.",
-        (("1", "GPU"), ("0", "CPU")), "1", True,
+        (("1", "GPU"), ("0", "CPU")), "1", D3D11_ONLY,
     ),
     Setting(
         "shader_cache", "Graphics", "Persistent pixel-shader cache",
         "Reuse compiled combiner shaders on later launches, avoiding compile pauses in scenes already seen.",
-        (("0", "Off"), ("1", "On (default)")), "1", True,
+        (("0", "Off"), ("1", "On (default)")), "1", D3D11_ONLY,
     ),
     Setting(
         "visibility", "Graphics", "Visibility reports",
         "Asynchronous reports avoid stalling the game on the GPU. Synchronous is the slower comparison path.",
-        (("async", "Asynchronous (default)"), ("sync", "Synchronous")), "async", True,
+        (("async", "Asynchronous (default)"), ("sync", "Synchronous")), "async", HARDWARE,
     ),
     Setting(
         "texture_filtering", "Graphics", "Mipmaps and anisotropic filtering",
         "Sample the mip levels the game supplies for most world textures, optionally with 8x anisotropy. On by default; not yet checked against the console.",
-        (("0", "Off"), ("mips", "Mipmaps (default)"), ("aniso", "Mipmaps + 8x anisotropic")), "mips", True,
+        (("0", "Off"), ("mips", "Mipmaps (default)"), ("aniso", "Mipmaps + 8x anisotropic")), "mips", HARDWARE,
     ),
     Setting(
         "window_clip", "Experimental", "Guest window clipping",
@@ -186,20 +196,44 @@ SETTINGS = (
     Setting(
         "depth_texture", "Experimental", "Depth texture aliases",
         "Allow supported exact D24S8 depth aliases. Other alias layouts are not supported.",
-        (("0", "Off"), ("1", "On")), "0", True,
+        (("0", "Off"), ("1", "On")), "0", D3D11_ONLY,
     ),
     Setting(
         "stencil_alias", "Experimental", "Packed depth/stencil aliases",
         "Use GPU stencil for supported exact aliases. May darken glow; gameplay fidelity is unverified.",
-        (("0", "Off"), ("1", "On")), "0", True,
+        (("0", "Off"), ("1", "On")), "0", D3D11_ONLY,
     ),
     Setting(
         "direct_present", "Experimental", "Shared GPU presentation",
         "Present a GPU snapshot when eligible. Internal resolutions above 480p enable this automatically.",
-        (("0", "Off"), ("1", "On")), "0", True,
+        (("0", "Off"), ("1", "On")), "0", D3D11_ONLY,
     ),
 )
 BY_KEY = {setting.key: setting for setting in SETTINGS}
+# Why a setting is disabled for a renderer that does not use it
+# (docs/RENDERING.md, Vulkan option support).
+UNUSED_REASONS = {
+    ("cpu", HARDWARE): "Used only by the Direct3D 11 and Vulkan renderers.",
+    ("cpu", D3D11_ONLY): "Used only by the Direct3D 11 renderer.",
+    ("vulkan", "gpu_textures"): "Not available with Vulkan, which decodes textures on the CPU.",
+    ("vulkan", "shader_cache"): "Not needed with Vulkan, whose shaders are compiled when the game is built.",
+    ("vulkan", "depth_texture"): "Direct3D 11 only while it is experimental.",
+    ("vulkan", "stencil_alias"): "Direct3D 11 only while it is experimental.",
+    ("vulkan", "direct_present"): "Not needed with Vulkan, which presents its own frames.",
+}
+# Settings the launcher derives from others, written so that RecompLauncher's
+# conditions (exact values only, no "or") can grey out the options that need a
+# hardware renderer.
+DERIVED_SETTINGS = {"hardware_renderer": ("0", "1")}
+
+
+def unused_reason(setting, renderer):
+    """Why the setting is disabled for this renderer, or None if it is used."""
+    if renderer in setting.renderers:
+        return None
+    return UNUSED_REASONS.get((renderer, setting.key)) or UNUSED_REASONS[(renderer, setting.renderers)]
+
+
 # The title reads only the 60 Hz bit of the Xbox video settings, so offering
 # the console's widescreen setting would change nothing (docs/FINDINGS.md).
 TAB_NOTES = {
@@ -506,6 +540,7 @@ def _managed_input_variable(key):
 
 DEFAULTS = {setting.key: setting.default for setting in SETTINGS}
 DEFAULTS.update(BINDING_DEFAULTS)
+DEFAULTS["hardware_renderer"] = "1"
 
 
 class LauncherError(ValueError):
@@ -522,12 +557,17 @@ def settings_path(env=None):
 def validate_settings(values):
     if not isinstance(values, dict):
         raise LauncherError("Settings must be a JSON object")
-    unknown = set(values) - set(BY_KEY) - set(BINDING_DEFAULTS) - LEGACY_SETTINGS
+    unknown = (set(values) - set(BY_KEY) - set(BINDING_DEFAULTS) - set(DERIVED_SETTINGS)
+               - LEGACY_SETTINGS)
     if unknown:
         raise LauncherError(f"Unknown settings: {', '.join(sorted(unknown))}")
     result = DEFAULTS.copy()
     for key, value in values.items():
         if key in LEGACY_SETTINGS:
+            continue
+        if key in DERIVED_SETTINGS:
+            if value not in DERIVED_SETTINGS[key]:
+                raise LauncherError(f"Invalid value for {key}: {value!r}")
             continue
         if key in BINDING_DEFAULTS:
             # Free text, as RecompLauncher writes it; a name the game cannot
@@ -539,6 +579,8 @@ def validate_settings(values):
         if not isinstance(value, str) or value not in dict(BY_KEY[key].choices):
             raise LauncherError(f"Invalid value for {key}: {value!r}")
         result[key] = value
+    # Always follows the renderer, whatever the file held.
+    result["hardware_renderer"] = "0" if result["renderer"] == "cpu" else "1"
     return result
 
 
@@ -573,6 +615,8 @@ def load_settings(path):
         if data["version"] < 6 and settings.get("resolution", "1") == "1":
             aliases = settings.get("depth_texture") == "1" or settings.get("stencil_alias") == "1"
             settings["resolution"] = "1" if aliases else "4.5"
+        # Version 7 adds hardware_renderer, which validate_settings derives
+        # from the renderer; writing it back lets RecompLauncher read it.
     result = validate_settings(settings)
     if upgraded:
         # Write the upgrade back, so it is made once: RecompLauncher edits the
@@ -591,7 +635,15 @@ def save_settings(path, values):
 
 def game_environment(values, base_env=None):
     settings = validate_settings(values)
-    if settings["resolution"] != "1" and (
+    vulkan = settings["renderer"] == "vulkan"
+    if vulkan:
+        # The options Vulkan does not use are sent off: the texture decode and
+        # alias options would stop its startup, and the others would only log
+        # that they are ignored (docs/RENDERING.md, Vulkan option support).
+        settings.update({key: "0" for key in (
+            "gpu_textures", "shader_cache", "depth_texture", "stencil_alias", "direct_present",
+        )})
+    if not vulkan and settings["resolution"] != "1" and (
         settings["depth_texture"] == "1" or settings["stencil_alias"] == "1"
     ):
         raise LauncherError(
@@ -621,9 +673,12 @@ def game_environment(values, base_env=None):
         "RECOMP_GPU_MIPS": "0" if settings["texture_filtering"] == "0" else "1",
         "RECOMP_GPU_ANISO": "1" if settings["texture_filtering"] == "aniso" else "0",
         "RECOMP_GPU_DIRECT_PRESENT": (
-            "1" if settings["resolution"] != "1" else settings["direct_present"]
+            "1" if settings["resolution"] != "1" and not vulkan else settings["direct_present"]
         ),
     })
+    if vulkan:
+        # Native Vulkan presentation; 0 is the CPU-presented diagnostic.
+        env["RECOMP_VULKAN_PRESENT"] = "1"
     if settings["resolution"] != "native":
         for key in tuple(env):
             if key.upper() == "RECOMP_GPU_OUTPUT":
@@ -644,6 +699,29 @@ def game_environment(values, base_env=None):
             )
         env["RECOMP_PROGRAM_NEAR_ZERO"] = settings["program_near_zero"]
     return env
+
+
+# The game's line when an explicit Vulkan startup fails (src/main.c,
+# configure_renderer): the status, the stage and the reason.
+_VULKAN_STARTUP_FAILURE = re.compile(
+    r"\[GPU\] explicit Vulkan startup "
+    r"(unavailable|invalid configuration|initialization failed|unknown failure) "
+    r"at (.+?): (.*)"
+)
+
+
+def vulkan_startup_failure(log_path):
+    """The reason Vulkan could not start, from the game's log, or None."""
+    try:
+        with Path(log_path).open("r", encoding="utf-8", errors="replace") as log:
+            for line in log:
+                match = _VULKAN_STARTUP_FAILURE.search(line)
+                if match:
+                    status, stage, reason = match.groups()
+                    return f"{reason} ({status} at stage {stage})"
+    except OSError:
+        pass
+    return None
 
 
 def start_game(values, base_env=None, log_path=None):
@@ -774,6 +852,7 @@ class Launcher:
         self.log_path = None
         self.variables = {}
         self.boxes = {}
+        self.notes = {}             # each setting's description label
         self.key_values = {}        # key_<control>: its keys as saved ("W|Numpad8")
         self.key_labels = {}        # key_<control>: the keys as shown
         self.key_buttons = {}
@@ -825,9 +904,9 @@ class Launcher:
                 state="readonly", width=28,
             )
             box.grid(row=row, column=1, sticky="e", padx=(12, 0), pady=(5, 0))
-            ttk.Label(frame, text=setting.description, wraplength=690).grid(
-                row=row + 1, column=0, columnspan=2, sticky="w", pady=(0, 5)
-            )
+            note = ttk.Label(frame, text=setting.description, wraplength=690)
+            note.grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=(0, 5))
+            self.notes[setting.key] = note
             self.boxes[setting.key] = box
             rows[setting.tab] += 2
         self.boxes["renderer"].bind("<<ComboboxSelected>>", self.refresh)
@@ -1044,10 +1123,16 @@ class Launcher:
         return validate_settings(result)
 
     def refresh(self, _event=None):
-        gpu = self.variables["renderer"].get() == dict(BY_KEY["renderer"].choices)["d3d11"]
+        labels = {text: value for value, text in BY_KEY["renderer"].choices}
+        renderer = labels[self.variables["renderer"].get()]
         for setting in SETTINGS:
-            if setting.gpu_only:
-                self.boxes[setting.key].configure(state="readonly" if gpu else "disabled")
+            if setting.renderers == RENDERERS:
+                continue
+            reason = unused_reason(setting, renderer)
+            self.boxes[setting.key].configure(state="disabled" if reason else "readonly")
+            self.notes[setting.key].configure(
+                text=setting.description + (f" {reason}" if reason else "")
+            )
         aim = self.aim_on()
         for key in MOUSE_SETTINGS[1:]:
             self.boxes[key].configure(state="readonly" if aim else "disabled")
@@ -1108,10 +1193,13 @@ class Launcher:
         self.play_button.configure(state="normal")
         self.status.configure(text=f"Game exited with code {code}. Output: {self.log_path}")
         if code:
-            messagebox.showerror(
-                "Brute Force", f"The game exited with code {code}.\n\nLog: {self.log_path}",
-                parent=self.root,
-            )
+            failure = vulkan_startup_failure(self.log_path)
+            if failure:
+                message = (f"Vulkan could not start: {failure}\n\nChoose Direct3D 11 as the "
+                           f"renderer to play without it.\n\nLog: {self.log_path}")
+            else:
+                message = f"The game exited with code {code}.\n\nLog: {self.log_path}"
+            messagebox.showerror("Brute Force", message, parent=self.root)
 
     def open_log(self):
         try:
@@ -1130,6 +1218,7 @@ class Launcher:
 # Exit codes of --play when the game cannot start; recomplauncher.json explains them.
 PLAY_START_FAILED = 120
 PLAY_SETTINGS_INVALID = 121
+PLAY_VULKAN_FAILED = 122
 
 
 def play(config=None, log_path=None, base_env=None):
@@ -1152,7 +1241,13 @@ def play(config=None, log_path=None, base_env=None):
         print(f"Error: {exc}", file=sys.stderr)
         return PLAY_START_FAILED
     print(f"Game output: {log}", flush=True)
-    return process.wait()
+    code = process.wait()
+    if code and values["renderer"] == "vulkan":
+        failure = vulkan_startup_failure(log)
+        if failure:
+            print(f"Error: Vulkan could not start: {failure}", file=sys.stderr)
+            return PLAY_VULKAN_FAILED
+    return code
 
 
 def run_headless(argv):

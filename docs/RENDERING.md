@@ -1517,9 +1517,12 @@ setting-to-environment mapping.
 
 Confirmed 2026-12-14 (F-V1) by startup-only probes in
 [vulkan_test.c](../tests/vulkan_test.c), which reach the options check
-before the Vulkan loader and so run without a device. The launchers do not
-offer Vulkan yet; F-V4 will disable the unsupported options for it. Each
-option the D3D11 path reads falls into one of four classes:
+before the Vulkan loader and so run without a device. Since F-V4
+(2026-12-14) both launchers offer Vulkan as an experimental renderer: they
+disable the fails-closed and ignored options for it, with the reason shown,
+and send them as `0`, so a launcher start never reaches those classes. See
+the [user guide](USER_GUIDE.md#vulkan-in-the-launchers). Each option the
+D3D11 path reads falls into one of four classes:
 
 - **Works:** honoured by the Vulkan backend.
 - **Fallback:** accepted and drawn another way, with a log line. Since F-V3
@@ -1544,7 +1547,7 @@ option the D3D11 path reads falls into one of four classes:
 | `RECOMP_GPU_ANISO` | Works with `RECOMP_GPU_MIPS=1`; otherwise inactive | 8x on eligible mipped samplers, with linear mip filtering as on D3D11 (F-V3, 2026-12-14). Startup then requires `samplerAnisotropy`, and a device without it is rejected with that reason. Alone, it logs that it is inactive. Oblique mip-probe fixture; invalid values fail closed. |
 | `RECOMP_GPU_TEX_DECODE` | Fails closed | Vulkan decodes textures on the CPU, which unset or `0` describes. |
 | `RECOMP_GPU_DEPTH_TEXTURE`, `RECOMP_GPU_STENCIL_ALIAS` | Fails closed | Experimental and D3D11-only. |
-| `RECOMP_GPU_PSCACHE` | Ignored | Shaders are SPIR-V compiled at build time; there is no `VkPipelineCache` persistence. |
+| `RECOMP_GPU_PSCACHE` | Ignored | Shaders are SPIR-V compiled at build time; there is no `VkPipelineCache` persistence. Each pipeline creation is logged as a `[GPU-Vulkan-PIPELINE]` event with its flip and time (F-V3 step 3). |
 | `RECOMP_GPU_DIRECT_PRESENT` | Ignored | `RECOMP_VULKAN_PRESENT` selects Vulkan presentation. |
 
 The successful fixture startup runs with the values a launcher sends for
@@ -1555,7 +1558,7 @@ alongside the device, mips, presentation and scale.
 
 The launcher starts the tutorial configuration. To compare the renderers
 from the command line after building, set `RECOMP_GPU` to `cpu`, `d3d11` or
-the bring-up-only `vulkan` and run
+the experimental `vulkan` and run
 `python tools\build.py run --experimental-tutorial`; keep all other settings
 and the scene controlled. Full setup and options are in the
 [user guide](./USER_GUIDE.md#d3d11-vulkan-and-benchmark-diagnostics).

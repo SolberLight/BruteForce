@@ -60,9 +60,11 @@ def test_settings_round_trip_and_missing_defaults(tmp_path):
     launcher.save_settings(path, values)
     assert launcher.load_settings(path) == values
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert data == {"version": 6, "settings": values}
+    assert data == {"version": 7, "settings": values}
     path.write_text('{"version": 1, "settings": {"renderer": "cpu"}}', encoding="utf-8")
-    assert launcher.load_settings(path) == {**launcher.DEFAULTS, "renderer": "cpu"}
+    assert launcher.load_settings(path) == {
+        **launcher.DEFAULTS, "renderer": "cpu", "hardware_renderer": "0",
+    }
     path.write_text(
         '{"version": 1, "settings": {"program_near_zero": "inherit"}}', encoding="utf-8"
     )
@@ -117,7 +119,7 @@ def test_old_480p_setting_moves_to_4k_once(tmp_path):
     # when another launcher edits the settings without changing the version.
     upgrade({"resolution": "1"})
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert (data["version"], data["settings"]["resolution"]) == (6, "4.5")
+    assert (data["version"], data["settings"]["resolution"]) == (7, "4.5")
     data["settings"]["resolution"] = "1"
     path.write_text(json.dumps(data), encoding="utf-8")
     assert launcher.load_settings(path)["resolution"] == "1"
@@ -130,7 +132,9 @@ def test_old_480p_setting_moves_to_4k_once(tmp_path):
 @pytest.mark.parametrize("data", [
     "not json",
     "[]",
-    '{"version": 7, "settings": {}}',
+    '{"version": 8, "settings": {}}',
+    '{"version": 7, "settings": {"hardware_renderer": "2"}}',
+    '{"version": 7, "settings": {"renderer": "d3d12"}}',
     '{"version": 0, "settings": {}}',
     '{"version": true, "settings": {}}',
     '{"version": 1, "settings": {"unexpected": "1"}}',
@@ -240,6 +244,103 @@ def test_upscaling_choice_sets_the_presenter_and_the_gpu_resolve():
     for value in ("0.3", "-1", "3"):
         with pytest.raises(launcher.LauncherError, match="fsr_sharpness"):
             launcher.game_environment({"fsr_sharpness": value}, {})
+
+
+def test_vulkan_sends_its_options_and_turns_off_the_ones_it_does_not_use():
+    values = {
+        "renderer": "vulkan", "resolution": "2.25", "gpu_vsh": "0", "visibility": "sync",
+        "texture_filtering": "aniso", "present_filter": "fsr1",
+        # Saved for Direct3D 11; Vulkan would stop at startup or ignore them.
+        "gpu_textures": "1", "shader_cache": "1", "depth_texture": "1",
+        "stencil_alias": "1", "direct_present": "1",
+    }
+    env = launcher.game_environment(values, {"RECOMP_VULKAN_PRESENT": "0"})
+    assert {name: env[name] for name in (
+        "RECOMP_GPU", "RECOMP_VULKAN_PRESENT", "RECOMP_GPU_SCALE", "RECOMP_GPU_VSH",
+        "RECOMP_GPU_ZPASS", "RECOMP_GPU_MIPS", "RECOMP_GPU_ANISO", "RECOMP_GPU_UPSCALE",
+        "RECOMP_PRESENT_FILTER", "RECOMP_GPU_TEX_DECODE", "RECOMP_GPU_PSCACHE",
+        "RECOMP_GPU_DEPTH_TEXTURE", "RECOMP_GPU_STENCIL_ALIAS", "RECOMP_GPU_DIRECT_PRESENT",
+    )} == {
+        "RECOMP_GPU": "vulkan", "RECOMP_VULKAN_PRESENT": "1", "RECOMP_GPU_SCALE": "2.25",
+        "RECOMP_GPU_VSH": "0", "RECOMP_GPU_ZPASS": "sync", "RECOMP_GPU_MIPS": "1",
+        "RECOMP_GPU_ANISO": "1", "RECOMP_GPU_UPSCALE": "fsr1", "RECOMP_PRESENT_FILTER": "fsr1",
+        "RECOMP_GPU_TEX_DECODE": "0", "RECOMP_GPU_PSCACHE": "0",
+        "RECOMP_GPU_DEPTH_TEXTURE": "0", "RECOMP_GPU_STENCIL_ALIAS": "0",
+        "RECOMP_GPU_DIRECT_PRESENT": "0",
+    }
+    # The saved Direct3D 11 choices are kept for when it is chosen again.
+    assert values["gpu_textures"] == "1"
+    assert launcher.game_environment({"renderer": "d3d11"}, {})["RECOMP_GPU_TEX_DECODE"] == "1"
+    assert "RECOMP_VULKAN_PRESENT" not in launcher.game_environment({}, {})
+
+
+def test_every_option_a_renderer_does_not_use_says_why():
+    assert launcher.BY_KEY["renderer"].choices[-1] == ("vulkan", "Vulkan (experimental)")
+    assert launcher.BY_KEY["renderer"].default == "d3d11"
+    for setting in launcher.SETTINGS:
+        for renderer in launcher.RENDERERS:
+            reason = launcher.unused_reason(setting, renderer)
+            assert (reason is None) == (renderer in setting.renderers), (setting.key, renderer)
+    vulkan = {s.key for s in launcher.SETTINGS if launcher.unused_reason(s, "vulkan")}
+    assert vulkan == {"gpu_textures", "shader_cache", "depth_texture", "stencil_alias",
+                      "direct_present"}
+    assert "CPU" in launcher.unused_reason(launcher.BY_KEY["gpu_textures"], "vulkan")
+
+
+def test_hardware_renderer_follows_the_renderer(tmp_path):
+    for renderer, hardware in (("cpu", "0"), ("d3d11", "1"), ("vulkan", "1")):
+        assert launcher.validate_settings(
+            {"renderer": renderer, "hardware_renderer": "0" if hardware == "1" else "1"}
+        )["hardware_renderer"] == hardware
+    # A version 6 file gains it once, written back for RecompLauncher.
+    path = tmp_path / "settings.json"
+    path.write_text('{"version": 6, "settings": {"renderer": "cpu"}}', encoding="utf-8")
+    assert launcher.load_settings(path)["hardware_renderer"] == "0"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert (data["version"], data["settings"]["hardware_renderer"]) == (7, "0")
+    assert data["settings"]["renderer"] == "cpu"
+
+
+VULKAN_FAILURE = (
+    "[GPU] explicit Vulkan startup unavailable at device: "
+    "no Vulkan 1.3 device: last rejected: missing samplerAnisotropy\n"
+)
+
+
+def test_vulkan_startup_failure_is_read_from_the_log(tmp_path):
+    log = tmp_path / "game.log"
+    log.write_text("Brute Force launcher: game stdout and stderr\n" + VULKAN_FAILURE, encoding="utf-8")
+    assert launcher.vulkan_startup_failure(log) == (
+        "no Vulkan 1.3 device: last rejected: missing samplerAnisotropy "
+        "(unavailable at stage device)"
+    )
+    log.write_text("[GPU] explicit Vulkan startup invalid configuration at options: "
+                   "RECOMP_GPU_TEX_DECODE=1 is not supported\n", encoding="utf-8")
+    assert launcher.vulkan_startup_failure(log).endswith("(invalid configuration at stage options)")
+    log.write_text("Guest entry point returned\n", encoding="utf-8")
+    assert launcher.vulkan_startup_failure(log) is None
+    assert launcher.vulkan_startup_failure(tmp_path / "missing.log") is None
+
+
+def test_headless_play_reports_a_vulkan_startup_failure(tmp_path, monkeypatch, capsys):
+    env = {"LOCALAPPDATA": str(tmp_path)}
+    log = tmp_path / "bruteforce.log"
+
+    class Failed:
+        def wait(self):
+            return 1
+
+    def start(values, base_env, log_path):
+        log_path.write_text(VULKAN_FAILURE, encoding="utf-8")
+        return Failed(), log_path
+
+    monkeypatch.setattr(launcher, "start_game", start)
+    launcher.save_settings(launcher.settings_path(env), {**launcher.DEFAULTS, "renderer": "vulkan"})
+    assert launcher.play(None, log, env) == launcher.PLAY_VULKAN_FAILED
+    assert "Vulkan could not start: no Vulkan 1.3 device" in capsys.readouterr().err
+    # Another renderer's exit code passes through, whatever the log says.
+    launcher.save_settings(launcher.settings_path(env), launcher.DEFAULTS)
+    assert launcher.play(None, log, env) == 1
 
 
 def test_fsr_sharpness_choices_are_in_both_parsers_range():
@@ -364,6 +465,16 @@ def test_window_controls_and_game_lifecycle(tmp_path, monkeypatch):
         assert str(app.boxes["shader_cache"]["state"]) == "disabled"
         assert str(app.boxes["resolution"]["state"]) == "disabled"
         assert str(app.boxes["stencil_alias"]["state"]) == "disabled"
+        assert "Used only by the Direct3D 11 and Vulkan" in app.notes["resolution"]["text"]
+        app.variables["renderer"].set("Vulkan (experimental)")
+        app.refresh()
+        assert str(app.boxes["resolution"]["state"]) == "readonly"
+        assert str(app.boxes["texture_filtering"]["state"]) == "readonly"
+        assert str(app.boxes["gpu_textures"]["state"]) == "disabled"
+        assert str(app.boxes["shader_cache"]["state"]) == "disabled"
+        assert app.notes["gpu_textures"]["text"].endswith(
+            launcher.unused_reason(launcher.BY_KEY["gpu_textures"], "vulkan"))
+        assert app.notes["resolution"]["text"] == launcher.BY_KEY["resolution"].description
         app.defaults()
         assert app.variables["renderer"].get() == "Direct3D 11 (default)"
         assert app.variables["resolution"].get() == "2160p (4K, default)"
@@ -388,6 +499,12 @@ def test_window_controls_and_game_lifecycle(tmp_path, monkeypatch):
         assert app.process is None
         assert errors and "code 7" in errors[0][1]
         assert str(app.play_button["state"]) == "normal"
+        # A failed Vulkan start says why, from the log.
+        (tmp_path / "game.log").write_text(VULKAN_FAILURE, encoding="utf-8")
+        app.process, app.log_path = process, tmp_path / "game.log"
+        app.watch_game()
+        assert "Vulkan could not start: no Vulkan 1.3 device" in errors[-1][1]
+        assert "Direct3D 11" in errors[-1][1]
     finally:
         app.close()
 
@@ -636,19 +753,47 @@ def test_recomplauncher_settings_match_the_launcher():
                 written.setdefault(key, set()).add(json.loads(value))
         for key, value in {**setting.get("defaults", {}), **setting.get("when", {})}.items():
             name = key.removeprefix("settings/")
+            if name in launcher.DERIVED_SETTINGS:
+                assert json.loads(value) in launcher.DERIVED_SETTINGS[name], key
+                continue
             assert json.loads(value) in dict(launcher.BY_KEY[name].choices), key
     for setting in manifest["settings"]:
         for key, value in setting.get("defaults", {}).items():
             if any(key in choice["set"] for choice in setting.get("choices", ())):
-                assert json.loads(value) == launcher.BY_KEY[key.removeprefix("settings/")].default
+                assert json.loads(value) == launcher.DEFAULTS[key.removeprefix("settings/")]
     for key, values in written.items():
         assert key.startswith("settings/")
-        setting = launcher.BY_KEY[key.removeprefix("settings/")]
-        assert values == set(dict(setting.choices)), key
-    assert {key.removeprefix("settings/") for key in written} == set(launcher.BY_KEY) - {"config"}
+        name = key.removeprefix("settings/")
+        if name in launcher.DERIVED_SETTINGS:
+            assert values == set(launcher.DERIVED_SETTINGS[name]), key
+            continue
+        assert values == set(dict(launcher.BY_KEY[name].choices)), key
+    assert {key.removeprefix("settings/") for key in written} == (
+        set(launcher.BY_KEY) - {"config"} | set(launcher.DERIVED_SETTINGS)
+    )
+    # Each renderer choice writes the hardware_renderer the launcher derives.
+    renderer = next(s for s in manifest["settings"] if s["id"] == "renderer")
+    for choice in renderer["choices"]:
+        chosen = {k.removeprefix("settings/"): json.loads(v) for k, v in choice["set"].items()}
+        assert launcher.validate_settings(chosen)["hardware_renderer"] == chosen["hardware_renderer"]
+    # An option some renderers do not use is greyed out for exactly those.
+    conditions = {
+        launcher.RENDERERS: {},
+        launcher.HARDWARE: {"settings/hardware_renderer": '"1"'},
+        launcher.D3D11_ONLY: {"settings/renderer": '"d3d11"'},
+    }
+    for setting in manifest["settings"]:
+        if setting["id"] not in launcher.BY_KEY:
+            continue
+        when = setting.get("when", {})
+        expected = conditions[launcher.BY_KEY[setting["id"]].renderers]
+        assert {k: v for k, v in when.items() if k in (
+            "settings/renderer", "settings/hardware_renderer")} == expected, setting["id"]
+    assert manifest["system"]["windows"]["graphics"]["vulkan"] == "1.3"
     assert set(bound) == set(launcher.BINDING_DEFAULTS)
     assert all(m == (launcher.KEYS_PER_CONTROL if k.startswith("key_") else 1) for k, m in bound.items())
-    code = str(launcher.PLAY_START_FAILED), str(launcher.PLAY_SETTINGS_INVALID)
+    code = (str(launcher.PLAY_START_FAILED), str(launcher.PLAY_SETTINGS_INVALID),
+            str(launcher.PLAY_VULKAN_FAILED))
     assert set(code) <= set(manifest["exit_codes"])
 
 
