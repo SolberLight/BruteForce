@@ -340,6 +340,7 @@ def test_owned_controls_and_performance_collection_requirements(tmp_path):
     assert "RECOMP_PGRAPH_IRQ" in bench.RUNTIME_OPTION_KEYS
     assert "RECOMP_GUEST_CPUS" in bench.RUNTIME_OPTION_KEYS
     assert "RECOMP_ZERO_DELAY_SLEEP" in bench.RUNTIME_OPTION_KEYS
+    assert "RECOMP_WAIT_ANY_SKIP_NULL" in bench.RUNTIME_OPTION_KEYS
     assert "RECOMP_VULKAN_PRESENT" in bench.RUNTIME_OPTION_KEYS
 
 

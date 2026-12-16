@@ -4,17 +4,19 @@ The rendering architecture is in [RENDERING.md](RENDERING.md),
 the performance plan is in [PERFPLAN.md](PERFPLAN.md), measured
 results are in [FINDINGS.md](FINDINGS.md), and framework work is
 tracked in [UPSTREAM.md](UPSTREAM.md). The current framework pin is xboxrecomp
-v0.19.0 at `e71693bb389e604cefd2f39dc35cc18b1a8ff5c2` with 54 local patches
+v0.19.0 at `e71693bb389e604cefd2f39dc35cc18b1a8ff5c2` with 55 local patches
 and two selected upstream pull requests: open PR #405 (keyboard rebinding)
 and open PR #406 (mouse-layer fixes, aim-only mode and smoothing, three
 commits). Its reconstructed tree is
-`2a98872c74c3f2754cba08d9ffd571c58b89b5c1`: the rebase's tree
+`72fca06403b68db74f1fe2976728fa10b49b71c6`: the rebase's tree
 `9575e4dbf5a410d0553bb2a40f35268203062118` plus patches 0053 (CPU clear
 rectangle), 0054 (EEPROM defaults comment), 0055 (controller remapping),
-0056-0058 (mouse aim), 0059 (the presenter's FSR 1) and 0060 (a
-DPI-aware framebuffer window), with presenter-capture fixture stubs added
-to 0052 and 0057. 0059 and 0060 change runtime code only, so the current
-generation needs a rebuild, not a regeneration. The tree after each of those patches, the rebase's
+0056-0058 (mouse aim), 0059 (the presenter's FSR 1), 0060 (a
+DPI-aware framebuffer window) and 0061 (null handles in a wait-any), with
+presenter-capture fixture stubs added to 0052 and 0057. 0059-0061 change
+runtime code only, so the current generation needs a rebuild, not a
+regeneration. The tree before 0061 was
+`2a98872c74c3f2754cba08d9ffd571c58b89b5c1`. The tree after each of those patches, the rebase's
 retired and reduced patches and its test counts are in
 [COMPLETED](COMPLETED.md#framework-base-generations-and-campaigns); the
 rebase dispositions are in
@@ -41,6 +43,19 @@ file keeps open work, ordering and settled decisions.
 
 Open from the base work:
 
+- Confirm the I/O worker race in retail boots. Patch 0061
+  (`RECOMP_WAIT_ANY_SKIP_NULL=1`, a title default since 2026-12-15) keeps
+  `sub_00264620` alive when it waits on a slot the game has counted but not
+  filled ([FINDINGS](FINDINGS.md#the-io-worker-exits-on-a-null-handle)).
+  Four bounded D3D11 boots on 2026-12-15 all passed the old stall point but
+  none logged the `handles null` line, and four more with patch 0047's
+  backoff and one-core pinning turned off also started cleanly without it
+  ([FINDINGS](FINDINGS.md#the-io-worker-exits-on-a-null-handle)). The race
+  is still unobserved, and the pre-v0.19 stall did not recur in eight
+  boots. Open: decide with the user whether to spend a longer
+  mitigations-off series (each boot about 20 s) to observe it, and whether
+  to keep patches 0047 and 0061 as title defaults meanwhile. Keep one-core
+  scheduling as the console model either way.
 - Extend the exact native xemu evidence, matched so far only at Basic
   Controls against v0.17 CPU and D3D11 captures, through the sun-facing and
   end-of-opening-fade states, and verify E1-E2 ownership in gameplay (A2, E).
@@ -660,6 +675,24 @@ Stereo remains the acceptance target.
 
 ## D. Remaining pipeline and compatibility work
 
+Checks from the 2026-12-15 review of an independent loader for the same
+executable ([FINDINGS](FINDINGS.md#other-findings-from-the-review)); each
+is their observation until checked here:
+
+- **Mission E01 heap.** The game sizes its big-block heap from
+  `MmQueryStatistics`; with 12,000 available pages E01's object data did not
+  load and the mission crashed later. Load E01 with patch 0007 and record
+  the pages reported at the heap-sizing call (`0x68020`). This also gives
+  [UPSTREAM](UPSTREAM.md) item 6a a second load point.
+- **Rescue Brutus depth of field.** Check whether the "and Brutus" cutscene
+  shot goes dark on D3D11: it reads the depth buffer as colour format `0x12`,
+  which the stencil alias does not cover.
+- **Aim assist under mouse aim.** Decide with the user whether mouse aim
+  should switch off lock-on and stick friction/magnetism (addresses in
+  FINDINGS) before changing anything.
+- **Game clock.** Confirm how the generated code handles the `rdtsc` in XAPI
+  `QueryPerformanceCounter` (`0x2F2986`) and Bink's timer (`0x377780`).
+
 The directly implementable texture, P8, checked-copy, diagnostic and
 display-awake candidates below are synthetic-tested; their external
 correctness and measurement gates remain open. The complete D3D11 matrix
@@ -834,7 +867,14 @@ single-view eligibility guard.
    which routine rebuilds dependent frustum planes, and whether another
    camera class bypasses that path. Identify object, static-world/grid and
    effect culling that can reject newly visible side geometry. A projection
-   patch is not complete without this.
+   patch is not complete without this. The 2026-12-15 review supplies
+   candidates to confirm: the projection object's extents `+0x24`/`+0x28`
+   and aspect `+0x2C`, the projection builder `0x6AB30`, the frustum-plane
+   builders `0x6AD00`/`0x6AD90`, the 4:3 enforcement at `0x6BA87` and
+   `0x172CC1`, and the per-frame `+0x28` rewrite
+   ([FINDINGS](FINDINGS.md#other-findings-from-the-review)). Their wide
+   mode, which widened only these, pulled the view back after each sprint
+   and did not examine world-cell culling.
 3. **Add one aspect authority.** Plan an opt-in `RECOMP_*` control for 4:3,
    16:9, 64:27/21:9 and display matching, with 4:3 the default and invalid
    input rejected. Keep `K` independent of `RECOMP_GPU_SCALE`; CPU rendering
@@ -1197,6 +1237,11 @@ user's own disc. The evidence, open questions and milestones M0-M5 are in
 - G4-G7: static meshes, multi-part props, levels and characters in the
   ASSETFORMATS milestone order, each validated against runtime or
   reference captures that stay local.
+- An independent project has published layouts for `.tex`, `.ivd`, `.chnl`,
+  skeletons, terrain and effects
+  ([FINDINGS](FINDINGS.md#other-findings-from-the-review)). Use them as
+  hypotheses for G3-G7 and verify each with our own decoder; it has no
+  licence, so copy no code.
 
 This work is independent of the renderer and audio workstreams and does not
 change the runtime. Commit no decoded game content or name dictionaries

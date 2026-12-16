@@ -10,6 +10,144 @@ asset formats and importer research in
 in [RENDERING.md](./RENDERING.md), and general framework contributions are
 in [UPSTREAM.md](./UPSTREAM.md).
 
+## 2026-12-15 review of an independent Brute Force loader
+
+**Source review plus static generated-code reading; no retail run.** The
+public project
+[zackattackly/brute-force-recomp](https://github.com/zackattackly/brute-force-recomp)
+(commit `2cad890`, v0.134, checked 2026-12-15) runs the same game by mapping
+the executable at its Xbox addresses with its own kernel and an OpenGL
+renderer. Its README gives `default.xbe` SHA-1
+`98bf07467da835531dbcb6601b3a45d4c6aed53a`, which matches the local
+executable identified by [retail.json](../fingerprints/retail.json), so its
+guest addresses apply here. The repository has no licence file: only facts
+(addresses, layouts, behaviour) are used, with credit, and no code was
+copied. Its claims below are its own observations under its loader unless
+this section says they were checked here.
+
+### The I/O worker exits on a null handle
+
+Their Milestone 76 reports that the game's file I/O thread `0x264620` waits
+on `count + 3` handles, that the game can raise the count before it fills the
+new array slot, and that the thread exits when the wait fails on the empty
+slot, after which every read waits forever. Reading the current generation
+(`20261212-021054-cec1ff96`) confirms the structure:
+
+- `sub_00264620` calls XAPI `WaitForMultipleObjects` (`sub_002F4B72`) as a
+  wait-any with no timeout on `[0x4433B0] + 3` handles at `0x443320`. A
+  result of `-1` (failure), or index 2, branches to `sub_002F4CA0(0)`, the
+  thread exit. Index 0 and 1 are fixed slots; slot 1 (`0x443324`) is a wake
+  event.
+- After each wake, the worker rewrites slots 3 onward from the list at
+  `0x46B250` (node `+8`) without taking a lock, then reads the count again.
+- Registration, `sub_002644B0`, links the node and increments `[0x4433B0]`
+  under the critical section at `0x46B22C`, then signals slot 1 through
+  `sub_002F4994` unless flag `0x443638` shows the worker itself is in a
+  callback. Removal decrements the count the same way.
+
+So the worker can copy the list before a node is linked and read the count
+after it is raised, passing an unfilled slot. The slots start zeroed, and
+the framework resolves a zero token to a null host handle, which makes
+`WaitForMultipleObjectsEx` fail (`STATUS_UNSUCCESSFUL`). The worker then
+exits and the poller in `sub_00265AD0` waits on completion byte `+5` forever.
+That matches the retained startup-stall signature described
+[below](#pre-movie-loader-polling-and-one-core-guest-scheduling): flips stop early with zero
+draws while zero-delay `KeDelayExecutionThread` calls dominate. One-core
+pinning narrows the window without removing it, which also matches.
+
+This is a supported hypothesis, not an observed retail event. The bridge
+logs only the first 20 multiple-object waits per run; none of the 29
+retained logs that contain those lines shows a zero token in one. Four boots
+of the 2026-10-30 run show zero tokens in single-object waits during Bink
+thread start-up; that is a different call and was not analysed. A slot left
+holding a closed handle after a removal would also fail the wait and is not
+covered by the change below.
+
+Local framework patch 0061 adds default-off `RECOMP_WAIT_ANY_SKIP_NULL=1`
+([UPSTREAM](UPSTREAM.md) item 64). A wait-any leaves null handles out and
+maps the result back to the caller's index; wait-all and all-null waits
+still fail. In both modes the first 16 null-handle multiple-object waits are
+logged, which gives retail runs direct evidence of the race. Brute Force
+selects the option in direct startup and `build.py` runs, like patch 0047.
+The new `kernel_wait_null` fixture passes in both modes: with the option off
+a modelled worker fails on the empty slot and exits, and with it on the
+worker survives, is woken through its wake slot and sees the job. The
+existing `kernel_events` fixture still passes.
+
+**Retail boots, 2026-12-15.** Four bounded boots of generation
+`20261212-021054-cec1ff96`, rebuilt on toolkit tree `41e9d756` (the same runtime code as the committed
+`72fca064`, whose fixture source differs only in line endings), ran
+`build.py run --config Release --graphics` (D3D11, title defaults: one guest
+CPU, patch 0047's backoff and patch 0061's skip) with a fixed 20-second
+watchdog. Every boot ended with the expected watchdog exit 3.
+
+| Boot | D3D11 flips at last summary | Logo movies opened | Null-handle line | Zero tokens in logged multi-waits |
+| --- | ---: | --- | ---: | ---: |
+| 1 | 1,506 | MGS, Digital Anvil | 0 | 0 of 20 |
+| 2 | 1,326 | MGS, Digital Anvil | 0 | 0 of 20 |
+| 3 | 1,392 | MGS, Digital Anvil | 0 | 0 of 20 |
+| 4 | 330 (one summary) | MGS, Digital Anvil | 0 | 0 of 20 |
+
+All four passed the point where the old stall stopped (2-14 flips with
+zero-delay polls dominating): flips continued, the second logo movie opened
+after the first finished, and ordinal 99 stayed out of the top-ranked
+kernel calls. D3D11 draws stay at zero during the CPU-written logo movies,
+as in the pre-patch 2026-12-11 language boots, so draws are not a progress
+signal there. Multiple-object waits ran at the same rate as in those boots
+(about 16 million in 20 seconds).
+
+No boot reached the null-handle case, so the race remains unobserved here,
+and four passing boots say nothing about its frequency: the old stall was
+intermittent and these boots also had the one-core and backoff mitigations.
+The patch does not change behaviour when no null handle occurs, which these
+runs are consistent with.
+
+Four more boots the same day turned both mitigations off
+(`RECOMP_ZERO_DELAY_SLEEP=0`, `RECOMP_GUEST_CPUS=all`; patch 0061 still on).
+Their logs lack the backoff and pinning start-up lines that boot 1 prints,
+confirming the settings.
+
+| Boot | D3D11 flips at last summary | Total flips | Logo movies opened | Null-handle line |
+| --- | ---: | ---: | --- | ---: |
+| 5 | 470 | 2,167 | MGS, Digital Anvil | 0 |
+| 6 | 452 | 2,138 | MGS, Digital Anvil | 0 |
+| 7 | 507 | 2,202 | MGS, Digital Anvil | 0 |
+| 8 | 474 | 2,189 | MGS, Digital Anvil | 0 |
+
+All four passed the old stall point with ordinal 99 outside the top ranks,
+and none met a null handle. They flipped about 55% more often in the same 20
+seconds than boots 1-3 (single runs, not a performance comparison). So
+across eight boots, half with the mitigations off, the race was never
+observed and startup never stalled. Before the v0.19 rebase the stall was
+seen repeatedly without the mitigations
+([below](#pre-movie-loader-polling-and-one-core-guest-scheduling)); this
+generation may have changed its frequency, or eight boots may simply be too
+few. The null-handle mechanism remains a statically supported hypothesis.
+Logs stay local.
+
+### Other findings from the review
+
+These are the other project's results, not reproduced here.
+
+| Area | Their finding | Our state |
+| --- | --- | --- |
+| Widescreen | The camera's projection object holds horizontal half-extent `+0x24` (1.0), vertical `+0x28` (0.75) and aspect `+0x2C` (4:3, forced at `0x6BA87` and `0x172CC1`). `0x6AB30` builds the projection from the viewport and `+0x24`; `0x6AD00` builds the left/right culling planes from `+0x24`, `0x6AD90` the top/bottom ones from `+0x28`. The gameplay camera rewrites `+0x28 = +0x24 × 0.75` every frame, so a widened object must be undone per object or the view grows each frame. Their wide mode is off by default because the view pulled back after each sprint; world-cell culling was not examined; the HUD is narrowed by a screen-space (`w = 1`) heuristic. | Input for [NEXTSTEPS E](NEXTSTEPS.md#e-true-hor-widescreen-camera-diagnostic-implemented-mode-pending) step 2; our trace saw only caller `0x0006BE90`. |
+| Heap size and mission E01 | The big-block heap is sized from `MmQueryStatistics` through `GlobalMemoryStatus` (`0x2F2937`), used by `0x68020`: free memory minus the small pools minus 1.5 MB. With a fixed 12,000 available pages, E01's `objects-e01.ipn` (0x395A84 bytes) did not fit; the load was skipped without an error and later crashed at `0x2B97D3`, `0x2D5DCB` or `0x2C8B4A`. About 13,623 pages (a 35 MB heap) worked. | Patch 0007 reports the remaining guest RAM, so it should pass, but only the tutorial has been run. Upstream `main` reports about 8,192 pages. |
+| Cutscene depth of field | In Rescue Brutus, the "and Brutus" shot reads the depth buffer as colour format `0x12` and blends three blur levels by it. That format sees the Z24S8 word as A = depth high, R = mid, G = low, B = stencil; the glow pass's `0x41` reads A = stencil. A wrong read darkens the shot. | Our stencil alias covers `0x41` only and is off by default; the cutscene has not been checked on D3D11. |
+| Aim assist | Lock-on links its target through `0xC4E70` / `0xC4EC0` (weak reference at character `+0x634` / `+0x638`); while set, stick turning is ignored at `0x11E5F4`. Stick friction (×0.75 while `+0x7DC > 0`) and magnetism toward the target under the reticle (`+0x5E4`) are applied at `0x13389D`. | Patch 0058's direct mouse look does not touch these. |
+| Game clock | XAPI `QueryPerformanceCounter` (`0x2F2986`) is a bare `rdtsc`, `QueryPerformanceFrequency` (`0x2F2997`) returns 733,333,333, and Bink has its own `rdtsc` timer at `0x377780`. Unscaled, game time ran about 5× fast. | Not checked here; our movies have not been reported fast. |
+| Long play | About an hour into `m04_c`, an AI line-of-sight ray met a collision-tree piece whose first word had been overwritten; the crash was at `0x2CCC1D`. The writer was not found and may be their loader. | Watch item for long runs. |
+| Tick count | Their own timers compared host tick counts as signed values and broke after 24.8 days of uptime. | The framework sets `KeTickCount` from host uptime, while the console's starts near zero at boot. No title code is known to depend on it ([UPSTREAM](UPSTREAM.md) item 65). |
+| Asset formats | Layouts for `.tex`, `.ivd` meshes and vertex types, `.chnl` animations, skeletons, terrain and `.ale` effects, with exporters run over every library. Their 12,645 textures plus a render-target placeholder and one unknown entry match our 12,647 sized entries with two exceptions. | Hypotheses for [ASSETFORMATS](ASSETFORMATS.md) to verify independently. |
+
+Their findings agree with behaviour already implemented here: NV2A shadow
+compares stored depth against the reference (the reverse of OpenGL's order),
+texture border colour feeds the shadow projector, A8 formats `0x19`/`0x1F`
+read as white with alpha, the glow chain samples a linear texture inside a
+drawn surface, and visibility counts must be exact and retired in order (a
+minimum of one let the sun's glare show through mountains; marking a report
+done early made the glow flicker).
+
 ## 2026-12-14 Vulkan presentation filters against D3D11
 
 **Synthetic only; no retail run.** These results are for NEXTSTEPS F-V3

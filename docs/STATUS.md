@@ -189,6 +189,15 @@ This is an experimental Windows release for the North American retail game:
   option that gives zero-delay guest polls a 1 ms scheduler backoff; its
   producer/worker fixture and three no-retry D3D11 startup checks pass. This
   is bring-up evidence, not full-game correctness or a performance result.
+  Since 2026-12-15 it also enables framework patch 0061, which keeps the
+  game's file I/O worker alive when it waits on a handle slot the game has
+  counted but not yet filled. Without it, that worker can exit and leave
+  startup stalled. The cause is established from the game's code and an
+  independent project's report, and the fix passes a synthetic fixture.
+  Eight retail boots with it on started normally, four of them with the
+  other startup workarounds off, but none hit the race, so it is not yet
+  observed or verified in a retail run
+  ([FINDINGS](FINDINGS.md#the-io-worker-exits-on-a-null-handle)).
 
 Detailed evidence and open gates live in
 [current findings](FINDINGS.md), [next steps](NEXTSTEPS.md),

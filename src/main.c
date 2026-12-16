@@ -357,6 +357,8 @@ int main(int argc, char **argv)
         return 2;
     if ((getenv("RECOMP_ZERO_DELAY_SLEEP") == NULL &&
          _putenv_s("RECOMP_ZERO_DELAY_SLEEP", "1") != 0) ||
+        (getenv("RECOMP_WAIT_ANY_SKIP_NULL") == NULL &&
+         _putenv_s("RECOMP_WAIT_ANY_SKIP_NULL", "1") != 0) ||
         (getenv("RECOMP_GUEST_CPUS") == NULL &&
          _putenv_s("RECOMP_GUEST_CPUS", "one") != 0) ||
         (getenv("RECOMP_VBLANK") == NULL && _putenv_s("RECOMP_VBLANK", "1") != 0) ||

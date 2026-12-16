@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLKIT_DIR = ROOT / ".deps" / "xboxrecomp"
 TOOLKIT_URL = "https://github.com/sp00nznet/xboxrecomp.git"
 TOOLKIT_BASE = "e71693bb389e604cefd2f39dc35cc18b1a8ff5c2"
-TOOLKIT_TREE = "2a98872c74c3f2754cba08d9ffd571c58b89b5c1"
+TOOLKIT_TREE = "72fca06403b68db74f1fe2976728fa10b49b71c6"
 LOCAL_PATCHES = (
     ROOT / "patches" / "xboxrecomp" / "0002-model-wbinvd.patch",
     ROOT / "patches" / "xboxrecomp" / "0003-synchronize-semaphore-target.patch",
@@ -69,6 +69,7 @@ LOCAL_PATCHES = (
     ROOT / "patches" / "xboxrecomp" / "0058-mkb-direct-look.patch",
     ROOT / "patches" / "xboxrecomp" / "0059-present-fsr1.patch",
     ROOT / "patches" / "xboxrecomp" / "0060-dpi-aware-window.patch",
+    ROOT / "patches" / "xboxrecomp" / "0061-wait-any-skip-null.patch",
 )
 
 # v0.19.0 includes #371 and #365, which retired local patches 0037 and 0046.

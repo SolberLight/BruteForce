@@ -681,6 +681,9 @@ def prepare_game_run(config="Release", graphics=False, experimental_tutorial=Fal
         raise BuildError("Build metadata does not match the requested game and configuration")
     env = dict(os.environ if base_env is None else base_env)
     env.setdefault("RECOMP_ZERO_DELAY_SLEEP", "1")
+    # The I/O worker sub_00264620 can see its raised handle count before the
+    # new slot is filled; a failed wait ends the thread (FINDINGS).
+    env.setdefault("RECOMP_WAIT_ANY_SKIP_NULL", "1")
     env.setdefault("RECOMP_GUEST_CPUS", "one")
     env.setdefault("RECOMP_VBLANK", "1")
     env.setdefault("RECOMP_STUB_LOG", "1")

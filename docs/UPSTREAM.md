@@ -720,7 +720,12 @@ filed or accepted.
     *Evidence:* two retail x87 entries needed the corrected result during
     tutorial-resource bring-up. This establishes title dependence on the
     value, not that the current accounting exactly models every Xbox
-    allocator.
+    allocator. An independent loader for the same executable reports
+    (2026-12-15 review) that the game sizes its big-block heap from this
+    value, and that with 12,000 available pages mission E01's object data
+    did not load and the mission crashed later; about 13,623 pages worked
+    ([FINDINGS](FINDINGS.md#other-findings-from-the-review)). Upstream
+    `main`'s 8,192 pages would be below that. Not reproduced here.
     *Change:*
     [0007-account-guest-memory.patch](../patches/xboxrecomp/0007-account-guest-memory.patch)
     conservatively counts the image, declared initial stack commitment,
@@ -2503,6 +2508,11 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     *Status:* default-off local framework candidate selected by this title;
     synthetic validation and three bounded retail startup checks pass. Not
     filed.
+    *Update 2026-12-15:* the worker this item's poller waits on exits when
+    its wait-any meets a counted but unfilled handle slot, which would
+    leave the poller spinning exactly as observed; item 64 (patch 0061)
+    addresses that cause. Revisit whether this backoff is still needed
+    once item 64 has retail evidence.
 
 50. **Use a Vulkan exemplar to evolve the official backend and host
     presentation contracts.**
@@ -3454,6 +3464,93 @@ own GPU back end, an extended interface for it, and its own pacing fixes.
     explicit user approval before any issue, pull request or comment.
     *Status:* local framework patch; synthetic validation passes; retail
     check at 150% passes. Not filed.
+
+64. **Let a wait-any leave out null handles (`RECOMP_WAIT_ANY_SKIP_NULL`).**
+    *Problem:* `NtWaitForMultipleObjectsEx` passes the resolved handle array
+    straight to `WaitForMultipleObjectsEx`. A zero (or unknown) token
+    resolves to a null host handle, and the whole wait fails with
+    `STATUS_UNSUCCESSFUL`. The Xbox kernel rejects a null handle too, but a
+    title can publish a larger handle count before it stores the new
+    handle, relying on its higher-priority waiter not running in between on
+    the console's single CPU. On a multi-core host the waiter can read the
+    new count first. A worker that treats a failed wait as fatal then exits
+    and everything queued to it waits forever.
+    *Evidence:* static, not yet observed in a retail run. Brute Force's I/O
+    worker `sub_00264620` waits wait-any on `[0x4433B0] + 3` handles,
+    rebuilds its array from a list without a lock, and exits on a failed
+    wait; registration raises the count and only then signals the worker's
+    wake slot
+    ([FINDINGS](FINDINGS.md#the-io-worker-exits-on-a-null-handle)). The
+    mechanism was first reported by an independent loader for the same
+    executable,
+    [zackattackly/brute-force-recomp](https://github.com/zackattackly/brute-force-recomp)
+    Milestone 76, which fixed it in its own kernel the same way. That
+    repository has no licence; only the finding is used. It matches this
+    project's unexplained pre-movie stalls (item 49, patch 0047). The
+    bridge logs only the first 20 multiple-object waits, and no
+    retained log shows a zero token in one.
+    *Change:*
+    [0061-wait-any-skip-null.patch](../patches/xboxrecomp/0061-wait-any-skip-null.patch),
+    generic, in `src/kernel/kernel_sync.c`. With
+    `RECOMP_WAIT_ANY_SKIP_NULL=1`, a wait-any with at least one live handle
+    waits on the live handles only and maps `WAIT_OBJECT_0 + k` and
+    `WAIT_ABANDONED_0 + k` back to the caller's index. Wait-all and an
+    all-null array keep failing. In both modes the first 16 null-handle
+    multiple-object waits print one line naming the count, the first null
+    index, the wait type and whether the handle was left out. Off by default
+    because it departs from the kernel's behaviour; `0`, empty or unset
+    keeps the old path and other values abort. Documented in
+    `docs/runtime/environment-variables.md`. Brute Force enables it in
+    `src/main.c` and `tools/build.py` unless set explicitly.
+    *Tests:* new `kernel_wait_null` fixture, run twice by CTest
+    (`RECOMP_WAIT_ANY_SKIP_NULL=0` and `=1`). It covers waits without nulls,
+    a null between live handles, leading and inner nulls, a timeout with a
+    null, an all-null wait-any and a wait-all with a null. A modelled worker
+    waits on a counted but unfilled slot, is woken through its wake slot
+    after the slot is filled, and must then see the job: with the option off
+    it fails and exits, with it on it survives. Both pass; the existing
+    `kernel_events` fixture still passes, and a clean replay reproduces the
+    toolkit tree. The fixture does not cover `KeWaitForMultipleObjects`, a
+    stale closed handle left in a slot, or alertable waits.
+    *Overlap:* checked 2026-12-15. No open or merged PR or issue handles
+    null handles in multiple-object waits (searches for "null handle",
+    "NtWaitForMultipleObjectsEx", "WaitAny", "multiple objects" and "wait
+    handle", and the #184 index). Merged #181 resolves guest events in
+    `KeWaitForMultipleObjects`; merged #226 runs file I/O APCs at alertable
+    waits; merged #247 adds `RECOMP_WAIT_LOG` for single waits. None
+    overlaps.
+    *Before filing:* see the race in a retail log (the new line), and decide
+    whether the same treatment belongs in `KeWaitForMultipleObjects`.
+    Request explicit user approval before any issue, pull request or
+    comment.
+    *Retail (2026-12-15, eight bounded D3D11 boots):* four with the title's
+    mitigations on and four with patch 0047 and one-core pinning off all
+    passed the old stall point; none logged a null handle, so the race was
+    not observed and the change had nothing to act on
+    ([FINDINGS](FINDINGS.md#the-io-worker-exits-on-a-null-handle)). Upstream
+    would need a title where the race is seen, or this one's race observed.
+    *Status:* local framework patch; synthetic validation passes; retail
+    boots unaffected, race not yet observed. Not filed.
+
+65. **Start `KeTickCount` near zero, as the console does.**
+    *Problem:* the framework sets `KeTickCount` from `GetTickCount()`, the
+    host's uptime, in `kernel_bridge.c` and the vblank loop in
+    `xbox_memory_layout.c`. A console's count starts near zero at boot.
+    After 24.8 days of host uptime the value passes 2^31, so title code
+    that compares ticks as signed values, or against a deadline of zero,
+    behaves differently from the console; after 49.7 days it wraps.
+    *Evidence:* hypothesis for this title. The independent loader above
+    (v0.124) lost all input on a PC with 41 days of uptime, but the faulty
+    comparisons were in its own code, not the game's. No Brute Force code
+    is known to depend on it.
+    *Change:* none yet. A fix would report ticks relative to process start,
+    on by default as a bug fix.
+    *Overlap:* checked 2026-12-15. Open
+    [#209](https://github.com/sp00nznet/xboxrecomp/pull/209) ("KeTickCount
+    at 1 ms from one tick thread; periodic timers on their grid") changes
+    how the count advances; review whether it changes the origin before
+    preparing anything.
+    *Status:* planned; not prepared.
 
 ### Open upstream work to select or coordinate with
 

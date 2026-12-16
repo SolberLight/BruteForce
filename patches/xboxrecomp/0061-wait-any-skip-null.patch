@@ -1,0 +1,365 @@
+diff --git a/docs/runtime/environment-variables.md b/docs/runtime/environment-variables.md
+index 1eb8afa..20218de 100644
+--- a/docs/runtime/environment-variables.md
++++ b/docs/runtime/environment-variables.md
+@@ -24,6 +24,7 @@ Start here when a title does not run. See [Step 6: Iterative Debugging](../pipel
+ | `RECOMP_WATCH=<va>` | off | Names the guest code that writes a value at an address (a callback slot, a "ready" flag). Wrap the address in `[` `]` to watch the word it points to. | `xbox_memory_layout.c` |
+ | `RECOMP_WATCH_LEN` | off | Length in bytes of the watched range. | `xbox_memory_layout.c` |
+ | `RECOMP_WAIT_LOG=1` | off | One `[WAIT]` line for each single-object wait that timed out or lasted 500 ms or more. | `kernel_sync.c` |
++| `RECOMP_WAIT_ANY_SKIP_NULL=1` | off | A wait-any `NtWaitForMultipleObjectsEx` leaves null handles out instead of failing on them, for titles that raise a handle count before filling the new slot. Wait-all and all-null waits still fail. The first 16 null-handle waits are logged in either mode. Invalid values abort. | `kernel_sync.c` |
+ | `RECOMP_WATCH_DEPTH` | 14 | Frames printed per watch hit; identical consecutive return addresses are folded. | `xbox_memory_layout.c` |
+ | `RECOMP_WATCH_RAW` | off | Also prints the raw stack frame, to see which object the writer was working on. | `xbox_memory_layout.c` |
+ | `RECOMP_KERNEL_WATCH=<va>` | off | Reports a guest address whenever a kernel bridge call changes it. | `kernel_bridge.c` |
+diff --git a/src/kernel/kernel_sync.c b/src/kernel/kernel_sync.c
+index 2df1169..b76caae 100644
+--- a/src/kernel/kernel_sync.c
++++ b/src/kernel/kernel_sync.c
+@@ -260,6 +260,69 @@ NTSTATUS __stdcall xbox_NtWaitForSingleObjectEx(
+     return xbox_wait_result_to_ntstatus(result, 1);
+ }
+ 
++/*
++ * RECOMP_WAIT_ANY_SKIP_NULL=1: a wait-any leaves null handles out instead of
++ * failing on them. Off by default, because the Xbox kernel rejects a null
++ * handle too.
++ *
++ * A title can publish a larger handle count before it stores the new handle
++ * in the array, on the assumption that its higher-priority waiter cannot run
++ * in between, which holds on the Xbox's single CPU. On a multi-core host the
++ * waiter can read the new count first and pass the empty (null) slot. The
++ * wait then fails, and a worker that treats failure as fatal exits. A null
++ * slot can never be signalled, so a wait-any on the remaining handles is the
++ * wait the title meant, provided the title signals one of them after it fills
++ * the slot. Wait-all and an array of only null handles keep the failure.
++ */
++static INIT_ONCE g_wait_skip_null_once = INIT_ONCE_STATIC_INIT;
++static int g_wait_skip_null;
++static volatile LONG g_wait_null_seen;
++
++static BOOL CALLBACK wait_skip_null_init(PINIT_ONCE once, PVOID parameter,
++                                         PVOID *context)
++{
++    const char *value = getenv("RECOMP_WAIT_ANY_SKIP_NULL");
++
++    (void)once;
++    (void)parameter;
++    (void)context;
++
++    if (!value || !*value || strcmp(value, "0") == 0)
++        return TRUE;
++    if (strcmp(value, "1") != 0) {
++        fprintf(stderr,
++            "[KERNEL] invalid RECOMP_WAIT_ANY_SKIP_NULL=%s (expected 0 or 1)\n",
++            value);
++        fflush(stderr);
++        abort();
++    }
++
++    g_wait_skip_null = 1;
++    fprintf(stderr,
++        "  [KERNEL] wait-any skips null handles (RECOMP_WAIT_ANY_SKIP_NULL=1)\n");
++    fflush(stderr);
++    return TRUE;
++}
++
++/* The first null handles seen in a multiple-object wait, in both modes, so a
++ * run shows whether a title hits the case at all. */
++static void wait_null_report(ULONG count, ULONG first_null, ULONG nulls,
++                             ULONG wait_type, int skipped)
++{
++    LONG seen = InterlockedIncrement(&g_wait_null_seen);
++
++    if (seen > 16)
++        return;
++    fprintf(stderr,
++        "  [KERNEL] NtWaitForMultipleObjectsEx: %lu of %lu handles null "
++        "(first index %lu, %s): %s%s\n",
++        (unsigned long)nulls, (unsigned long)count, (unsigned long)first_null,
++        wait_type == 0 ? "wait-all" : "wait-any",
++        skipped ? "left out of the wait" : "the wait fails",
++        seen == 16 ? " (further reports suppressed)" : "");
++    fflush(stderr);
++}
++
+ NTSTATUS __stdcall xbox_NtWaitForMultipleObjectsEx(
+     ULONG Count,
+     HANDLE Handles[],
+@@ -270,10 +333,42 @@ NTSTATUS __stdcall xbox_NtWaitForMultipleObjectsEx(
+     DWORD ms = xbox_nt_timeout_to_ms(Timeout);
+     BOOL bWaitAll;
+     DWORD result;
++    HANDLE live[MAXIMUM_WAIT_OBJECTS];
++    ULONG index_of[MAXIMUM_WAIT_OBJECTS];
++    ULONG i, n = 0, nulls = 0, first_null = 0;
+ 
+     /* WaitType: 0 = WaitAll, 1 = WaitAny (matches NT definitions) */
+     bWaitAll = (WaitType == 0) ? TRUE : FALSE;
+ 
++    if (Handles && Count <= MAXIMUM_WAIT_OBJECTS) {
++        for (i = 0; i < Count; i++) {
++            if (Handles[i] == NULL) {
++                if (nulls++ == 0)
++                    first_null = i;
++            } else {
++                live[n] = Handles[i];
++                index_of[n++] = i;
++            }
++        }
++    }
++
++    if (nulls) {
++        int skip;
++
++        InitOnceExecuteOnce(&g_wait_skip_null_once, wait_skip_null_init,
++                            NULL, NULL);
++        skip = g_wait_skip_null && !bWaitAll && n > 0;
++        wait_null_report(Count, first_null, nulls, WaitType, skip);
++        if (skip) {
++            result = WaitForMultipleObjectsEx(n, live, FALSE, ms, Alertable);
++            if (result < WAIT_OBJECT_0 + n)
++                result = WAIT_OBJECT_0 + index_of[result - WAIT_OBJECT_0];
++            else if (result >= WAIT_ABANDONED_0 && result < WAIT_ABANDONED_0 + n)
++                result = WAIT_ABANDONED_0 + index_of[result - WAIT_ABANDONED_0];
++            return xbox_wait_result_to_ntstatus(result, Count);
++        }
++    }
++
+     result = WaitForMultipleObjectsEx(Count, Handles, bWaitAll, ms, Alertable);
+     return xbox_wait_result_to_ntstatus(result, Count);
+ }
+diff --git a/tests/kernel_wait_null/CMakeLists.txt b/tests/kernel_wait_null/CMakeLists.txt
+new file mode 100644
+index 0000000..6126332
+--- /dev/null
++++ b/tests/kernel_wait_null/CMakeLists.txt
+@@ -0,0 +1,17 @@
++cmake_minimum_required(VERSION 3.20)
++project(kernel_wait_null_test C)
++set(CMAKE_C_STANDARD 11)
++add_subdirectory(../.. runtime)
++add_executable(kernel_wait_null_test test_main.c)
++target_include_directories(kernel_wait_null_test PRIVATE ../../src/kernel)
++target_link_libraries(kernel_wait_null_test PRIVATE xboxrecomp)
++enable_testing()
++# The default keeps the Xbox behaviour: a null handle fails the wait.
++add_test(NAME kernel_wait_null_default COMMAND kernel_wait_null_test default)
++set_tests_properties(kernel_wait_null_default PROPERTIES
++    ENVIRONMENT "RECOMP_WAIT_ANY_SKIP_NULL=0"
++    TIMEOUT 10)
++add_test(NAME kernel_wait_null_skip COMMAND kernel_wait_null_test skip)
++set_tests_properties(kernel_wait_null_skip PROPERTIES
++    ENVIRONMENT "RECOMP_WAIT_ANY_SKIP_NULL=1"
++    TIMEOUT 10)
+diff --git a/tests/kernel_wait_null/test_main.c b/tests/kernel_wait_null/test_main.c
+new file mode 100644
+index 0000000..8e1cad8
+--- /dev/null
++++ b/tests/kernel_wait_null/test_main.c
+@@ -0,0 +1,207 @@
++/*
++ * NtWaitForMultipleObjectsEx with null entries in its handle array.
++ *
++ * A title can raise the number of handles its worker waits on before it
++ * stores the new handle, relying on the Xbox's single CPU to keep the
++ * higher-priority worker from running in between; afterwards it signals a
++ * wake handle so the worker rebuilds its array. On a multi-core host the
++ * worker can wait on the empty slot first. The default keeps the kernel's
++ * behaviour (the wait fails); RECOMP_WAIT_ANY_SKIP_NULL=1 leaves null
++ * handles out of a wait-any and maps the result back to the caller's index.
++ *
++ * Usage: kernel_wait_null_test default|skip (with the variable set to match).
++ */
++#include "kernel.h"
++
++#include <stdio.h>
++#include <string.h>
++
++typedef void (*recomp_func_t)(void);
++recomp_func_t recomp_lookup(uint32_t xbox_va);
++recomp_func_t recomp_lookup(uint32_t xbox_va) { (void)xbox_va; return NULL; }
++recomp_func_t recomp_lookup_manual(uint32_t xbox_va);
++recomp_func_t recomp_lookup_manual(uint32_t xbox_va) { (void)xbox_va; return NULL; }
++
++#define WAIT_ALL_TYPE 0
++#define WAIT_ANY_TYPE 1
++
++static int failures;
++
++static void check(const char *what, NTSTATUS got, NTSTATUS want)
++{
++    if (got == want) {
++        printf("  %-56s PASS\n", what);
++    } else {
++        printf("  %-56s FAIL -- 0x%08lX, expected 0x%08lX\n", what,
++               (unsigned long)got, (unsigned long)want);
++        failures++;
++    }
++}
++
++static NTSTATUS wait_ms(ULONG count, HANDLE *handles, ULONG type, LONG ms)
++{
++    LARGE_INTEGER timeout;
++
++    timeout.QuadPart = -(LONGLONG)ms * 10000;
++    return xbox_NtWaitForMultipleObjectsEx(count, handles, type, FALSE,
++                                           ms < 0 ? NULL : &timeout);
++}
++
++/* The title's worker: wait on the slots, return on failure, count wakes. */
++static HANDLE s_slots[4];
++static volatile LONG s_count;
++static volatile LONG s_job_seen;
++static volatile LONG s_wakes;
++static volatile LONG s_waiting;
++
++static DWORD WINAPI worker_main(LPVOID unused)
++{
++    (void)unused;
++    for (;;) {
++        HANDLE copy[4];
++        LONG count = InterlockedCompareExchange(&s_count, 0, 0);
++        NTSTATUS status;
++
++        memcpy(copy, (const void *)s_slots, sizeof(copy));
++        InterlockedExchange(&s_waiting, 1);
++        status = wait_ms((ULONG)count, copy, WAIT_ANY_TYPE, 2000);
++        InterlockedExchange(&s_waiting, 0);
++        if (status == STATUS_SUCCESS + 0)
++            return 0;                          /* slot 0: quit */
++        if (status == STATUS_SUCCESS + 1) {
++            InterlockedIncrement(&s_wakes);    /* slot 1: rebuild */
++            continue;
++        }
++        if (status == STATUS_SUCCESS + 2) {
++            InterlockedExchange(&s_job_seen, 1);
++            continue;
++        }
++        return 1;                              /* failed: the worker exits */
++    }
++}
++
++/* Poll a flag for up to `ms` milliseconds; Sleep(1) can last a timer tick. */
++static int wait_flag(volatile LONG *flag, int want_nonzero, DWORD ms)
++{
++    ULONGLONG end = GetTickCount64() + ms;
++
++    for (;;) {
++        int set = InterlockedCompareExchange(flag, 0, 0) != 0;
++        if (set == want_nonzero)
++            return 1;
++        if (GetTickCount64() >= end)
++            return 0;
++        Sleep(1);
++    }
++}
++
++static int race(int skip)
++{
++    HANDLE quit = CreateEvent(NULL, FALSE, FALSE, NULL);
++    HANDLE wake = CreateEvent(NULL, FALSE, FALSE, NULL);
++    HANDLE job = CreateEvent(NULL, FALSE, FALSE, NULL);
++    HANDLE worker;
++    DWORD code = 99;
++
++    s_slots[0] = quit;
++    s_slots[1] = wake;
++    s_slots[2] = NULL;                 /* not stored yet */
++    s_slots[3] = NULL;
++    InterlockedExchange(&s_count, 3);  /* ...but already counted */
++
++    worker = CreateThread(NULL, 0, worker_main, NULL, 0, NULL);
++    if (!worker) {
++        puts("  create the waiting worker                                FAIL");
++        failures++;
++        return 0;
++    }
++
++    /* Give the worker time to reach (and, by default, fail) its wait. */
++    wait_flag(&s_waiting, 1, 200);
++    Sleep(50);
++
++    s_slots[2] = job;                  /* store the handle, then wake */
++    SetEvent(wake);
++    wait_flag(&s_wakes, 1, 500);
++    Sleep(20);
++    SetEvent(job);
++    wait_flag(&s_job_seen, 1, 500);
++    SetEvent(quit);
++
++    if (WaitForSingleObject(worker, 3000) == WAIT_OBJECT_0)
++        GetExitCodeThread(worker, &code);
++    CloseHandle(worker);
++    CloseHandle(quit);
++    CloseHandle(wake);
++    CloseHandle(job);
++
++    if (skip) {
++        printf("  %-56s %s\n", "worker survives the empty slot and sees the job",
++               code == 0 && s_job_seen ? "PASS" : "FAIL");
++        if (!(code == 0 && s_job_seen))
++            failures++;
++    } else {
++        printf("  %-56s %s\n", "worker's wait fails on the empty slot (default)",
++               code == 1 && !s_job_seen ? "PASS" : "FAIL");
++        if (!(code == 1 && !s_job_seen))
++            failures++;
++    }
++    return 1;
++}
++
++int main(int argc, char **argv)
++{
++    HANDLE on, off, on2;
++    HANDLE h[4];
++    int skip;
++
++    setvbuf(stdout, NULL, _IONBF, 0);
++    if (argc != 2 || (strcmp(argv[1], "default") && strcmp(argv[1], "skip"))) {
++        puts("usage: kernel_wait_null_test default|skip");
++        return 2;
++    }
++    skip = strcmp(argv[1], "skip") == 0;
++    printf("mode: %s\n", argv[1]);
++
++    on = CreateEvent(NULL, TRUE, TRUE, NULL);
++    on2 = CreateEvent(NULL, TRUE, TRUE, NULL);
++    off = CreateEvent(NULL, TRUE, FALSE, NULL);
++
++    /* No null handles: unchanged in both modes. */
++    h[0] = off; h[1] = on;
++    check("wait-any without nulls returns the signalled index",
++          wait_ms(2, h, WAIT_ANY_TYPE, 0), STATUS_SUCCESS + 1);
++    h[0] = on; h[1] = on2;
++    check("wait-all without nulls succeeds",
++          wait_ms(2, h, WAIT_ALL_TYPE, 0), STATUS_SUCCESS);
++
++    /* A null between two live handles; the signalled one is index 2. */
++    h[0] = off; h[1] = NULL; h[2] = on;
++    check("wait-any with a null: the caller's index of the signal",
++          wait_ms(3, h, WAIT_ANY_TYPE, 0),
++          skip ? STATUS_SUCCESS + 2 : STATUS_UNSUCCESSFUL);
++    h[0] = NULL; h[1] = off; h[2] = NULL; h[3] = on;
++    check("wait-any with leading and inner nulls",
++          wait_ms(4, h, WAIT_ANY_TYPE, 0),
++          skip ? STATUS_SUCCESS + 3 : STATUS_UNSUCCESSFUL);
++    h[0] = off; h[1] = NULL;
++    check("wait-any with a null and nothing signalled times out",
++          wait_ms(2, h, WAIT_ANY_TYPE, 20),
++          skip ? STATUS_TIMEOUT : STATUS_UNSUCCESSFUL);
++
++    /* Cases that keep failing in both modes. */
++    h[0] = NULL; h[1] = NULL;
++    check("wait-any of only nulls still fails",
++          wait_ms(2, h, WAIT_ANY_TYPE, 0), STATUS_UNSUCCESSFUL);
++    h[0] = on; h[1] = NULL;
++    check("wait-all with a null still fails",
++          wait_ms(2, h, WAIT_ALL_TYPE, 0), STATUS_UNSUCCESSFUL);
++
++    race(skip);
++
++    CloseHandle(on);
++    CloseHandle(on2);
++    CloseHandle(off);
++    printf("\n%d failure(s)\n", failures);
++    return failures ? 1 : 0;
++}

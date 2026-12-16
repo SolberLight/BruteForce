@@ -244,6 +244,15 @@ executable with `RECOMP_ZERO_DELAY_SLEEP=0` intentionally fails the backoff
 assertion; this proves the fixture distinguishes the new path from the
 existing `SwitchToThread` default.
 
+`kernel_wait_null` (patch 0061) registers two CTest cases that run the same
+executable with `RECOMP_WAIT_ANY_SKIP_NULL=0` and `=1`. Both check waits
+without nulls, a null between live handles, leading and inner nulls, a
+timeout with a null, and that an all-null wait-any and a wait-all with a
+null still fail. A modelled worker then waits on a counted but unfilled
+slot: with the option off it must fail and exit, with it on it must survive,
+be woken through its wake slot and see the job. The default case takes
+about 2 seconds because it waits out the worker that never wakes.
+
 For the v0.19 framework rebase, these focused groups cover the fixtures v0.19
 added or changed, and those the rebase touched:
 - method runs, ring wrap and segment control flow (#365, #368, #369);
@@ -430,6 +439,8 @@ $fixtures = @(
   "input_map",
   "kernel_eeprom_settings",
   "kernel_zero_delay",
+  "kernel_wait_null",
+  "kernel_events",
   "kernel_symlink_query",
   "apu_mmio_detach",
   "memory_regressions",

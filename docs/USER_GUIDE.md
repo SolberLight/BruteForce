@@ -72,10 +72,13 @@ console's single-CPU scheduling assumption. It also selects
 zero-interval `KeDelayExecutionThread` yield into a 1 ms sleep. This bounded
 backoff prevents the startup loader's polling thread from repeatedly
 outrunning its worker. GPU, APU and other host service threads remain
-unpinned. Set `RECOMP_GUEST_CPUS=all` or `RECOMP_ZERO_DELAY_SLEEP=0` before
-launch only for a controlled comparison; an explicit value overrides either
-title default. Other zero-delay values stop with a configuration diagnostic
-when the call is first used.
+unpinned. It also selects `RECOMP_WAIT_ANY_SKIP_NULL=1`, which keeps the
+game's file I/O worker from exiting when it waits on a handle slot the game
+has counted but not filled yet. Set `RECOMP_GUEST_CPUS=all`,
+`RECOMP_ZERO_DELAY_SLEEP=0` or `RECOMP_WAIT_ANY_SKIP_NULL=0` before launch
+only for a controlled comparison; an explicit value overrides each title
+default. Other values of the last two stop with a configuration diagnostic
+when first used.
 The command also enables the toolkit's vblank and unresolved-stub diagnostics
 unless the corresponding `RECOMP_VBLANK` or `RECOMP_STUB_LOG` environment
 variable is already set. `run --graphics` explicitly enables the upstream pushbuffer
