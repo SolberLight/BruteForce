@@ -1245,7 +1245,11 @@ default-D3D11 movement regression remains unresolved; see the
   draws. Unsupported depth aliases or stage modes cause the draw to be
   skipped with a diagnostic.
 - `RECOMP_GPU_STENCIL_ALIAS=1` enables an independent packed D24S8 path when
-  a `0x41` texture overlaps a tracked depth surface. Supported exact aliases
+  a `0x41`, `0x12` or `0x1E` texture overlaps a tracked depth surface. Each
+  format gets the channel order its decoder would read from the guest word.
+  For `0x12`, A is depth high, R mid, G low and B stencil, matching the CPU
+  path's host-depth read. A cached conversion is reused only for the same
+  format. Supported exact aliases
   require initialized depth and stencil planes. A compute shader rebuilds
   filterable depth bytes and stencil alpha, reusing the result until a
   depth/stencil-writing clear or potentially writing draw invalidates it.

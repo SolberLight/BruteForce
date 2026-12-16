@@ -803,7 +803,7 @@ typedef struct {
     uint32_t logical_w[2], logical_h[2];
     unsigned scale_epoch;
     uint64_t revision, packed_revision;
-    int packed_valid, gpu_dirty, guest_conflict;
+    int packed_valid, packed_kind, gpu_dirty, guest_conflict;
     uint8_t *guest_shadow;
     size_t guest_shadow_bytes;
     GuestSpanIdentity identity;
@@ -2116,48 +2116,66 @@ static int required_depth_alias(const Nv2aTexture *t, int cube)
            (depth_views_enabled() && overlapping_depth(t, cube, &ambiguous));
 }
 
-static const char s_depth_packed_hlsl[] =
-    "Texture2D<float> depth_tex : register(t0);\n"
-    "Texture2D<uint2> stencil_tex : register(t1);\n"
-    "RWTexture2D<float4> packed_tex : register(u0);\n"
-    "[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID) {\n"
-    "  uint w, h; packed_tex.GetDimensions(w, h);\n"
-    "  if (id.x >= w || id.y >= h) return;\n"
-    "  int3 p = int3(id.xy, 0);\n"
-    "  uint z = (uint)round(saturate(depth_tex.Load(p)) * 16777215.0f);\n"
-    "  uint s = stencil_tex.Load(p).g;\n"
-    "  packed_tex[id.xy] = float4((z >> 16) & 255u, (z >> 8) & 255u,"
-    " z & 255u, s) / 255.0f;\n"
-    "}\n";
+/* The guest's D24S8 word is depth << 8 | stencil. Each packed alias returns
+ * what the texture decoder would produce from that word in guest memory:
+ * 0x41 gives R = depth high, G = mid, B = low, A = stencil; 0x12 (ARGB)
+ * gives A = high, R = mid, G = low, B = stencil; 0x1E is 0x12 with A = 255. */
+enum { PACKED_0x41, PACKED_0x12, PACKED_0x1E, PACKED_KINDS };
 
-static ID3D11ComputeShader *s_depth_packed_cs;
-static int s_depth_packed_failed;
+#define DEPTH_PACKED_HLSL(order)                                                   \
+    "Texture2D<float> depth_tex : register(t0);\n"                                 \
+    "Texture2D<uint2> stencil_tex : register(t1);\n"                               \
+    "RWTexture2D<float4> packed_tex : register(u0);\n"                             \
+    "[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID) {\n"          \
+    "  uint w, h; packed_tex.GetDimensions(w, h);\n"                               \
+    "  if (id.x >= w || id.y >= h) return;\n"                                      \
+    "  int3 p = int3(id.xy, 0);\n"                                                 \
+    "  uint z = (uint)round(saturate(depth_tex.Load(p)) * 16777215.0f);\n"         \
+    "  uint s = stencil_tex.Load(p).g;\n"                                          \
+    "  float4 c = float4((z >> 16) & 255u, (z >> 8) & 255u, z & 255u, s);\n"       \
+    "  packed_tex[id.xy] = " order " / 255.0f;\n"                                  \
+    "}\n"
 
-static int prepare_packed_depth(Depth *d)
+static const char *const s_depth_packed_hlsl[PACKED_KINDS] = {
+    DEPTH_PACKED_HLSL("c"),
+    DEPTH_PACKED_HLSL("c.yzwx"),
+    DEPTH_PACKED_HLSL("float4(c.yzw, 255.0f)"),
+};
+
+static ID3D11ComputeShader *s_depth_packed_cs[PACKED_KINDS];
+static int s_depth_packed_failed[PACKED_KINDS];
+
+static int packed_depth_kind(uint32_t color)
+{
+    return color == 0x41 ? PACKED_0x41 : color == 0x12 ? PACKED_0x12 :
+           color == 0x1E ? PACKED_0x1E : -1;
+}
+
+static int prepare_packed_depth(Depth *d, int kind)
 {
     D3D11_TEXTURE2D_DESC td;
     ID3DBlob *code = NULL;
     HRESULT hr;
 
-    if (!s_depth_packed_cs && !s_depth_packed_failed) {
-        if (!compile(s_depth_packed_hlsl, sizeof s_depth_packed_hlsl - 1,
+    if (!s_depth_packed_cs[kind] && !s_depth_packed_failed[kind]) {
+        if (!compile(s_depth_packed_hlsl[kind], strlen(s_depth_packed_hlsl[kind]),
                      "depth_packed", "main", "cs_5_0", &code)) {
-            s_depth_packed_failed = 1;
+            s_depth_packed_failed[kind] = 1;
             return 0;
         }
         hr = ID3D11Device_CreateComputeShader(s_dev, ID3D10Blob_GetBufferPointer(code),
                                                ID3D10Blob_GetBufferSize(code), NULL,
-                                               &s_depth_packed_cs);
+                                               &s_depth_packed_cs[kind]);
         ID3D10Blob_Release(code);
         if (FAILED(hr)) {
             gpu_d3d11_check_device(s_dev, hr, "creating packed-depth shader");
             fprintf(stderr, "[GPU-D3D11] packed depth shader creation failed 0x%08lX\n",
                     (unsigned long)hr);
-            s_depth_packed_failed = 1;
+            s_depth_packed_failed[kind] = 1;
             return 0;
         }
     }
-    if (!s_depth_packed_cs)
+    if (!s_depth_packed_cs[kind])
         return 0;
     if (d->packed)
         return d->packed_srv && d->packed_uav;
@@ -2188,7 +2206,7 @@ static int prepare_packed_depth(Depth *d)
 }
 
 static ID3D11ShaderResourceView *get_packed_depth_texture(const Nv2aTexture *t, int cube,
-                                                           unsigned levels)
+                                                           unsigned levels, int kind)
 {
     Depth *d = check_depth_texture(t, cube, levels, 3);
     ID3D11ShaderResourceView *views[2], *none[4] = { NULL, NULL, NULL, NULL };
@@ -2198,10 +2216,10 @@ static ID3D11ShaderResourceView *get_packed_depth_texture(const Nv2aTexture *t, 
     ID3D11Texture2D *source;
     HRESULT hr;
 
-    if (!d || !prepare_packed_depth(d))
+    if (!d || !prepare_packed_depth(d, kind))
         return NULL;
     s_st.stencil_samples++;
-    if (d->packed_valid && d->packed_revision == d->revision)
+    if (d->packed_valid && d->packed_revision == d->revision && d->packed_kind == kind)
         return d->packed_srv;
     views[0] = depth_view(d);
     if (!views[0])
@@ -2224,7 +2242,7 @@ static ID3D11ShaderResourceView *get_packed_depth_texture(const Nv2aTexture *t, 
     }
     views[1] = *stencil;
     ID3D11DeviceContext_PSSetShaderResources(s_ctx, 0, 4, none);
-    ID3D11DeviceContext_CSSetShader(s_ctx, s_depth_packed_cs, NULL, 0);
+    ID3D11DeviceContext_CSSetShader(s_ctx, s_depth_packed_cs[kind], NULL, 0);
     ID3D11DeviceContext_CSSetShaderResources(s_ctx, 0, 2, views);
     ID3D11DeviceContext_CSSetUnorderedAccessViews(s_ctx, 0, 1, &d->packed_uav, NULL);
     ID3D11DeviceContext_Dispatch(s_ctx, (d->w + 7) / 8, (d->h + 7) / 8, 1);
@@ -2232,6 +2250,7 @@ static ID3D11ShaderResourceView *get_packed_depth_texture(const Nv2aTexture *t, 
     ID3D11DeviceContext_CSSetShaderResources(s_ctx, 0, 2, none);
     ID3D11DeviceContext_CSSetShader(s_ctx, NULL, NULL, 0);
     d->packed_revision = d->revision;
+    d->packed_kind = kind;
     d->packed_valid = 1;
     s_st.stencil_conversions++;
     return d->packed_srv;
@@ -3316,7 +3335,7 @@ static ID3D11ShaderResourceView *get_texture(const Nv2aTexture *t, int cube, uns
                                     : "depth alias is level 0 only", t, stage);
         return get_depth_texture(t, cube, levels);
     }
-    if (s_stencil_alias && t->color == 0x41) {
+    if (s_stencil_alias && packed_depth_kind(t->color) >= 0) {
         int ambiguous;
         Depth *overlap = overlapping_depth(t, cube, &ambiguous);
         uint32_t format = nv2a_backend_reg(0x1B04 + stage * 0x40);
@@ -3325,7 +3344,8 @@ static ID3D11ShaderResourceView *get_texture(const Nv2aTexture *t, int cube, uns
             if (s_tex_mips && (levels > 1 || mip_filter_requested(t->filter)))
                 mip_fallback(levels > 1 ? "multi-level stencil alias unsupported; texture rejected"
                                         : "stencil alias is level 0 only", t, stage);
-            return get_packed_depth_texture(t, cube || (format & 4) != 0, levels);
+            return get_packed_depth_texture(t, cube || (format & 4) != 0, levels,
+                                            packed_depth_kind(t->color));
         }
     }
     if (depth_views_enabled()) {

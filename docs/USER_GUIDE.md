@@ -1119,7 +1119,7 @@ retail comparison later omitted the player model with the alias enabled and
 showed it in the otherwise matched alias-off control. The renderer and
 launcher now fail closed on that combination. The CPU renderer remains at
 guest resolution.
-The complete synthetic D3D11 matrix passes 394 cases with WARP and RTX 5070
+The complete synthetic D3D11 matrix passes 423 cases (2026-12-15) with WARP and RTX 5070
 hardware enabled, including CPU-written frames with and without a GPU overlay
 at scale 1 and scale 2.
 Focused synthetic WARP and hardware fixtures also exercise native resize
@@ -1185,9 +1185,12 @@ a `0x41` texture over tracked depth is rejected rather than reading
 potentially stale guest bytes; with both options off, legacy behavior remains.
 
 `RECOMP_GPU_STENCIL_ALIAS=1` separately enables experimental packed D24S8
-sampling when a `0x41` texture exactly aliases a tracked GPU depth surface.
-The GPU reconstructs the depth bytes and stencil alpha into a filterable
-texture. Depth and stencil must each be initialized; unsupported overlaps
+sampling when a `0x41`, `0x12` or `0x1E` texture exactly aliases a tracked
+GPU depth surface. The GPU rebuilds, in a filterable texture, the channels
+the texture decoder would read from the guest's depth/stencil word. For
+`0x41` that is R = depth high, G = mid, B = low and A = stencil. For `0x12`
+it is A = depth high, R = mid, G = low and B = stencil, and `0x1E` forces
+A to 255. Depth and stencil must each be initialized; unsupported overlaps
 are rejected rather than read from stale guest memory, including recognized
 physical and tiled RAM aliases and unsupported formats over tracked depth.
 Ordinary non-overlapping `0x41` textures are unchanged. Read-only draw

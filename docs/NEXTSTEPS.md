@@ -690,7 +690,15 @@ is their observation until checked here:
   [UPSTREAM](UPSTREAM.md) item 6a a second load point.
 - **Rescue Brutus depth of field.** Check whether the "and Brutus" cutscene
   shot goes dark on D3D11: it reads the depth buffer as colour format `0x12`,
-  which the stencil alias does not cover.
+  which the stencil alias does not cover. Static check done 2026-12-15: the
+  CPU path already reads host depth for `0x12`, while D3D11 reads stale guest
+  bytes or rejects the texture ([FINDINGS](FINDINGS.md#other-findings-from-the-review)).
+  The packed alias (`RECOMP_GPU_STENCIL_ALIAS=1`, still default-off) now
+  covers `0x12` and `0x1E`. Its synthetic fixture matches the CPU path
+  ([FINDINGS](FINDINGS.md#2026-12-15-depth-read-as-linear-colour-synthetic)).
+  Remaining: run the shot on CPU and on D3D11 with the alias off and on, and
+  compare. This needs a route into mission 1, the same blocker as the E01
+  load.
 - **Aim assist under mouse aim.** Decide with the user whether mouse aim
   should switch off lock-on and stick friction/magnetism (addresses in
   FINDINGS) before changing anything.
@@ -700,7 +708,7 @@ is their observation until checked here:
 The directly implementable texture, P8, checked-copy, diagnostic and
 display-awake candidates below are synthetic-tested; their external
 correctness and measurement gates remain open. The complete D3D11 matrix
-passed 394 cases with WARP and the RTX 5070 hardware adapter; the framework
+passed 423 cases (2026-12-15) with WARP and the RTX 5070 hardware adapter; the framework
 memory, decoder, PFB and display-awake fixtures passed 17 cases, and the
 separate synchronization, presenter, pushbuffer and toolkit suite passed 61.
 These are synthetic results, not a title comparison.

@@ -1445,6 +1445,45 @@ def test_packed_depth_alias_tracks_gpu_stencil_and_all_color_channels(mode, tmp_
                     assert actual[3] == color[3], (mode, frame, x, y, actual, color)
 
 
+@pytest.mark.parametrize("mode", [
+    "cpu-stencil-color",
+    "gpu-stencil-color-warp",
+    "gpu-stencil-color-vsh-warp",
+    pytest.param("gpu-stencil-color-hardware", marks=pytest.mark.skipif(
+        not HARDWARE, reason="set BRUTEFORCE_TEST_D3D11_HARDWARE=1 for a hardware device")),
+])
+def test_depth_read_as_linear_color_matches_cpu_word(mode, tmp_path):
+    frames, result = render_frames(mode, tmp_path / "stencil-color.raw", 5)
+    assert "colour-format depth frames 5" in result.stdout
+    left_word, right_word, cleared = 0x12345600, 0x89ABCD5F, 0xC040807B
+
+    def argb(word, alpha=None):
+        # The A8R8G8B8 decode of the guest word, as RGBA.
+        a = word >> 24 if alpha is None else alpha
+        return ((word >> 16) & 255, (word >> 8) & 255, word & 255, a)
+
+    def rgba41(word):
+        return (word >> 24, (word >> 16) & 255, (word >> 8) & 255, word & 255)
+
+    for y in range(2, SIZE - 2):
+        for x in range(2, SIZE - 2):
+            seeded = left_word if x < SIZE // 2 else right_word
+            expected = [
+                argb(seeded),
+                argb(seeded, 255),
+                rgba41(seeded),
+                # The CPU rasterizer does not keep stencil, so its clear
+                # leaves the stencil byte zero.
+                argb(cleared & ~0xFF if mode.startswith("cpu") else cleared),
+                argb(0x11223344),
+            ]
+            for frame, color in enumerate(expected):
+                actual = rgba_at(frames[frame], x, y)
+                assert max(abs(a - b) for a, b in zip(actual, color)) <= 1, (
+                    mode, frame, x, y, actual, color
+                )
+
+
 @pytest.mark.parametrize("device", [
     "warp",
     pytest.param("hardware", marks=pytest.mark.skipif(

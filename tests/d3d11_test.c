@@ -1488,6 +1488,60 @@ static int scene_stencil_texture(const char *out_path, int program, int mip_prob
     return 1;
 }
 
+/* A depth buffer read as linear colour format 0x12 or 0x1E must see the same
+ * D24S8 word the CPU path's zbuf_word returns: A = depth high, R = mid,
+ * G = low, B = stencil (0x1E forces A = 255). Switching formats at one depth
+ * revision must not reuse another format's cached conversion. */
+static int scene_stencil_color_texture(const char *out_path, int program)
+{
+    static const Pos full[4] = {{0, 0, 0, 1}, {64, 0, 0, 1},
+                                 {64, 64, 0, 1}, {0, 64, 0, 1}};
+    static const uint32_t white[4] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+    static const float uv[4][2] = {{0, 0}, {64, 0}, {64, 64}, {0, 64}};
+    static const uint32_t formats[3] = {0x12, 0x1E, 0x41};
+    uint32_t b = xbox_ContiguousAlloc(B_SIZE * B_SIZE * 4, 4096);
+    uint32_t z = xbox_ContiguousAlloc(B_SIZE * B_SIZE * 4, 4096);
+    uint32_t ordinary = xbox_ContiguousAlloc(B_SIZE * B_SIZE * 4, 4096);
+    uint32_t vb = xbox_ContiguousAlloc(0x1000, 4096);
+    FILE *f = fopen(out_path, "wb");
+    unsigned x, y, i;
+
+    REQUIRE(b && z && ordinary && vb && f, "initialize colour-format depth fixture");
+    for (y = 0; y < B_SIZE; ++y)
+        for (x = 0; x < B_SIZE; ++x) {
+            ((uint32_t *)guest(z))[y * B_SIZE + x] =
+                x < B_SIZE / 2 ? 0x12345600u : 0x89ABCD5Fu;
+            ((uint32_t *)guest(ordinary))[y * B_SIZE + x] = 0x11223344u;
+        }
+    identity_matrix();
+    if (program)
+        load_program();
+    method(0x030C, 0);
+    method(0x035C, 0);
+    surface(b, B_SIZE, z);
+    combiners(1);
+    for (i = 0; i < 3; ++i) {
+        texture_linear_stage(0, z, B_SIZE, B_SIZE, B_SIZE * 4, formats[i]);
+        clear(0xF0, 0xFF000000u, 0);
+        draw(8, full, white, uv, 4, vb);
+        REQUIRE(save_frame(f, b), "save guest-seeded colour-format depth frame");
+    }
+
+    clear(3, 0, 0xC040807Bu);
+    texture_linear_stage(0, z, B_SIZE, B_SIZE, B_SIZE * 4, 0x12);
+    clear(0xF0, 0xFF000000u, 0);
+    draw(8, full, white, uv, 4, vb);
+    REQUIRE(save_frame(f, b), "save GPU-cleared 0x12 depth frame");
+
+    texture_linear_stage(0, ordinary, B_SIZE, B_SIZE, B_SIZE * 4, 0x12);
+    clear(0xF0, 0xFF000000u, 0);
+    draw(8, full, white, uv, 4, vb);
+    REQUIRE(save_frame(f, b), "save ordinary 0x12 texture frame");
+    REQUIRE(fclose(f) == 0, "close colour-format depth frames");
+    puts("colour-format depth frames 5");
+    return 1;
+}
+
 static int scene_depth_ownership(const char *out_path, int program, int depth_alias)
 {
     static const Pos full[4] = {{0, 0, 0, 1}, {64, 0, 0, 1},
@@ -4368,6 +4422,8 @@ int main(int argc, char **argv)
                                                      strstr(argv[2], "vertical") != NULL) :
         strstr(argv[2], "clip") ? !scene_window_clip(argv[3], strstr(argv[2], "vsh") != NULL) :
         strstr(argv[2], "glare") ? !scene_glare_threshold(argv[3], strstr(argv[2], "vsh") != NULL) :
+        strstr(argv[2], "stencil-color") ?
+        !scene_stencil_color_texture(argv[3], strstr(argv[2], "vsh") != NULL) :
         strstr(argv[2], "stencil") ? !scene_stencil_texture(
             argv[3], strstr(argv[2], "vsh") != NULL, strstr(argv[2], "mip-probe") != NULL) :
         strstr(argv[2], "depth") ? !scene_depth_texture(argv[3], strstr(argv[2], "vsh") != NULL) :

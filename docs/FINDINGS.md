@@ -133,7 +133,7 @@ These are the other project's results, not reproduced here.
 | --- | --- | --- |
 | Widescreen | The camera's projection object holds horizontal half-extent `+0x24` (1.0), vertical `+0x28` (0.75) and aspect `+0x2C` (4:3, forced at `0x6BA87` and `0x172CC1`). `0x6AB30` builds the projection from the viewport and `+0x24`; `0x6AD00` builds the left/right culling planes from `+0x24`, `0x6AD90` the top/bottom ones from `+0x28`. The gameplay camera rewrites `+0x28 = +0x24 × 0.75` every frame, so a widened object must be undone per object or the view grows each frame. Their wide mode is off by default because the view pulled back after each sprint; world-cell culling was not examined; the HUD is narrowed by a screen-space (`w = 1`) heuristic. | Input for [NEXTSTEPS E](NEXTSTEPS.md#e-true-hor-widescreen-camera-diagnostic-implemented-mode-pending) step 2; our trace saw only caller `0x0006BE90`. |
 | Heap size and mission E01 | The big-block heap is sized from `MmQueryStatistics` through `GlobalMemoryStatus` (`0x2F2937`), used by `0x68020`: free memory minus the small pools minus 1.5 MB. With a fixed 12,000 available pages, E01's `objects-e01.ipn` (0x395A84 bytes) did not fit; the load was skipped without an error and later crashed at `0x2B97D3`, `0x2D5DCB` or `0x2C8B4A`. About 13,623 pages (a 35 MB heap) worked. | Boot sizing measured here: patch 0007 reports 13,444 pages, 179 below their working value ([below](#2026-12-15-big-block-heap-size-at-boot)). E01 has not been loaded. Upstream `main` reports about 8,192 pages. |
-| Cutscene depth of field | In Rescue Brutus, the "and Brutus" shot reads the depth buffer as colour format `0x12` and blends three blur levels by it. That format sees the Z24S8 word as A = depth high, R = mid, G = low, B = stencil; the glow pass's `0x41` reads A = stencil. A wrong read darkens the shot. | Our stencil alias covers `0x41` only and is off by default; the cutscene has not been checked on D3D11. |
+| Cutscene depth of field | In Rescue Brutus, the "and Brutus" shot reads the depth buffer as colour format `0x12` and blends three blur levels by it. That format sees the Z24S8 word as A = depth high, R = mid, G = low, B = stencil; the glow pass's `0x41` reads A = stencil. A wrong read darkens the shot. | Static check here (2026-12-15): the CPU path returns the host D24S8 word for a `0x12` or `0x1E` texture at the depth buffer (`zbuf_word` in the toolkit's `nv2a_pb_exec.c`), in the channel order they describe. D3D11 has no `0x12` alias and never writes GPU depth back to guest memory. With its aliases off (the default) it reads stale guest bytes. With either alias on, a `0x12` texture over GPU depth was rejected. The packed alias now covers `0x12`/`0x1E` ([synthetic](#2026-12-15-depth-read-as-linear-colour-synthetic)). The cutscene has not been run; it is probably in mission 1 (`m01_a` holds `m01_brutus_idle.gscr`), past the tutorial. |
 | Aim assist | Lock-on links its target through `0xC4E70` / `0xC4EC0` (weak reference at character `+0x634` / `+0x638`); while set, stick turning is ignored at `0x11E5F4`. Stick friction (×0.75 while `+0x7DC > 0`) and magnetism toward the target under the reticle (`+0x5E4`) are applied at `0x13389D`. | Patch 0058's direct mouse look does not touch these. |
 | Game clock | XAPI `QueryPerformanceCounter` (`0x2F2986`) is a bare `rdtsc`, `QueryPerformanceFrequency` (`0x2F2997`) returns 733,333,333, and Bink has its own `rdtsc` timer at `0x377780`. Unscaled, game time ran about 5× fast. | Not checked here; our movies have not been reported fast. |
 | Long play | About an hour into `m04_c`, an AI line-of-sight ray met a collision-tree piece whose first word had been overwritten; the crash was at `0x2CCC1D`. The writer was not found and may be their loader. | Watch item for long runs. |
@@ -147,6 +147,39 @@ read as white with alpha, the glow chain samples a linear texture inside a
 drawn surface, and visibility counts must be exact and retired in order (a
 minimum of one let the sun's glare show through mountains; marking a report
 done early made the glow flicker).
+
+## 2026-12-15 depth read as linear colour, synthetic
+
+**Synthetic only; no retail run.** The Rescue Brutus depth-of-field shot
+reportedly reads the depth buffer as colour format `0x12`
+([review](#other-findings-from-the-review)). The D3D11 packed alias
+(`RECOMP_GPU_STENCIL_ALIAS=1`, default-off) previously covered only `0x41`.
+It now also covers `0x12` and `0x1E` over an exactly matching tracked depth
+surface. Each format uses the channel order the D3D11 texture decoder would
+read from the guest's `depth << 8 | stencil` word. For `0x12` that is
+A = depth high, R = mid, G = low, B = stencil, and `0x1E` forces A = 255.
+The cached conversion now records its format, so switching formats at one
+depth revision converts again.
+
+The new `stencil-color` scene in [d3d11_test.c](../tests/d3d11_test.c) renders
+five frames:
+
+1. Guest-seeded depth read as `0x12`.
+2. The same depth read as `0x1E`.
+3. The same depth read as `0x41`.
+4. A GPU depth/stencil clear (`0xC040807B`) read as `0x12`.
+5. An ordinary `0x12` texture.
+
+The CPU mode of the same scene gives the same values in all five frames,
+except that its clear leaves the stencil byte zero because the CPU rasterizer
+keeps no stencil. WARP and RTX 5070 hardware D3D11 match within 1/255 in
+every channel. The complete D3D11 matrix passed 423 cases on WARP and
+hardware.
+
+Not established: the fixture was not run against the previous renderer to
+show the old failure. Whether the cutscene goes dark with the alias off, and
+whether it is correct with it on, needs the shot itself. The alias stays
+off by default and D3D11-only; Vulkan still rejects it.
 
 ## 2026-12-15 big-block heap size at boot
 
