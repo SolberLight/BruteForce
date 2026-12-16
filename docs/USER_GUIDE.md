@@ -1869,9 +1869,10 @@ could still access; clean in-process restart is not supported.
 
 `tools\campaign_save.py` prepares a save root that should let a test start
 a chosen campaign level from Mission Select without playing the levels
-before it. One level has been tried (2026-12-16). With `--next e01`,
+before it. Two starts have been tried (2026-12-16). With `--next e01`,
 loading the slot from the menu offers the tutorial, m01 and e01, and
-choosing e01 starts it. Other levels and later zones have not been tried; see
+choosing e01 starts it. With `--next m01 --start-zone M01_b`, m01 starts at
+its second zone. Other levels and zones have not been tried; see
 [FINDINGS](FINDINGS.md#2026-12-15-campaign-saves-and-level-records).
 
 ```powershell

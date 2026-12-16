@@ -726,13 +726,14 @@ is their observation until checked here:
      with `--next e01` loads to a mission list holding the tutorial, m01 and
      e01; choosing e01 opened `E01.tgz` and the mission started
      ([FINDINGS](FINDINGS.md#2026-12-15-campaign-saves-and-level-records)).
-     Open: which fields fill the list, and whether a later zone (`M01_b`)
-     can be chosen this way.
+     *Done 2026-12-16, one retail run:* `--start-zone M01_b` opened
+     `M01_b.tgz` (not `m01_a.tgz`) and started m01 partway through. Open:
+     which fields fill the mission list, and the overbright lighting seen at
+     some angles in M01_b, not yet attributed to a render option.
   4. A bench option that seeds the save, scripts the menu route to a level,
      and detects the world. It records load errors and holds for a fixed
      time under scripted input. Zones after a level's first (`_b`, `_x`,
-     ...) are reached by playing on, or later by a title-side start-zone
-     hook if a save cannot select them.
+     ...) can be selected by the save's start zone (shown for `M01_b`).
 
   A sweep of every level needs a run per level and renderer, so each sweep
   needs approval beyond the three-run limit.

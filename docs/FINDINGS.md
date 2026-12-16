@@ -314,6 +314,30 @@ and tutorial. So the start fields decide what a loaded campaign does.
 `E01` directly, since the list was used. The three entries are the tutorial,
 m01 and e01, the levels up to the seeded one.
 
+**M01_b seed starts m01 at its second zone (observed, one retail run,
+2026-12-16).** Same generation, renderer, command and slot, operator-driven,
+with a root seeded by `campaign_save.py seed --next m01 --start-zone M01_b`:
+tutorial completed, `#fa24c672` = `0x006CF4FD` (`M01_b`), `#f8ea029f` = 3,
+header word `0x03E9A2CB`. After QUICK001 was loaded, the log shows
+`M01_CS2.bik`, then `M01_b.tgz`, `ml-sounds\en\M01_b-en.tgz`,
+`sounds\m01_b.xwb` and the m01_b scripts (`m01_b_farcast_out`,
+`m01_b_shaman_intro`, `m01_b_vengar`); `m01_a.tgz`, `tutorial.tgz` and
+`Campaign_Intro.bik` were never opened. The operator loaded the slot, which
+went to the mission list, chose *Rescue Brutus*, and saw the mission start
+partway through, with Brutus being broken out of his crate. The written-back
+save has a matching checksum (`0x1659C93F`) and keeps zone `M01_b`, order 3
+and the seeded records.
+
+So the start zone selects a zone within a level, not only the level, and a
+later zone can be reached without its earlier zones. Loading went to the
+mission list again, and the m01 entry started at `M01_b`, so the list
+starts the saved zone when it belongs to the chosen level. Whether plain
+*continue* starts the saved zone without the list is still unchecked.
+*Observed, cause unknown:* lighting was overbright from some view angles, like the tutorial defects seen earlier. The
+log confirms only D3D11; the other render options in effect were not
+recorded, so this is not yet attributed to a renderer option or to the
+level.
+
 **Start zone (static, generation `20261215-202859-dc0ced82`, `default.xbe`
 of the USA disc, 2026-12-16; no game run).** A loaded campaign starts in the
 zone named by `campaign/#fa24c672`, not by the level records. All local
@@ -369,9 +393,9 @@ signed int, so hashes with the top bit set are stored negative; nine of the
 18 first zones have one (`e05`, `M03_a`, `E06`, ...). Synthetic tests cover
 these cases. On the local disc data and saves, every one of the 39 campaign
 zones seeds, re-decodes to the edited tree, passes the checksum, and `show`
-names the zone and order back. A retail run with the e01 seed reached e01
-through the mission list; see *e01 seed with the start fields reaches e01*
-above.
+names the zone and order back. Retail runs reached e01 through the mission
+list and started m01 at `M01_b`; see *e01 seed with the start fields reaches
+e01* and *M01_b seed starts m01 at its second zone* above.
 
 **Load check (static, generation `20261215-202859-dc0ced82`,
 `default.xbe` of the USA disc, 2026-12-16).** At boot, `sub_0007AA00` walks
