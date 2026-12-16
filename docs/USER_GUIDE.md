@@ -1869,12 +1869,13 @@ could still access; clean in-process restart is not supported.
 
 `tools\campaign_save.py` prepares a save root that should let a test start
 a chosen campaign level from Mission Select without playing the levels
-before it. The game has not loaded a seeded save yet, so treat this as
-experimental; see
+before it. One level has been tried (2026-12-16). With `--next e01`,
+loading the slot from the menu offers the tutorial, m01 and e01, and
+choosing e01 starts it. Other levels and later zones have not been tried; see
 [FINDINGS](FINDINGS.md#2026-12-15-campaign-saves-and-level-records).
 
 ```powershell
-# The campaign levels, their keys and zone bundles.
+# The campaign levels: index, key, level id, order number, points, zones.
 python tools\campaign_save.py levels
 
 # Copy a game-written campaign save (start a Quick Campaign once first) and
@@ -1892,9 +1893,15 @@ python tools\campaign_save.py show "$seed\UDATA\4d53001e\<slot>\campaign.xmb"
 `seed` reads the data folder's saves unless `--from` names another save
 root. It copies the title files, the `TDATA` files and one save slot (the
 first, or `--slot`), and it refuses a non-empty `--out`. `--difficulty`
-picks the completion bit (default 1). `--header-word zero` clears the header
-word that is otherwise kept. `--set campaign/#f8ea029f=2` changes any
-gameflag; path parts are names or `#` hashes. The seed is local game-derived
+picks the completion bit (default 1). `seed` sets `campaign/#fa24c672` to
+the hash of the `--next` level's first zone and `campaign/#f8ea029f` to
+that level's order number. `--start-zone M01_b` picks a later zone of the
+same level, and `--start-zone keep` leaves both fields as they were. The
+header word at `0x0C` is a
+checksum that the game checks when it lists saves; `seed` writes the right
+one, and `--header-word keep` or `zero` writes a save the game should refuse.
+`show` prints whether a file's word matches and names the start zone.
+`--set campaign/#1a98de0a=-4` changes any gameflag, after the start fields; path parts are names or `#` hashes. The seed is local game-derived
 data; keep it out of the repository.
 
 All disc files, locally derived analysis, generated sources, downloaded

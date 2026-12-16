@@ -709,13 +709,25 @@ is their observation until checked here:
   2. *Done 2026-12-15, synthetic:* a BXML encoder (all 759 descriptors and
      the local saves round-trip to the same tree) and `tools\campaign_save.py`,
      which seeds a save root with the levels before a chosen level completed.
-  3. *Open, needs one operator-reviewed run (approval required):* load a
-     seeded save with `--next e01` and read Mission Select's status for m01,
-     e01 and m02. This settles two unknowns. First, whether a completed
-     record alone unlocks the next level. Second, whether the game accepts a
-     rewritten file while the header word at `0x0C`, which is not derived
-     yet, is kept unchanged; if not, try `--header-word zero`. Then run
-     `campaign_save.py show` on the save the game writes back.
+  3. *Partly done 2026-12-16:* the seeded save now loads. The word at
+     `0x0C` is a CRC of the file, which the boot-time slot loader
+     `sub_0007AB60` checks, and `campaign_save.py seed` now writes it. With
+     tutorial and m01 completed, loading the slot still played the campaign
+     intro and started the tutorial; the game kept the seeded records
+     ([FINDINGS](FINDINGS.md#2026-12-15-campaign-saves-and-level-records)).
+     All three runs allowed for this campaign are used. *Done 2026-12-16,
+     static:* a loaded campaign continues in the zone whose name hash is in
+     `campaign/#fa24c672`. Every save holds `tutorial` there
+     ([FINDINGS](FINDINGS.md#2026-12-15-campaign-saves-and-level-records),
+     *Start zone*). *Done 2026-12-16, tool only:* `campaign_save.py seed`
+     writes the target level's first-zone hash there (or `--start-zone`),
+     and the level's order number to `#f8ea029f`; checked on all 39 zones
+     of the local data. *Done 2026-12-16, one retail run:* a slot seeded
+     with `--next e01` loads to a mission list holding the tutorial, m01 and
+     e01; choosing e01 opened `E01.tgz` and the mission started
+     ([FINDINGS](FINDINGS.md#2026-12-15-campaign-saves-and-level-records)).
+     Open: which fields fill the list, and whether a later zone (`M01_b`)
+     can be chosen this way.
   4. A bench option that seeds the save, scripts the menu route to a level,
      and detects the world. It records load errors and holds for a fixed
      time under scripted input. Zones after a level's first (`_b`, `_x`,

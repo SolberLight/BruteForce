@@ -16,9 +16,17 @@ gameflags file with one record per level under campaign/#eee5223a/<level>:
 best-score (int), max-score (int) and eight completion bools that the game
 packs into a byte (sub_00082C10 reads it, sub_00106D10 writes it at the
 end of a mission). Bits 0-2 are set by a completion on difficulty 0, 1 or 2.
-Which records the menu needs to unlock a level is not yet confirmed. The
-header word at 0x0C of a game-written save is not derived yet; by default it
-is copied unchanged.
+Which records the menu needs to unlock a level is not yet confirmed.
+
+A loaded campaign continues in the zone whose name hash is in
+campaign/#fa24c672 (sub_000F7140); sub_0007E9B0 writes it with the current
+zone and raises campaign/#f8ea029f to the current level's order number
+(#f590f443 of the level's #1b8535f0 child). By default the seed writes the target
+level's first zone and order there. That this makes the game start the
+level is a static hypothesis, not yet run. The
+header word at 0x0C is a checksum of the file that the game's save loader
+checks at boot (bxml.save_checksum); by default the seeded save gets a new
+one.
 
 Everything this tool writes is derived from local game data and saves; keep
 its output out of the repository.
@@ -35,7 +43,7 @@ import assets  # noqa: E402
 import build  # noqa: E402
 from bfassets import FormatError  # noqa: E402
 from bfassets.bundle import read_member  # noqa: E402
-from bfassets.bxml import StringId, encode_document, parse_document  # noqa: E402
+from bfassets.bxml import StringId, encode_document, parse_document, save_checksum, seal  # noqa: E402
 from bfassets.bxsd import SchemaSet  # noqa: E402
 from bfassets.names import name_hash  # noqa: E402
 
@@ -46,6 +54,8 @@ SAVE_FILE = "campaign.xmb"
 # campaign-bf.xmb
 LEVEL = H("level")
 LEVEL_ID = 0x046391FD          # attribute holding the level's id (a stringid)
+LEVEL_INFO = 0x1B8535F0        # child element of a level; text name unknown
+LEVEL_ORDER = 0xF590F443       # its int attribute, level +0x14; text name unknown
 ZONE = H("zone")
 FILE_NAME = H("file-name")
 PRIMARY_OBJECTIVES = H("primary-objectives")
@@ -60,6 +70,9 @@ FLAG_GROUP = 0xE9F7A818        # text name unknown
 FLAG_BITS = (0xE5F46DD4, 0x128BA530, 0xFD0BBEE7, 0x06002363,
              0x1631122C, 0x1EFFF050, 0x094AD261, 0xE9997F6E)
 VALUE = H("value")
+# campaign/<flag> fields written by sub_0007E9B0; text names unknown.
+ORDER_FLAG = 0xF8EA029F        # highest level order number reached
+ZONE_FLAG = 0xFA24C672         # name hash of the zone a loaded campaign continues in
 
 
 def load_schemas(data_dir):
@@ -67,7 +80,9 @@ def load_schemas(data_dir):
 
 
 def campaign_levels(campaign_root):
-    """[(key, level id hash, [zone file names], primary points)] in order.
+    """[(key, level id hash, [zone file names], primary points, order)] in
+    campaign order. The order is #f590f443 of the level's #1b8535f0
+    child (1, 3, 9 ...).
 
     The key is the first zone's file name, lower-cased, before any "_"
     (tutorial, m01, e01, ...). Multiplayer maps have no level id and are
@@ -86,7 +101,11 @@ def campaign_levels(campaign_root):
             raise FormatError(f"level #{level_id.hash:08x} has no zone")
         points = sum(dict(o.attributes).get(POINTS, 0) for o in node.children
                      if o.name == PRIMARY_OBJECTIVES)
-        levels.append((zones[0].lower().split("_")[0], level_id.hash, zones, points))
+        order = next((dict(c.attributes).get(LEVEL_ORDER) for c in node.children
+                      if c.name == LEVEL_INFO), None)
+        if not isinstance(order, int):
+            raise FormatError(f"level #{level_id.hash:08x} has no order number")
+        levels.append((zones[0].lower().split("_")[0], level_id.hash, zones, points, order))
     keys = [key for key, *_ in levels]
     if len(set(keys)) != len(keys):
         raise FormatError(f"campaign level keys are not unique: {keys}")
@@ -148,6 +167,18 @@ def complete_level(save_root, level_hash, difficulty, score):
     set_flag(child(flags, FLAG_BITS[difficulty], where), True, where)
 
 
+def int32(value):
+    """An unsigned 32-bit hash as the signed int a gameflag int holds."""
+    return value - (1 << 32) if value & 0x80000000 else value
+
+
+def set_start(save_root, zone, order):
+    """Point the save's continue state at a zone, as sub_0007E9B0 does."""
+    top = child(save_root, CAMPAIGN, "save")
+    set_flag(child(top, ZONE_FLAG, "campaign"), int32(H(zone)), "campaign zone")
+    set_flag(child(top, ORDER_FLAG, "campaign"), order, "campaign order")
+
+
 def parse_path(text):
     """'campaign/#f8ea029f' -> hashes; '#xxxxxxxx' is a raw hash."""
     out = []
@@ -199,22 +230,33 @@ def find_slot(udata, slot):
 def cmd_levels(args):
     campaign = parse_document(read_member(args.data / "common.tgz", CAMPAIGN_MEMBER),
                               load_schemas(args.data))
-    for index, (key, level_hash, zones, points) in enumerate(campaign_levels(campaign.root)):
-        print(f"{index:2}  {key:<9} #{level_hash:08x}  {points:6}  {' '.join(zones)}")
+    for index, (key, level_hash, zones, points, order) in enumerate(
+            campaign_levels(campaign.root)):
+        print(f"{index:2}  {key:<9} #{level_hash:08x}  {order:3}  {points:6}  "
+              f"{' '.join(zones)}")
     return 0
 
 
 def cmd_show(args):
     schemas = load_schemas(args.data)
     campaign = parse_document(read_member(args.data / "common.tgz", CAMPAIGN_MEMBER), schemas)
-    save = parse_document(args.save.read_bytes(), schemas)
-    print(f"header word 0x0C: {save.header_word:#010x}")
+    data = args.save.read_bytes()
+    save = parse_document(data, schemas)
+    expected = save_checksum(data)
+    verdict = "matches" if expected == save.header_word else f"expected {expected:#010x}"
+    print(f"header word 0x0C: {save.header_word:#010x} (checksum {verdict})")
+    levels = campaign_levels(campaign.root)
+    zone_names = {H(z): z for _, _, zones, _, _ in levels for z in zones}
     top = child(save.root, CAMPAIGN, "save")
     for node in top.children:
         if any(name == VALUE for name, _ in node.attributes):
-            print(f"campaign/#{node.name:08x} = {get_flag(node, 'campaign')}")
+            value = get_flag(node, "campaign")
+            note = ""
+            if node.name == ZONE_FLAG and isinstance(value, int):
+                note = f" (zone {zone_names.get(value & 0xFFFFFFFF, 'unknown')})"
+            print(f"campaign/#{node.name:08x} = {value}{note}")
     print("level      best-score  max-score  flags")
-    for key, level_hash, _, _ in campaign_levels(campaign.root):
+    for key, level_hash, *_ in levels:
         best, most, byte = read_record(save.root, level_hash)
         print(f"{key:<9} {best:11} {most:10}  {byte:08b}")
     return 0
@@ -234,16 +276,30 @@ def cmd_seed(args):
     if out.exists() and any(out.iterdir()):
         raise FormatError(f"{out} is not empty")
 
+    _, _, zones, _, order = levels[keys.index(args.next)]
+    start = None
+    if args.start_zone != "keep":
+        wanted = (args.start_zone or zones[0]).lower()
+        start = next((z for z in zones if z.lower() == wanted), None)
+        if start is None:
+            raise FormatError(f"{args.start_zone!r} is not a zone of {args.next}; "
+                              f"choose one of {', '.join(zones)}")
+
     save = parse_document((slot / SAVE_FILE).read_bytes(), schemas)
     done = keys[:keys.index(args.next)]
-    for key, level_hash, _, points in levels:
+    for key, level_hash, _, points, _ in levels:
         if key in done:
             complete_level(save.root, level_hash, args.difficulty, max(points, 1))
+    if start is not None:
+        set_start(save.root, start, order)
     for assignment in args.set or ():
         apply_set(save.root, assignment)
     if args.header_word == "zero":
         save.header_word = 0
     encoded = encode_document(save, schemas)
+    if args.header_word == "checksum":
+        encoded = seal(encoded)
+        save.header_word = int.from_bytes(encoded[12:16], "little")
     if parse_document(encoded, schemas).root != save.root:
         raise FormatError("the seeded save does not decode to the edited tree")
 
@@ -258,8 +314,9 @@ def cmd_seed(args):
     (out_udata / slot.name / SAVE_FILE).write_bytes(encoded)
     if tdata.is_dir():
         shutil.copytree(tdata, out / "TDATA" / build.TITLE_ID)
+    where = f"start zone {start} (order {order})" if start else "start zone kept"
     print(f"seeded {slot.name}: completed {', '.join(done) or 'nothing'}; "
-          f"next is {args.next} (difficulty {args.difficulty}, "
+          f"next is {args.next} (difficulty {args.difficulty}, {where}, "
           f"header word {save.header_word:#010x})")
     print(f"save root: {out}")
     return 0
@@ -283,10 +340,16 @@ def main(argv=None):
     seed.add_argument("--slot", help="save folder name under UDATA (default: the first)")
     seed.add_argument("--difficulty", type=int, choices=(0, 1, 2), default=1,
                       help="difficulty code whose completion bit is set (default 1)")
-    seed.add_argument("--header-word", choices=("keep", "zero"), default="keep",
-                      help="the unexplained header word at 0x0C (default: keep)")
+    seed.add_argument("--start-zone", metavar="ZONE",
+                      help="zone of the --next level that a loaded campaign continues in "
+                           "(default: its first), or 'keep' to leave the save's zone "
+                           "and order number unchanged")
+    seed.add_argument("--header-word", choices=("checksum", "keep", "zero"),
+                      default="checksum",
+                      help="the checksum word at 0x0C: compute it for the new bytes "
+                           "(default), or keep or zero it to test the game's check")
     seed.add_argument("--set", action="append", metavar="PATH=VALUE",
-                      help="also set a gameflag, for example campaign/#f8ea029f=3")
+                      help="also set a gameflag, for example campaign/#1a98de0a=-4")
     args = parser.parse_args(argv)
     if args.command == "seed" and args.source is None:
         args.source = default_saves()

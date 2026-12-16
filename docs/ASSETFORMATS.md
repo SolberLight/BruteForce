@@ -212,7 +212,7 @@ header declares (`python tools\assets.py verify`). The reader routines are:
 | `0x06` | u8 | Flags, `07` in every file. Bit 0: namespace names are raw u32 hashes rather than strings. Bits 0-1: enable the `stringid` and `enum-value` encodings below. |
 | `0x07` | u8 | Zero. **Unknown.** |
 | `0x08` | u32 | Offset of the name table; the reader seeks there after the namespaces. |
-| `0x0C` | u32 | Not read by the reader. Zero in every disc file; game-written saves hold a per-file value whose derivation is unknown ([FINDINGS](FINDINGS.md#2026-12-15-campaign-saves-and-level-records)). |
+| `0x0C` | u32 | Not read by the reader. Zero in every disc file. In game-written saves, a CRC of the whole file with this word zeroed, which the save loader checks (`bxml.save_checksum`; [FINDINGS](FINDINGS.md#2026-12-15-campaign-saves-and-level-records)). |
 | `0x10` | LEB128 | Namespace count `N`. |
 | `0x11` | `N` x 8 | Namespace pairs: u32 prefix hash, then u32 URI hash. Prefix zero is the default namespace. |
 | name table | LEB128, then u32s | Name count, then that many name hashes. Tokens index this table. |
@@ -334,7 +334,8 @@ with a greedy LZSS parse; `compress=False` stores only literals. Each block
 is followed by the values of the tokens it holds, and a back-reference stays
 inside its block and within the ring's last 511 words. Within an element,
 attributes are written first, then the value, then the children. Header byte
-`0x07` and the word at `0x0C` are copied from the document. **Verified:**
+`0x07` and the word at `0x0C` are copied from the document; `seal` rewrites
+the word with the save checksum for the new bytes. **Verified:**
 all 759 disc descriptors and the local game saves re-encode to the same tree
 (`python tools\assets.py verify --roundtrip`). The bytes usually differ from
 the original, because the parse is not the game's. The game itself has not
@@ -708,8 +709,6 @@ collisions.
 
 - BXML: the marker token's purpose; the unused kind `0xB`; the game's
   global lookup for members of `#1b8535f0`, which no retail file needs.
-- BXML: how the game derives the header word at `0x0C` of the files it
-  writes, and whether any loader checks it.
 - BXSD: the meaning of flags `0x0101`, the LEB128 field at `0x10`, and the
   text-name form (header byte `0x06` = 0), which is not observed.
 - Names: curating the candidate map; names for hashes such as `#1b8535f0`,

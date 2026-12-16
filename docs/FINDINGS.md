@@ -204,7 +204,8 @@ files under `TDATA`, it has no `.sig` beside it. The slot also holds
 which is a byte copy of the disc's `common/camp-save-image.xbx`. The ten
 local Quick Campaign saves are identical to one another. They differ from
 `common/default-gameflags.xmb` only in two `campaign` counters, `#fa24c672`
-and `#f8ea029f` (1), whose meaning is unknown.
+and `#f8ea029f` (1): the current zone's name hash and the highest level order
+reached (see *Start zone* below).
 
 **Level records (read from code).** Under `campaign/#eee5223a/<level id>`,
 each level has `best-score`, `max-score` and eight bools in group
@@ -230,28 +231,202 @@ English strings resolved from `string-table-en.xmb`:
 | **Mission Complete** | The record's bits 0-2 are not all clear. |
 | **Available** | None of the above. |
 
-*Not established:* the lock byte is set by whatever builds the list. The
-current level comes from manager slots `0x1C0`/`0x1B4`, not directly from a
-gameflag. Whether a completed record for the previous level is enough to
-unlock the next is a hypothesis.
+*Not established:* the lock byte is set by whatever builds the list.
+Whether a completed record for the previous level is enough to unlock the
+next is a hypothesis. *Corrected 2026-12-16:* manager slots `0x1C0`/`0x1B4`
+were noted here as the source of the current level. They give the current
+save slot instead: `0x1C0` (`sub_00080B10`) returns field `+0x58C` and
+reports whether it differs from the sentinel at `[0x46D064]`, and `0x1B4`
+(`sub_00080AD0`) finds that slot's record. `+0x58C` is set when a slot's
+gameflags load (`sub_00080790`) and cleared by `sub_00080A80`. The level a
+loaded campaign starts is chosen by the save's current-zone field; see
+*Start zone* below.
 
-**Header word (open).** Game-written BXML saves carry a nonzero u32 at
-offset `0x0C`: `0x0FF0DF8B` in `campaign.xmb` and different values in the
-`TDATA` files. Disc files hold zero there, and the BXML reader at
-`0x254860` does not read it. Its value is the same in saves written on
-different days, and each of the three values has the sign-extended 29-bit
-shape of the game's name hashes. Its derivation was not found. CRC-32 with
-the game's table or the standard one, Adler-32, FNV-1a and byte or word
-sums over the natural ranges of the file, the decompressed tokens or the
-values all failed to match. Whether a loader checks it is unknown.
+**Header word: a checksum the save loader checks (static, verified on local
+saves, 2026-12-16).** Game-written BXML saves carry a u32 at offset `0x0C`:
+`0x0FF0DF8B` in `campaign.xmb` and different values in the `TDATA` files.
+Disc files hold zero there, and the BXML reader at `0x254860` does not read
+it. The save loader does; see *Load check* below for the derivation.
 
 **Tools (synthetic and local).** `tools\bfassets` can now encode BXML. A
 greedy LZSS parse, which the game's decoder reads like its own, re-encodes
 all 759 disc descriptors and the three local game saves to the same tree.
 The seeded `campaign.xmb` is 4,303 bytes; the game wrote 4,749.
 `tools\campaign_save.py` builds a save root in which the levels before a
-chosen one are completed, and it copies the header word unchanged unless
-told otherwise. No seeded save has been loaded by the game yet.
+chosen one are completed. It now writes the checksum for the new bytes;
+`--header-word keep` or `zero` reproduces the refused seeds below.
+
+**Seeded e01 save refused (observed, two retail runs, 2026-12-15).**
+Generation `20261215-202859-dc0ced82`, D3D11, `build.py run
+--experimental-tutorial`, with `BRUTEFORCE_SAVE_ROOT` and `RECOMP_SAVE_DIR`
+on a root seeded by `campaign_save.py seed --next e01` from slot
+`11075D0E9547` (tutorial and m01 completed, difficulty 1, header word
+`0x0FF0DF8B` kept; 4,303 bytes). At boot, before the first logo movie, the
+game opened `SaveMeta.xbx` and the seeded `campaign.xmb` without error.
+Loading the slot from the menu then showed *Attention: Unable to load
+"QUICK001"*. The game did not reopen the file at that point, so it decided
+from what it read at boot. It wrote nothing back, and no level bundle was
+opened. The first of the two runs ended at the menus without a load attempt.
+
+So the game rejects this rewrite. The static trace below explains why: the
+kept word no longer matched the checksum of the re-encoded bytes
+(`0xEE02FC08`). A seed with the right checksum loads; see the next entry.
+
+**Checksummed e01 seed loads but starts the tutorial (observed, one retail
+run, 2026-12-16).** Same generation and command, operator-driven. The root
+was seeded by `campaign_save.py seed --next e01 --slot 11075D0E9547`: the
+same records as above, with header word `0xEE02FC08` (checksum). At boot the
+game read `campaign.xmb` and `campaign_type.dat`, and the menu listed
+QUICK001 as loadable. Loading it wrote `SaveMeta.xbx` and `campaign.xmb`
+back, played `Campaign_Intro.bik`, and opened `tutorial.tgz`; no other
+level bundle was opened. Mission Select was not visited, so its statuses
+were not observed.
+
+The written-back file is 4,749 bytes. Its word `0xFBB297FC` matches
+`bxml.save_checksum`, a check on a file the game wrote itself. Against the
+original slot, its tree differs only in the four seeded values: the best
+scores (5000, 14000) and completion bit 1 of the tutorial and m01. The game
+kept them and added nothing. So completed records alone do not choose the
+level a loaded Quick Campaign starts with.
+
+**e01 seed with the start fields reaches e01 (observed, one retail run,
+2026-12-16).** Same generation (`20261215-202859-dc0ced82`), D3D11,
+`build.py run --experimental-tutorial`, operator-driven, with
+`BRUTEFORCE_SAVE_ROOT` and `RECOMP_SAVE_DIR` on a root seeded by
+`campaign_save.py seed --next e01 --slot 11075D0E9547`. The records match
+the previous entry; `#fa24c672` is `0x15A30A10` (`E01`) and `#f8ea029f` is 9
+(header word `0xF8DA8500`, checksum). The operator loaded QUICK001. It went to
+a mission list offering *Welcome to the 23rd!*, *Rescue Brutus* and
+*Cemetary Gates*. The operator chose *Cemetary Gates*. The runtime log shows
+`mb03.bik`, then `E01.tgz`, `ml-sounds\en\E01-en.tgz`, `sounds\e01.xwb` and
+the e01 scripts (`E01_Startup.gscr`, `e01_final.gscr`,
+`e01_success_script.gscr`). The operator saw the cinematic and then the
+mission with its intro vignette. `Campaign_Intro.bik` and `tutorial.tgz` were
+never opened. The written-back `campaign.xmb` is 4,749 bytes with a matching
+checksum (`0xED6AEEF4`). It keeps the zone `E01`, order 9 and the seeded
+records; e01 is not marked completed.
+
+Against the previous run, the save differed only in the two start fields and
+the checksum. Loading it then went to the mission list instead of the intro
+and tutorial. So the start fields decide what a loaded campaign does.
+*Not separated:* whether the list entries come from the records or from
+`#f8ea029f`, and whether the plain *continue* action (`sub_000F7140`) starts
+`E01` directly, since the list was used. The three entries are the tutorial,
+m01 and e01, the levels up to the seeded one.
+
+**Start zone (static, generation `20261215-202859-dc0ced82`, `default.xbe`
+of the USA disc, 2026-12-16; no game run).** A loaded campaign starts in the
+zone named by `campaign/#fa24c672`, not by the level records. All local
+saves, and the seeds, hold `0x0552DC31` there, which is `name_hash("tutorial")`,
+the tutorial's zone file name. That explains the tutorial start above.
+
+- *Fields.* The gameflags manager's translation unit has static path tables
+  at `0x401F50` (`campaign/#f8ea029f`), `0x401F58` (`campaign/#fa24c672`)
+  and `0x401F60` (`campaign/#1a98de0a`). The hashes are not `.text`
+  immediates. Copies of the same tables in other TUs have no confirmed
+  users.
+  `sub_00078F90` copies the three into a slot record at `+0x48`, `+0x4C` and
+  `+0x50`. It is called by the boot-time loader `sub_0007AB60`, by
+  `sub_00080790` and by `sub_0007E9B0`.
+- *Writer.* `sub_0007E9B0` hashes the current zone's name into `#fa24c672`
+  and raises `#f8ea029f` to the current level's order number.
+- *Level order.* The int attribute `#f590f443` of each level's `#1b8535f0`
+  child element (not of the level element itself) is stored at level `+0x14`
+  (`0x1A3FD8`). It is 1, 3, 9 and 17 for tutorial, m01, e01 and m02, up to 157
+  for m14, and −1 for the multiplayer maps, so the saves' `#f8ea029f = 1` is
+  the tutorial's. Manager slot `0x70`
+  (`sub_00084B60`) picks the next level as the smallest order above the
+  current one.
+- *Current zone.* Manager slot `0x5C` (`sub_00084A90`) stores the current
+  zone name at `+0x65C`; slot `0x60` returns it. Slots `0xE0`/`0xE4` resolve
+  it to its level and zone. Slot `0xD4` (`sub_00080B70`) finds the level
+  containing a zone by name hash; slot `0x74` (`sub_00084C00`) gives the
+  zone's index (zones are `0x4C` bytes). The hash is the save checksum's
+  case-folding CRC (`0x2383B0`), so it equals `bfassets` `name_hash`.
+- *Start paths.* `sub_000F8AB0` dispatches hashed menu actions:
+  - `0x1B744C5F` → `sub_000F7140`, *continue*: read the slot record
+    (slot `0x1B4`), find the level and zone index for its `+0x4C` hash, fail
+    if missing, then set that zone current and start (`0x102120`,
+    `0x84D50`).
+  - `0x00245356` → `sub_000F7230`, *new campaign*: the level with order 1
+    (slot `0xDC`), its first zone.
+  - `sub_000F4C00` finds a level by id (slot `0xD8`), sets a zone and
+    starts the same way. Probably the Mission Select start; *not confirmed*.
+
+*Hypothesis, not run:* setting `#fa24c672` to `name_hash` of a level's first
+zone (`E01` is `0x15A30A10`, `M01_a` is `0x1B65A547`) makes *continue* start
+that zone. A later zone of a level (`M01_b`) should work the same way,
+since the lookup is by zone. Whether `#f8ea029f` must match the level's
+order for Mission Select is unchecked. `#1a98de0a` (−4 in all saves) is
+written through slot `0x230` (`sub_0007C750`) from the start paths; its
+meaning is unknown.
+
+*Seeder (tool only, 2026-12-16; no game run).* `campaign_save.py seed` now
+writes the start fields: `#fa24c672` gets `name_hash` of the `--next`
+level's first zone, or of `--start-zone`, and `#f8ea029f` gets that level's
+order number. `--start-zone keep` leaves both unchanged. The field is a
+signed int, so hashes with the top bit set are stored negative; nine of the
+18 first zones have one (`e05`, `M03_a`, `E06`, ...). Synthetic tests cover
+these cases. On the local disc data and saves, every one of the 39 campaign
+zones seeds, re-decodes to the edited tree, passes the checksum, and `show`
+names the zone and order back. A retail run with the e01 seed reached e01
+through the mission list; see *e01 seed with the start fields reaches e01*
+above.
+
+**Load check (static, generation `20261215-202859-dc0ced82`,
+`default.xbe` of the USA disc, 2026-12-16).** At boot, `sub_0007AA00` walks
+`u:\`. For each slot directory, `sub_0007A970` asks whether `campaign<ext>`
+or `campaign_type.dat` exists, through slot `0x24` of the object at
+`[0x4432F8]`. That object is not the gameflags manager. Its vtable is
+`0x394088`, the only table whose slots match every call site's argument
+count, and its slot `0x24` (`sub_0023B540`) is an existence test: it
+resolves the path through a search list (`sub_0023B560`) and calls
+`0x2F3071`, which returns −1 for a missing file. Slots with a campaign file
+are loaded by `sub_0007AB60` (gameflags manager, `this` passed on the
+stack), which fails the slot unless every step holds:
+
+1. `sub_0023A280(campaign path)` succeeds. It opens the file through slot
+   `0x0C` of the same object, and `sub_0023A0C0` reads the 16-byte header.
+   The magic must be `BXML`. The word at `0x0C` is taken as the expected
+   value and zeroed in the buffer. A CRC is then run over the header and
+   every following byte, in `0x800`-byte reads. The result must equal the
+   expected value.
+2. `campaign_type.dat` is exactly 8 bytes, and its two u32 are equal (all
+   local slots hold zero bytes).
+3. If manager slot `0x1A4` returns a package for the type,
+   `package_name.dat` is `0x21C` bytes and its first `0x14` bytes equal a
+   digest of the next `0x208`, computed with `0x2F338C`, `0x2F3315` and
+   `0x2F332F`. These are probably the XAPI signature functions; not
+   checked. Not reached for type 0.
+4. The `gameflags` document parses (`sub_00078200`, `sub_00078280`,
+   `sub_00076A80`).
+
+On any failure it calls manager slot `0x270` with the slot name. This
+matches the observation: the file was read at boot, and the menu later
+reported the slot as unloadable without reopening it.
+
+The CRC (`sub_00238370` for the header, the loop at `0x23A160` for the
+rest) starts at `0xFFFFFFFF`. For each byte it computes
+`crc = (crc >> 8) ^ T[(F[b] ^ crc) & 0xFF]`, and complements the result
+at the end. Two details defeated the earlier offline search:
+
+- `T` (`0x3BC150`) is the reflected CRC-32 table for `0xEDB88320`, but
+  generated with an arithmetic right shift, so most entries below `0x80`
+  have a different top byte from the standard table.
+- `F` is indexed by a **sign-extended** byte at `0x3BC550`. Bytes
+  `0x00`-`0x7F` map to ASCII lower case; bytes `0x80`-`0xFF` read the 128
+  bytes before the map, which are `T[0xE0..0xFF]`.
+
+`bxml.save_checksum` generates both tables (they match the executable's
+byte for byte) and reproduces word `0x0C` of all 15 local game-written
+`.xmb` files: 13 `campaign.xmb` slots and the two `TDATA` files. The
+refused seed holds `0x0FF0DF8B` where its bytes give `0xEE02FC08`.
+`campaign_save.py show` now reports whether the word matches.
+
+*Earlier offline search, superseded:* the plain CRC-32 variants, Adler-32,
+FNV-1a, sums and HMAC-SHA1 with the certificate key did not match, because
+of the two table details above. HMAC-SHA1 also does not reproduce the
+`TDATA` `.sig` files; that remains unexplained.
 
 ## 2026-12-15 big-block heap size at boot
 

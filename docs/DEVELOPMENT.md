@@ -60,8 +60,8 @@ truncated, trailing, and malformed inputs. So does the BXML encoder: one-
 and multi-block round trips with and without compression, overlapping
 back-references, extended counts and the header fields. The campaign-save
 seeder (`tools\campaign_save.py`) is covered on synthetic campaign and save
-documents: level order, completion bits, the kept or zeroed header word,
-`--set`, the copied save layout and its refusals. The owned-disc check,
+documents: level order, completion bits, the computed, kept or zeroed header word,
+the start zone and order number (first, later or kept zone; signed hashes), `--set`, the copied save layout and its refusals. The owned-disc check,
 `python tools\assets.py verify` (add `--roundtrip` to re-encode every
 descriptor), is described in
 [ASSETFORMATS.md](./ASSETFORMATS.md#reproduce-the-observations).

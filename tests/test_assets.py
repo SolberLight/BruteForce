@@ -14,7 +14,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 import assets  # noqa: E402
 from bfassets import FormatError  # noqa: E402
 from bfassets.bundle import iter_members  # noqa: E402
-from bfassets.bxml import EnumValue, StringId, encode_document, parse_document  # noqa: E402
+from bfassets.bxml import (EnumValue, StringId, encode_document, parse_document,  # noqa: E402
+                           save_checksum, seal)
 from bfassets.bxsd import DAXNS, GLOBAL_GROUP, XS_NS, SchemaSet, parse_schema  # noqa: E402
 from bfassets.names import name_hash  # noqa: E402
 
@@ -282,6 +283,33 @@ def test_header_word_and_reserved_byte_are_read(schema_set):
     data[12:16] = struct.pack("<I", 0x0FF0DF8B)
     doc = parse_document(bytes(data), schema_set)
     assert (doc.reserved, doc.header_word) == (0x5A, 0x0FF0DF8B)
+
+
+# Header and bytes chosen to cover upper-case ASCII and bytes 0x80-0xFF, which
+# the game's byte map sends to the CRC table's tail. The expected value was
+# computed with the tables read from default.xbe (0x3BC150, 0x3BC4D0).
+CHECKSUM_INPUT = (b"BXML\x01\x01\x07\x00\x10\x00\x00\x00\xde\xad\xbe\xef"
+                  + bytes(range(256)) + b"Mixed Case \xff\x80")
+
+
+def test_save_checksum_known_answer():
+    assert save_checksum(CHECKSUM_INPUT) == 0xFC0AA43B
+
+
+def test_save_checksum_ignores_the_stored_word_and_folds_ascii_case():
+    other = bytearray(CHECKSUM_INPUT)
+    other[12:16] = b"\0\0\0\0"
+    assert save_checksum(bytes(other)) == 0xFC0AA43B
+    assert save_checksum(CHECKSUM_INPUT.replace(b"Mixed Case", b"mixed case")) == 0xFC0AA43B
+    assert save_checksum(CHECKSUM_INPUT[:-1] + b"\x81") != 0xFC0AA43B
+
+
+def test_seal_writes_the_checksum(schema_set):
+    data = seal(bxml_bytes(synthetic_items()))
+    assert struct.unpack_from("<I", data, 12)[0] == save_checksum(data)
+    assert parse_document(data, schema_set).header_word == save_checksum(data)
+    with pytest.raises(FormatError, match="truncated"):
+        save_checksum(b"BXML")
 
 
 def same_document(a, b):

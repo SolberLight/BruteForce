@@ -61,6 +61,9 @@ This is an experimental Windows release for the North American retail game:
   direction. D3D12 and production `auto` selection are not implemented, and
   D3D11 remains selectable through both parity gates.
 - Tutorial gameplay is running, but full-game correctness is not established.
+  A seeded campaign save (`tools\campaign_save.py seed`) reached the e01
+  mission from the menu in one retail run (2026-12-16); other levels are
+  untried.
 - Networking is not supported.
 - Asset-format research for a future Blender importer has decoded the
   resource bundles, name hash, and complete binary-XML descriptor and schema

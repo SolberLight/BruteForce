@@ -139,8 +139,8 @@ class Document:
     declared_words: list
     emitted_words: list
     # Header byte 7 and the u32 at 0x0C. The reader at 0x254860 ignores
-    # both; disc files hold zero, but game-written saves hold a per-file
-    # value whose derivation is unknown (docs/ASSETFORMATS.md).
+    # both; disc files hold zero, but game-written saves hold the file's
+    # save_checksum, which the save loader checks (docs/ASSETFORMATS.md).
     reserved: int = 0
     header_word: int = 0
 
@@ -459,6 +459,54 @@ def _pack_blocks(items, version, max_block_words, compress=True):
             out += data
         i += covered
     return bytes(out)
+
+
+def _build_save_tables():
+    # The game's table at 0x3BC150: reflected CRC-32 (0xEDB88320) built with
+    # an arithmetic right shift, so most entries below 0x80 differ from the
+    # standard table in their top byte.
+    table = []
+    for i in range(256):
+        c = i
+        for _ in range(8):
+            low = c & 1
+            c = (c >> 1) | (c & 0x80000000)
+            if low:
+                c ^= 0xEDB88320
+        table.append(c)
+    # The byte map at 0x3BC550 is indexed by a sign-extended byte: 0x00-0x7F
+    # lower-case ASCII, 0x80-0xFF read the 128 bytes before it, the last
+    # 32 entries of the table.
+    tail = b"".join(struct.pack("<I", v) for v in table[0xE0:])
+    fold = bytes(c + 32 if 0x41 <= c <= 0x5A else c for c in range(0x80)) + tail
+    return table, fold
+
+
+_SAVE_TABLE, _SAVE_FOLD = _build_save_tables()
+
+
+def save_checksum(data):
+    """The u32 the save loader expects at 0x0C of a game-written BXML save.
+
+    sub_0023A0C0 reads the 16-byte header, zeroes the word at 0x0C and runs
+    a CRC over the header and the rest of the file; sub_0023A280 rejects the
+    file unless the result equals the stored word.
+    """
+    if len(data) < 16:
+        raise FormatError("BXML header is truncated")
+    crc = 0xFFFFFFFF
+    for i, b in enumerate(data):
+        if 12 <= i < 16:
+            b = 0
+        crc = (crc >> 8) ^ _SAVE_TABLE[(_SAVE_FOLD[b] ^ crc) & 0xFF]
+    return crc ^ 0xFFFFFFFF
+
+
+def seal(data):
+    """Return BXML bytes with save_checksum written at 0x0C."""
+    data = bytearray(data)
+    data[12:16] = struct.pack("<I", save_checksum(data))
+    return bytes(data)
 
 
 def encode_document(doc, schemas, max_block_words=MAX_BLOCK_WORDS, compress=True):
