@@ -374,6 +374,45 @@ static int run_render_test(void)
               "non-finite vertex rejects its whole primitive");
     vsh_inputs[0] = 0.0f;
 
+    /* A triangle reaching behind the eye (d3d11_test's w-plane scene at a
+     * sixteenth of the size): corners in front at w = 4 with red 0.6, one
+     * behind at w = -1 with red 1.0. Clipped in clip space the visible rows
+     * stay at 0.6; the hardware clipper's screen-space extrapolation from
+     * the corner behind the eye fell to about 0.39 on the bottom row. */
+    {
+        static const float wplane[3][4] = {
+            { 1.0f, 1.6f, 0.0f, 4.0f },
+            { 3.0f, 1.6f, 0.0f, 4.0f },
+            { 2.0f, -2.0f, 0.0f, -1.0f },
+        };
+        for (i = 0; i < 3; ++i) {
+            memcpy(&vsh_inputs[i * 8], wplane[i], sizeof wplane[i]);
+            vsh_inputs[i * 8 + 4] = i < 2 ? 0.6f : 1.0f;
+            vsh_inputs[i * 8 + 6] = 0.0f;
+        }
+        bruteforce_vulkan_test_clear(&surface, &state, 0xF0, 0xFF000000, 0);
+        CHECK(bruteforce_vulkan_test_draw_vsh(&surface, &vsh_batch),
+              "accept a vertex-program triangle crossing w = 0");
+        CHECK(bruteforce_vulkan_test_readback(color_va),
+              "read back the triangle crossing w = 0");
+        CHECK(pixels[0] == 0xFF000000 && pixels[4 + 2] == 0xFF000000,
+              "the triangle crossing w = 0 stays below its front edge");
+        for (i = 2; i < 4; ++i) {
+            uint32_t red = (pixels[i * 4 + 2] >> 16) & 0xFFu;
+            CHECK(red >= 151 && red <= 155,
+                  "clipping at w = 0 keeps noperspective colours in clip space");
+        }
+        for (i = 0; i < 3; ++i) {
+            static const float front[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+            static const float corners[3][2] = { { 0, 0 }, { 4, 0 }, { 0, 4 } };
+            memcpy(&vsh_inputs[i * 8], front, sizeof front);
+            vsh_inputs[i * 8] = corners[i][0];
+            vsh_inputs[i * 8 + 1] = corners[i][1];
+            vsh_inputs[i * 8 + 4] = 1.0f;
+            vsh_inputs[i * 8 + 6] = 1.0f;
+        }
+    }
+
     *texture_pixel = 0xFF00FF00;
     memset(&texture, 0, sizeof texture);
     texture.offset = texture_va;

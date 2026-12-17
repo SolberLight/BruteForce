@@ -81,6 +81,54 @@ European game is therefore expected to take the same video and movie paths
 as the North American game. Game region and video-standard handling for a
 50 Hz console are not modelled or tested.
 
+## 2026-12-18 ground drawn in the fog colour with GPU vertex programs
+
+**Observation.** On the European executable (generation
+`20261217-225001-1f714fe4`, D3D11 on an AMD Radeon RX 9070 XT, internal
+resolution 4.5, GPU vertex programs on), a large blue-grey triangle covered
+the ground from mid-screen to the bottom on some gameplay frames: 6 of about
+90 dumped frames at one spot in the first level. It was hidden behind the
+player and the grass, so it was drawn at ground depth. With
+`RECOMP_GPU_VSH=0` at the same spot, none of 103 dumped frames showed it.
+
+**Evidence.** Frame traces of a bad and a good frame at the same view had the
+same roughly 880 batches with the same state; only particle batches
+differed. The terrain's final combiner is the standard fog blend
+(`fog.a * colour + (1 - fog.a) * fog colour`), and the triangle was the fog
+colour. The GPU path's vertex shader outputs fog, diffuse and specular as
+`noperspective` values and left clipping at w = 1e-3 to the hardware
+clipper through `SV_ClipDistance`. For a triangle with a corner behind the
+eye, the hardware gives a new corner the value of the unclipped triangle's
+screen-linear function, extrapolated from where the corner behind the eye
+projects. The fog factor then left 0..1 and the ground went to the fog colour.
+The CPU clipper (`xf_clip_poly`) blends every output in clip space instead,
+so the `RECOMP_GPU_VSH=0` path stayed correct.
+
+**Synthetic reproduction.** `scene_wplane` in `tests/d3d11_test.c` draws a
+64x64 triangle with corners (16, 25.6, w 4) and (48, 25.6, w 4) at red 0.6
+and (32, -32, w -1) at red 1.0. With the CPU clipper feeding D3D11, every
+visible pixel is red 153. With hardware clipping, the bottom rows fell from
+151 to 88 on WARP; on the RX 9070 XT the check for a fall of more than 30
+also held. With the fix, both devices give 153 within 1. The CPU rasteriser
+gives 159 to 215 there because it interpolates colours perspective-correctly;
+the D3D11 and Vulkan paths interpolate them in screen space, a difference
+that predates this fix.
+
+**Fix.** The geometry shader that every GPU-program batch already passes
+through now clips triangles crossing w = 1e-3 or the near plane itself, as
+`xf_clip_poly` does, and emits the result as a strip of up to five vertices
+(D3D11 `gpu_vsh_gs_hlsl`, Vulkan `vsh_gs`). Triangles wholly inside pass
+unchanged. `RECOMP_GPU_VSH_GS_CLIP=0` restores hardware clipping on D3D11
+for comparison. After the fix the player saw no fog-coloured ground at the
+same spot. All 427 D3D11 compatibility tests pass on WARP and the RX 9070
+XT. The Vulkan fixture passes, and fails with the previous geometry shader.
+
+**Performance, unconfirmed.** At matched draw counts, the session after the
+fix took a median of 19.8 ms per flip for 800 to 900 draws (21.0 ms for 900
+to 1,000) against 17.5 ms (18.9 ms) in the session before it. The two
+sessions covered different parts of the level and are not an A/B/A
+comparison, so the geometry shader's cost is not established.
+
 ## 2026-12-15 review of an independent Brute Force loader
 
 **Source review plus static generated-code reading; no retail run.** The

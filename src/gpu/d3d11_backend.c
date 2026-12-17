@@ -4785,16 +4785,34 @@ static Vsh *get_vsh(const Nv2aXVsBatch *b)
     return NULL;
 }
 
+/* RECOMP_GPU_VSH_GS_CLIP=0 compiles it with GPU_VSH_GS_NOCLIP, which hands
+ * clipping back to the hardware clipper (a comparison switch only). */
 static ID3D11GeometryShader *vsh_filter_gs(void)
 {
+    static const char noclip[] = "#define GPU_VSH_GS_NOCLIP 1\n";
     static ID3D11GeometryShader *gs;
     static int tried;
     ID3DBlob *blob = NULL;
+    const char *e = getenv("RECOMP_GPU_VSH_GS_CLIP");
+    size_t n = strlen(gpu_vsh_gs_hlsl);
+    char *src = NULL;
+    int ok;
 
     if (tried)
         return gs;
     tried = 1;
-    if (!compile(gpu_vsh_gs_hlsl, strlen(gpu_vsh_gs_hlsl), "vsh_gs", "gs_main", "gs_5_0", &blob))
+    if (e && e[0] == '0') {
+        src = (char *)malloc(sizeof noclip + n);
+        if (!src)
+            return NULL;
+        memcpy(src, noclip, sizeof noclip - 1);
+        memcpy(src + sizeof noclip - 1, gpu_vsh_gs_hlsl, n + 1);
+        n += sizeof noclip - 1;
+        fprintf(stderr, "[GPU-D3D11] RECOMP_GPU_VSH_GS_CLIP=0: hardware clips program batches\n");
+    }
+    ok = compile(src ? src : gpu_vsh_gs_hlsl, n, "vsh_gs", "gs_main", "gs_5_0", &blob);
+    free(src);
+    if (!ok)
         return NULL;
     if (gpu_call_failed(ID3D11Device_CreateGeometryShader(s_dev, ID3D10Blob_GetBufferPointer(blob),
                                                           ID3D10Blob_GetBufferSize(blob), NULL, &gs),

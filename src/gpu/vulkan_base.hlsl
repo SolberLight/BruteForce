@@ -544,7 +544,28 @@ ExtendedPixelInput vsh_vs(uint vertex_id : SV_VertexID)
     return vsh_run(vertex_id);
 }
 
-[maxvertexcount(3)]
+ExtendedPixelInput vsh_mix(ExtendedPixelInput a, ExtendedPixelInput b,
+                           float s, float t)
+{
+    ExtendedPixelInput o;
+    o.position = a.position * s + b.position * t;
+    o.d0 = a.d0 * s + b.d0 * t;
+    o.d1 = a.d1 * s + b.d1 * t;
+    o.fog = a.fog * s + b.fog * t;
+    o.tc0 = a.tc0 * s + b.tc0 * t;
+    o.tc1 = a.tc1 * s + b.tc1 * t;
+    o.tc2 = a.tc2 * s + b.tc2 * t;
+    o.tc3 = a.tc3 * s + b.tc3 * t;
+    o.clip = a.clip * s + b.clip * t;
+    return o;
+}
+
+/* As gs_main in vsh_hlsl.c: a triangle with a non-finite vertex is dropped,
+ * and one crossing w = 1e-3 or the near plane is clipped here, every output
+ * blended in clip space as the CPU clipper does. The hardware clipper
+ * extrapolates the noperspective outputs from where a corner behind the eye
+ * projects to, which turned ground reaching under the camera fog-coloured. */
+[maxvertexcount(5)]
 void vsh_gs(triangle ExtendedPixelInput input[3],
             inout TriangleStream<ExtendedPixelInput> stream)
 {
@@ -553,9 +574,79 @@ void vsh_gs(triangle ExtendedPixelInput input[3],
         if (any(!isfinite(input[i].position)) ||
             any(!isfinite(input[i].clip)))
             return;
-    stream.Append(input[0]);
-    stream.Append(input[1]);
-    stream.Append(input[2]);
+    float3 cx = float3(input[0].clip.x, input[1].clip.x, input[2].clip.x);
+    float3 cy = float3(input[0].clip.y, input[1].clip.y, input[2].clip.y);
+    if (all(cx >= 0.0) && all(cy >= 0.0)) {
+        stream.Append(input[0]);
+        stream.Append(input[1]);
+        stream.Append(input[2]);
+        return;
+    }
+    if (all(cx < 0.0) || all(cy < 0.0))
+        return;
+
+    ExtendedPixelInput a[5];
+    ExtendedPixelInput b[5];
+    [unroll]
+    for (uint k = 0; k < 5; ++k) {
+        a[k] = input[k < 3 ? k : 2];
+        b[k] = a[k];
+    }
+    uint n = 3;
+    [unroll]
+    for (uint plane = 0; plane < 2; ++plane) {
+        uint m = 0;
+        [loop]
+        for (uint j = 0; j < n; ++j) {
+            ExtendedPixelInput p = a[j];
+            ExtendedPixelInput q = a[j + 1 < n ? j + 1 : 0];
+            float dp = plane == 0 ? p.clip.x : p.clip.y;
+            float dq = plane == 0 ? q.clip.x : q.clip.y;
+            if (dp >= 0.0) {
+                b[m] = p;
+                ++m;
+            }
+            if ((dp >= 0.0) != (dq >= 0.0)) {
+                /* From the inside end, so the two triangles sharing an edge
+                 * get the same corner, bit for bit. */
+                ExtendedPixelInput inside = p;
+                ExtendedPixelInput outside = q;
+                float din = dp;
+                float dout = dq;
+                if (dp < 0.0) {
+                    inside = q;
+                    outside = p;
+                    din = dq;
+                    dout = dp;
+                }
+                ExtendedPixelInput c = vsh_mix(inside, outside,
+                                               -dout / (din - dout),
+                                               din / (din - dout));
+                if (plane == 0) {
+                    c.position.w = 1e-3;
+                    c.clip.x = 0.0;
+                } else {
+                    c.clip.y = 0.0;
+                }
+                b[m] = c;
+                ++m;
+            }
+        }
+        [loop]
+        for (uint e = 0; e < m; ++e)
+            a[e] = b[e];
+        n = m;
+    }
+    if (n < 3)
+        return;
+    /* The convex polygon as a strip: 0 1 n-1 2 n-2. */
+    stream.Append(a[0]);
+    stream.Append(a[1]);
+    stream.Append(a[n - 1]);
+    if (n > 3)
+        stream.Append(a[2]);
+    if (n > 4)
+        stream.Append(a[3]);
 }
 
 [[vk::binding(14, 0)]]

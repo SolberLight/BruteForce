@@ -20,7 +20,9 @@ typedef struct {
 #define GPU_VSH_MULZERO 1u   /* mul/mad: anything times zero is zero (xemu) */
 
 /* The geometry shader (entry point gs_main) that drops triangles with a
- * non-finite vertex, as the CPU path's clipper does. */
+ * non-finite vertex and clips those crossing w = 1e-3 or the near plane, as
+ * the CPU path's clipper does. Defining GPU_VSH_GS_NOCLIP before it leaves
+ * the clipping to the hardware. */
 extern const char gpu_vsh_gs_hlsl[];
 
 /* Write the vertex shader (entry point vs_main) for the `n` instructions at

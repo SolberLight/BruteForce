@@ -1276,6 +1276,40 @@ static int scene_hud_near(const char *out_path)
     return 1;
 }
 
+/* A programmable triangle reaching behind the eye: two corners in front at
+ * w = 4 with diffuse red 0.6, one behind at w = -1 with red 1.0. Clipped at
+ * w = 1e-3 in clip space, as the CPU clipper does, the new corners take
+ * red 0.92 and project some 46000 rows down, so every visible pixel below
+ * the front edge stays within a hair of 0.6. A hardware clipper extrapolates
+ * a noperspective output from where the corner behind the eye projects
+ * (32, -32), which dimmed the bottom rows towards 0.33 here and turned the
+ * title's ground fog-coloured. */
+static int scene_wplane(const char *out_path)
+{
+    static const Pos tri[3] = {{16, 25.6f, 0.5f, 4}, {48, 25.6f, 0.5f, 4},
+                               {32, -32, 0.5f, -1}};
+    static const uint32_t red[3] = {0xFF990000u, 0xFF990000u, 0xFFFF0000u};
+    static const float uv[3][2] = {{0, 0}, {0, 0}, {0, 0}};
+    uint32_t b = xbox_ContiguousAlloc(B_SIZE * B_SIZE * 4, 4096);
+    uint32_t vb = xbox_ContiguousAlloc(0x1000, 4096);
+    FILE *f = fopen(out_path, "wb");
+
+    REQUIRE(b && vb && f, "initialize w-plane fixture");
+    identity_matrix();
+    load_program();
+    surface(b, B_SIZE, 0);
+    combiners(0);
+    method(0x030C, 0);
+    method(0x0358, 0x01010101);
+    clear(0xF0, 0xFF000000u, 0);
+    method(0x0304, 0);
+    draw(5, tri, red, uv, 3, vb);
+    REQUIRE(save_frame(f, b), "save w-plane frame");
+    REQUIRE(fclose(f) == 0, "close w-plane frame");
+    puts("w-plane frame 1");
+    return 1;
+}
+
 static void glare_combiners(void)
 {
     static const uint32_t color_icw[5] = {
@@ -4418,6 +4452,7 @@ int main(int argc, char **argv)
         strstr(argv[2], "cpu-frame") ?
         !scene_cpu_frame(argv[3], strstr(argv[2], "overlay") != NULL) :
         strstr(argv[2], "near-hud") ? !scene_hud_near(argv[3]) :
+        strstr(argv[2], "wplane") ? !scene_wplane(argv[3]) :
         strstr(argv[2], "clear") ? !scene_clear_rect(argv[3], strstr(argv[2], "vsh") != NULL,
                                                      strstr(argv[2], "vertical") != NULL) :
         strstr(argv[2], "clip") ? !scene_window_clip(argv[3], strstr(argv[2], "vsh") != NULL) :

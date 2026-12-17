@@ -25,13 +25,14 @@
  * raster_xf_clipped, fog_factor in nv2a_pb_exec.c): w = +0 becomes 1, x and y
  * scale by the anti-aliasing factor, clipping at w = 1e-3 and at the near
  * plane (screen z = vsinfo.w, which is c[59].z or the screen-zero
- * experiment's 0), and the fog unit on oFog.x. A triangle with a non-finite
- * vertex is dropped by the geometry shader, as the CPU clipper drops it.
+ * experiment's 0), and the fog unit on oFog.x. The geometry shader drops a
+ * triangle with a non-finite vertex, as the CPU clipper drops it, and clips
+ * the triangles that cross either plane itself (gpu_vsh_gs_hlsl).
  *
  * Xbox D3D's programs end in its screen-space epilogue, so oPos arrives in
  * surface pixels with w the clip-space w. The shader outputs
- * (x*w, y*w, z*w, w), an affine image of clip space, so the GPU's clipper
- * and perspective interpolation are exact.
+ * (x*w, y*w, z*w, w), an affine image of clip space, so perspective
+ * interpolation is exact and the geometry shader can clip in it.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -157,12 +158,66 @@ static void put_src(Buf *b, const char *var, const uint32_t *ins, int which,
     "  float4 tc2 : TEXCOORD2; float4 tc3 : TEXCOORD3; float fogp : FOG1;\n" \
     "  float2 clip : SV_ClipDistance0; };\n"
 
+/* Every program batch's triangles pass through this geometry shader. A
+ * triangle with a non-finite vertex is dropped, as the CPU clipper drops it.
+ * A triangle that crosses w = 1e-3 or the near plane is clipped here, as
+ * xf_clip_poly clips it: each new corner blends the two ends of its edge in
+ * clip space, every output included, and lies exactly on the plane. The
+ * hardware clipper must not do it: it extrapolates the noperspective outputs
+ * (d0, d1, fog) from where a corner behind the eye projects to, so a ground
+ * triangle reaching under the camera came out in the fog colour. Triangles
+ * wholly inside, nearly all of them, pass as they are. GPU_VSH_GS_NOCLIP
+ * (RECOMP_GPU_VSH_GS_CLIP=0) leaves clipping to the hardware again. */
 const char gpu_vsh_gs_hlsl[] =
     GPU_VSH_OUT
-    "[maxvertexcount(3)]\n"
+    "VSOut vmix(VSOut a, VSOut b, float s, float t) {\n"
+    "  VSOut o;\n"
+    "  o.p = a.p * s + b.p * t; o.d0 = a.d0 * s + b.d0 * t; o.d1 = a.d1 * s + b.d1 * t;\n"
+    "  o.fog = a.fog * s + b.fog * t; o.fogp = a.fogp * s + b.fogp * t;\n"
+    "  o.tc0 = a.tc0 * s + b.tc0 * t; o.tc1 = a.tc1 * s + b.tc1 * t;\n"
+    "  o.tc2 = a.tc2 * s + b.tc2 * t; o.tc3 = a.tc3 * s + b.tc3 * t;\n"
+    "  o.clip = a.clip * s + b.clip * t;\n"
+    "  return o; }\n"
+    "[maxvertexcount(5)]\n"
     "void gs_main(triangle VSOut v[3], inout TriangleStream<VSOut> s) {\n"
     "  [unroll] for (int i = 0; i < 3; i++)\n"
     "    if (any(!isfinite(v[i].p)) || any(!isfinite(v[i].clip))) return;\n"
+    "#ifndef GPU_VSH_GS_NOCLIP\n"
+    "  float3 cx = float3(v[0].clip.x, v[1].clip.x, v[2].clip.x);\n"
+    "  float3 cy = float3(v[0].clip.y, v[1].clip.y, v[2].clip.y);\n"
+    "  if (any(cx < 0.0) || any(cy < 0.0)) {\n"
+    "    if (all(cx < 0.0) || all(cy < 0.0)) return;\n"
+    "    VSOut a[5], b[5];\n"
+    "    [unroll] for (int k = 0; k < 5; k++) { a[k] = v[k < 3 ? k : 2]; b[k] = a[k]; }\n"
+    "    int n = 3;\n"
+    "    [unroll] for (int pl = 0; pl < 2; pl++) {\n"
+    "      int m = 0;\n"
+    "      [loop] for (int j = 0; j < n; j++) {\n"
+    "        VSOut p = a[j], q = a[j + 1 < n ? j + 1 : 0];\n"
+    "        float dp = pl == 0 ? p.clip.x : p.clip.y;\n"
+    "        float dq = pl == 0 ? q.clip.x : q.clip.y;\n"
+    "        if (dp >= 0.0) { b[m] = p; m++; }\n"
+    "        if ((dp >= 0.0) != (dq >= 0.0)) {\n"
+    /* From the inside end, so the two triangles sharing an edge get the
+     * same corner, bit for bit. */
+    "          VSOut u = p, x = q; float du = dp, dx = dq;\n"
+    "          if (dp < 0.0) { u = q; x = p; du = dq; dx = dp; }\n"
+    "          VSOut c = vmix(u, x, -dx / (du - dx), du / (du - dx));\n"
+    "          if (pl == 0) { c.p.w = 1e-3; c.clip.x = 0.0; } else c.clip.y = 0.0;\n"
+    "          b[m] = c; m++;\n"
+    "        }\n"
+    "      }\n"
+    "      [loop] for (int e = 0; e < m; e++) a[e] = b[e];\n"
+    "      n = m;\n"
+    "    }\n"
+    "    if (n < 3) return;\n"
+    /* The convex polygon as a strip: 0 1 n-1 2 n-2. */
+    "    s.Append(a[0]); s.Append(a[1]); s.Append(a[n - 1]);\n"
+    "    if (n > 3) s.Append(a[2]);\n"
+    "    if (n > 4) s.Append(a[3]);\n"
+    "    return;\n"
+    "  }\n"
+    "#endif\n"
     "  s.Append(v[0]); s.Append(v[1]); s.Append(v[2]);\n"
     "}\n";
 

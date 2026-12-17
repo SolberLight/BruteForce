@@ -1298,6 +1298,18 @@ fall back to CPU transformation until their shader is ready. Optional
 `RECOMP_GPU_VSH_VERIFY=<n>` reads back every nth GPU-program batch for
 comparison with the interpreter and is a slow diagnostic.
 
+GPU-program triangles pass through a geometry shader (D3D11 and Vulkan alike)
+that drops any triangle with a non-finite vertex and clips the ones crossing
+w = 1e-3 or the programmable near plane itself, as the CPU clipper
+(`xf_clip_poly`) does: each new corner blends every output of its edge's two
+ends in clip space. The hardware clipper is left nothing to do there because
+it extrapolates noperspective outputs (diffuse, specular, fog) from the screen
+position a corner behind the eye projects to. A ground triangle reaching under
+the camera then came out in the fog colour on some frames, on AMD and on WARP
+alike, while `RECOMP_GPU_VSH=0` showed nothing. Triangles wholly inside pass
+unchanged. `RECOMP_GPU_VSH_GS_CLIP=0` hands clipping back to the hardware on
+D3D11, for comparison.
+
 Vulkan uses a different compilation strategy under the same `draw_vsh`
 contract: one pinned, static interpreter shader consumes uploaded instructions
 and gathered float inputs. It does not advertise raw-stream support, compile

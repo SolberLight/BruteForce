@@ -870,6 +870,12 @@ long-session acceptance remain open.
   locked before readiness. The operator closed the repeat as inconclusive.
   Do not claim a speedup or use its unbalanced diagnostics to select another
   cache policy.
+- GPU-program triangles crossing w = 1e-3 or the near plane are clipped in
+  the geometry shader, as the CPU clipper clips them, on D3D11 and Vulkan.
+  The hardware clipper had extrapolated the `noperspective` fog and colours,
+  which drew ground passing under the camera in the fog colour on some
+  frames (fixed 2026-12-18; see
+  [FINDINGS](FINDINGS.md#2026-12-18-ground-drawn-in-the-fog-colour-with-gpu-vertex-programs)).
 
 ## F. Vulkan-default renderer migration
 

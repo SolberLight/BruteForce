@@ -1249,6 +1249,40 @@ def test_hud_safe_near_plane_suppresses_zero_depth_additive_glow(vertex, device,
         assert rgb_at(frame, 50, 50) == (0x60, 0x60, 0x60)
 
 
+@pytest.mark.parametrize("clip", ["gs", "hardware"])
+@pytest.mark.parametrize("device", [
+    "warp",
+    pytest.param("hardware", marks=pytest.mark.skipif(
+        not HARDWARE, reason="set BRUTEFORCE_TEST_D3D11_HARDWARE=1 for a hardware device")),
+])
+def test_program_triangle_behind_the_eye_clips_colours_in_clip_space(clip, device, tmp_path):
+    # The reference is the same back end fed by the CPU clipper (programs on
+    # the CPU), which shows no fog-coloured ground in the title. The CPU
+    # rasteriser is not: it interpolates colours perspective-correctly.
+    cpu, _ = render_frames(f"gpu-cpuvsh-wplane-{device}", tmp_path / "cpuvsh.raw", 1)
+    gpu, result = render_frames(
+        f"gpu-wplane-vsh-{device}", tmp_path / f"gpu-{clip}.raw", 1,
+        {"RECOMP_GPU_VSH_GS_CLIP": "1" if clip == "gs" else "0"},
+    )
+    assert "w-plane frame 1" in result.stdout
+    assert_vsh_verification(result)
+    if device == "hardware":
+        assert "[GPU-D3D11] hardware device ready" in result.stderr
+    cpu, gpu = cpu[0], gpu[0]
+    # Inside the clipped wedge, away from its edges: 0.6 throughout.
+    inside = [(x, y) for y in range(30, 64, 4) for x in range(26, 39, 4)]
+    for x, y in inside:
+        assert abs(rgb_at(cpu, x, y)[0] - 153) <= 1, (x, y, rgb_at(cpu, x, y))
+    worst = max(abs(rgb_at(gpu, x, y)[0] - 153) for x, y in inside)
+    if clip == "gs":
+        assert worst <= 1, [(x, y, rgb_at(gpu, x, y)) for x, y in inside]
+    else:
+        # The hardware clipper's extrapolation, kept as the reason for the
+        # geometry shader: the bottom rows fall well below 0.6.
+        assert worst > 30, [(x, y, rgb_at(gpu, x, y)) for x, y in inside]
+    assert rgb_at(gpu, 32, 10) == rgb_at(cpu, 32, 10) == (0, 0, 0)
+
+
 @pytest.mark.parametrize("mode", [
     "gpu-clear-warp",
     "gpu-clear-scale2-warp",
