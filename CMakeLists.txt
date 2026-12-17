@@ -59,7 +59,12 @@ if(NOT BRUTEFORCE_DEPENDENCY_VERIFY_RESULT EQUAL 0)
         "${BRUTEFORCE_DEPENDENCY_VERIFY_ERROR}")
 endif()
 
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/fingerprints/retail.json" BRUTEFORCE_FINGERPRINT)
+# tools/build.py selects the fingerprint of the extracted executable:
+# retail.json (North America) or retail-pal.json (Europe).
+set(BRUTEFORCE_FINGERPRINT_FILE "${CMAKE_CURRENT_SOURCE_DIR}/fingerprints/retail.json"
+    CACHE FILEPATH "Fingerprint of the executable the generated sources come from")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BRUTEFORCE_FINGERPRINT_FILE}")
+file(READ "${BRUTEFORCE_FINGERPRINT_FILE}" BRUTEFORCE_FINGERPRINT)
 string(JSON BRUTEFORCE_XBE_SHA256 GET "${BRUTEFORCE_FINGERPRINT}" xbe_sha256)
 string(JSON BRUTEFORCE_XBE_SIZE GET "${BRUTEFORCE_FINGERPRINT}" xbe_size)
 string(JSON BRUTEFORCE_XBE_ENTRY_POINT GET "${BRUTEFORCE_FINGERPRINT}" entry_point)
@@ -361,6 +366,29 @@ if(MSVC)
     target_compile_options(bruteforce_interrupt_test PRIVATE /experimental:c11atomics)
     target_compile_options(bruteforce_mouse_look_test PRIVATE /experimental:c11atomics)
     target_link_options(bruteforce PRIVATE /LARGEADDRESSAWARE)
+    # MSVC 19.50 and later (Visual Studio 2026; observed with 19.52) spends
+    # more than 25 minutes of one core at /O2 in its SSA optimizer on the
+    # generated body of sub_002F2240, the CRT long-double formatter
+    # ($I10_OUTPUT), where 19.44 compiles the chunk in seconds. With
+    # /d2SSAOptimizer- the whole chunk compiles in about 5 seconds. Only the
+    # generated file that defines a listed function is affected; every other
+    # file keeps the full optimizer. Set the list empty to disable this.
+    set(BRUTEFORCE_SSA_STALL_FUNCTIONS "sub_002F2240" CACHE STRING
+        "Generated functions whose file is compiled with /d2SSAOptimizer- on MSVC 19.50+")
+    if(MSVC_VERSION GREATER_EQUAL 1950 AND BRUTEFORCE_SSA_STALL_FUNCTIONS)
+        foreach(bruteforce_source IN LISTS RECOMP_SOURCES)
+            foreach(bruteforce_function IN LISTS BRUTEFORCE_SSA_STALL_FUNCTIONS)
+                file(STRINGS "${bruteforce_source}" bruteforce_definition
+                     REGEX "^void ${bruteforce_function}\\(void\\)$" LIMIT_COUNT 1)
+                if(bruteforce_definition)
+                    set_property(SOURCE "${bruteforce_source}" APPEND PROPERTY
+                                 COMPILE_OPTIONS /d2SSAOptimizer-)
+                    message(STATUS "MSVC SSA optimizer off for ${bruteforce_source} "
+                                   "(${bruteforce_function})")
+                endif()
+            endforeach()
+        endforeach()
+    endif()
     if(BRUTEFORCE_ENABLE_LTCG)
         include(CheckIPOSupported)
         check_ipo_supported(RESULT BRUTEFORCE_IPO_SUPPORTED

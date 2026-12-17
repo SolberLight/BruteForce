@@ -3,7 +3,14 @@
 What works, what is experimental, and what remains open. The
 [README](../README.md) has the quick start.
 
-This is an experimental Windows release for the North American retail game:
+This is an experimental Windows release for the North American retail game.
+The European (PAL) retail executable is also accepted: its code layout and
+every title-specific hook site match, it recompiles to the same counts, and a
+bounded run reached the intro movie and 3D gameplay with the HUD (see
+[FINDINGS](FINDINGS.md#european-pal-executable)). Full campaign play on the
+European executable is untested. Visual Studio 2026 Build Tools can build
+the project. Unless marked otherwise, the results below were measured on the
+North American executable.
 
 - Direct3D 11 is the current default renderer; the CPU reference remains
   available. An explicit, non-default Vulkan 1.3 bring-up backend now covers

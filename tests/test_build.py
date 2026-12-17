@@ -771,12 +771,46 @@ def test_visual_studio_check_uses_vswhere(tmp_path, monkeypatch):
         seen.append(command)
         return SimpleNamespace(returncode=0, stdout=seen_output.pop(0))
 
-    seen_output = ["C:/VS/BuildTools\n", ""]
+    seen_output = [
+        '[{"installationPath": "C:/VS/BuildTools", "installationVersion": "17.14.1"}]\n',
+        "[]\n",
+        '[{"installationPath": "C:/VS/18/BuildTools", "installationVersion": "18.12.1"}]\n',
+    ]
     monkeypatch.setattr(build.subprocess, "run", run)
     assert build.visual_studio_installed() is True
     assert build.visual_studio_installed() is False
     assert seen[0][0] == str(vswhere)
     assert build.VISUAL_STUDIO_VERSIONS in seen[0]
+    assert build.visual_studio_generator() == "Visual Studio 18 2026"
+
+
+def test_visual_studio_generator_reuses_existing_build_tree(tmp_path):
+    (tmp_path / "CMakeCache.txt").write_text(
+        "CMAKE_GENERATOR:INTERNAL=Visual Studio 17 2022\n", encoding="utf-8")
+    assert build.visual_studio_generator(tmp_path) == "Visual Studio 17 2022"
+
+
+def test_select_fingerprint_accepts_each_supported_executable(tmp_path, monkeypatch):
+    north = b"north american executable"
+    europe = b"european executable!!!!!!"
+    paths = []
+    for name, data in (("na.json", north), ("pal.json", europe)):
+        path = tmp_path / name
+        path.write_text(json.dumps({
+            "xbe_size": len(data), "xbe_sha256": hashlib.sha256(data).hexdigest(),
+        }), encoding="utf-8")
+        paths.append(path)
+    monkeypatch.setattr(build, "FINGERPRINT", paths[0])
+    monkeypatch.setattr(build, "FINGERPRINT_PAL", paths[1])
+    for data, expected in ((north, paths[0]), (europe, paths[1])):
+        xbe = tmp_path / "default.xbe"
+        xbe.write_bytes(data)
+        selected, fingerprint = build.select_fingerprint(xbe)
+        assert selected == expected
+        assert fingerprint["xbe_sha256"] == hashlib.sha256(data).hexdigest()
+    (tmp_path / "default.xbe").write_bytes(b"x" * len(north))
+    with pytest.raises(build.BuildError, match="Unsupported executable SHA-256"):
+        build.select_fingerprint(tmp_path / "default.xbe")
 
 
 def test_launcher_prepare_moves_only_stale_pinned_downloads_aside(tmp_path, monkeypatch):

@@ -10,7 +10,7 @@ the shortest supported build-and-run path, start with the
   for the extracted disc, generated C, and build. Explicit Vulkan testing
   requires a Vulkan 1.3-capable driver; the default D3D11 path does not.
 - Python 3.10 or later with Tkinter for the launcher, Git, CMake 3.20 or later, and Visual Studio 2022
-  17.5 or later Build Tools with the C++ workload and Windows SDK. The MSVC
+  17.5 or later (or Visual Studio 2026) Build Tools with the C++ workload and Windows SDK. The MSVC
   build enables its experimental C11 atomics support for the guest memory
   fence.
 - A local XDVDFS/XISO image of the supported game. The build downloads only

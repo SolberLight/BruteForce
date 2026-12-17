@@ -6,7 +6,7 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your Xbox disc image (.iso: XISO or full dump) of the North American release of Brute Force. Setting up builds the game on your PC: it needs Python 3.10+, Git, CMake and Visual Studio 2022 Build Tools (C++), and can take a long time.",
+      "label": "Your Xbox disc image (.iso: XISO or full dump) of the North American or European release of Brute Force. Setting up builds the game on your PC: it needs Python 3.10+, Git, CMake and Visual Studio 2022 or 2026 Build Tools (C++), and can take a long time.",
       "formats": [{ "type": "file", "extensions": ["iso", "xiso"] }],
       "check": { "xdvdfs": "default.xbe" }
     }
